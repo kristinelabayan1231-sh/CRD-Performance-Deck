@@ -27,7 +27,7 @@ return [
     */
 
     'staff' => [
-        ['position' => 'Junior AI Engineer - for Automation', 'from' => '2026-10-01'],
+        ['position' => 'Junior AI Engineer - for Automation', 'from' => '2026-11-01'],
     ],
 
 ];
