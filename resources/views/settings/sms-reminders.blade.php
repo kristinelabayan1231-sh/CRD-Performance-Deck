@@ -31,7 +31,7 @@
         </div>
         <label class="flex flex-col gap-1.5 text-sm font-semibold">
             Text for customers whose product already ran out
-            <span class="text-xs font-normal text-muted">Every CRA's list text uses this instead of their own reminder template when the out-of-stock date has passed (the tracker runs about a month behind, leftovers more), so no "malapit na maubos" or old date. Follow-ups keep the CRA's templates. Can use {{ implode(', ', array_diff(array_keys(config('sms_reminders.placeholders')), ['{run_out_date}'])) }}. Leave blank for the built-in text.</span>
+            <span class="text-xs font-normal text-muted">Sent in place of the built-in default when the out-of-stock date has passed (the tracker runs about a month behind, leftovers more), so no "malapit na maubos" or old date. A CRA with their own reminder template gets that template instead. Can use {{ implode(', ', array_diff(array_keys(config('sms_reminders.placeholders')), ['{run_out_date}'])) }}. Leave blank for the built-in text.</span>
             <textarea name="overdue_body" rows="3" maxlength="480" class="rounded-lg border border-line bg-white px-3 py-2 text-sm font-normal focus:border-brand-500 focus:ring-2 focus:ring-brand-200 focus:outline-none">{{ old('schedule_for') ? $overdueBody : old('overdue_body', $overdueBody) }}</textarea>
         </label>
         <fieldset class="flex flex-wrap items-end gap-4">

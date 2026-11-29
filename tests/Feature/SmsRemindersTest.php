@@ -1254,10 +1254,9 @@ class SmsRemindersTest extends TestCase
         $this->assertFalse(SmsSettings::scheduleFor($this->anna->fresh())['custom']);
     }
 
-    public function test_a_customer_whose_product_already_ran_out_gets_the_general_text_not_the_cras_template(): void
+    public function test_a_customer_whose_product_already_ran_out_gets_the_general_text_when_their_cra_has_no_template(): void
     {
         $this->turnOn();
-        SmsTemplate::create(['user_id' => $this->anna->id, 'name' => 'Mine', 'body' => 'Malapit na maubos ang {product} mo (~{run_out_date}).']);
         // The Working Date a month behind: Nov 20 texts Oct 20's list, which ran out a month ago.
         WorkingDate::startTomorrow(CarbonImmutable::parse('2026-10-21'));
         $this->listLead('09170000001', '2026-10-06', 'Clear Sight 3.0', 1, $this->anna);
@@ -1273,5 +1272,21 @@ class SmsRemindersTest extends TestCase
         $this->actingAs($this->owner())->put(route('settings.sms-reminders.update'), ['enabled' => 1, 'send_time' => '08:30', 'daily_cap' => 300,
             'windows' => [['from' => '08:30', 'until' => '11:00']], 'overdue_body' => 'Hi {first_name}, restock na po ng {product}?'])->assertSessionHasNoErrors();
         $this->assertStringStartsWith('Hi Maria, restock na po ng Clear Sight 3.0?', $reminders->messageFor($text));
+    }
+
+    public function test_a_cras_own_template_is_used_even_when_the_customers_product_already_ran_out(): void
+    {
+        $this->turnOn();
+        SmsTemplate::create(['user_id' => $this->anna->id, 'name' => 'Mine', 'body' => 'Hi {first_name}! Si Nurse {cra_name} po ito.']);
+        WorkingDate::startTomorrow(CarbonImmutable::parse('2026-10-21'));
+        $this->listLead('09170000001', '2026-10-06', 'Clear Sight 3.0', 1, $this->anna);
+        Lead::query()->update(['listed_on' => '2026-10-20']);
+        $this->artisan('reminders:build');
+        $text = RestockReminder::sole();
+        $reminders = app(RestockReminders::class);
+
+        $this->assertTrue(RestockReminders::isOverdue($text));
+        $this->assertStringStartsWith('Hi Maria! Si Nurse', $reminders->messageFor($text));
+        $this->assertStringNotContainsString('baka ubos na po', $reminders->messageFor($text));
     }
 }
