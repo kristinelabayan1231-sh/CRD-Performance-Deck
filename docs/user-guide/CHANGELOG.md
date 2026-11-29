@@ -7,6 +7,8 @@ never needs to re-read the whole PDF. Newest first.
 
 <!-- Add one line per user-facing change: `- YYYY-MM-DD · <Module> · <what changed> · shots: <screenshot names>` -->
 
+- 2026-11-30 · SMS Reminders · A CRA's own reminder template is now sent even when the customer's product already ran out; the general "already ran out" text from Settings only goes to CRAs with no template · shots: none
+
 - 2026-11-30 · Actual Income / Monthly MNI / Daily I.S. · Sharie Galano counts only in June and July 2026 (her last month); she no longer shows as a CRA from August on · shots: actual-income
 
 - 2026-11-28 · Segmentation Tracker · The Text tick column stays pinned beside the name when the table scrolls sideways; with All CRAs a bar shows the team's texts today (To text, Sent, Unticked, Failed) and asks to pick a CRA to send · shots: segmentation-tracker

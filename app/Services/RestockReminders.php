@@ -642,11 +642,6 @@ class RestockReminders
     {
         $this->templates ??= SmsTemplate::where('is_active', true)->orderByDesc('id')->get();
 
-        // A product that already ran out gets the general text (messageFor), not a reminder template.
-        if (self::isOverdue($reminder)) {
-            return null;
-        }
-
         // A follow-up the CRA scheduled with a template of theirs uses it.
         if ($reminder->isFollowUp() && $reminder->sms_template_id && $reminder->status !== RestockReminder::SENT) {
             $picked = $this->templates->firstWhere('id', $reminder->sms_template_id);
@@ -668,8 +663,8 @@ class RestockReminders
 
     /**
      * Whether a list text's product already ran out before today (real date): the tracker lists run about a month behind,
-     * leftovers more, so "malapit na maubos" and the date would be wrong. Such texts get the general text
-     * (Settings → SMS Reminders) instead of a reminder template. Follow-ups keep their own templates.
+     * leftovers more, so the built-in "malapit na maubos" and its date would be wrong. Such texts get the general text
+     * (Settings → SMS Reminders) in place of the built-in default; a CRA's own reminder template is still used.
      */
     public static function isOverdue(RestockReminder $reminder): bool
     {
@@ -678,8 +673,8 @@ class RestockReminders
     }
 
     /**
-     * The text the customer gets: their template (or the default, or the general text for a product that already ran
-     * out) filled in, with the opt-out line.
+     * The text the customer gets: their CRA's template, else the built-in default (or the general text for a product
+     * that already ran out), filled in, with the opt-out line.
      */
     public function messageFor(RestockReminder $reminder, ?User $cra = null): string
     {
