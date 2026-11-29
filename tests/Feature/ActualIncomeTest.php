@@ -11,6 +11,7 @@ use App\Models\Setting;
 use App\Models\User;
 use App\Services\ActualIncome;
 use App\Services\DailyIncomeStatement;
+use App\Services\LeadGenerator;
 use App\Services\MonthlyMni;
 use App\Support\ProductGroups;
 use Carbon\CarbonImmutable;
@@ -244,7 +245,7 @@ class ActualIncomeTest extends TestCase
         $this->assertTrue(ActualIncome::isFilled(CarbonImmutable::parse('2026-09-01')));
     }
 
-    public function test_the_junior_ai_engineer_has_her_own_card_from_october_and_leaves_the_cras_shared_salaries(): void
+    public function test_the_junior_ai_engineer_has_her_own_card_from_november_and_leaves_the_cras_shared_salaries(): void
     {
         $cras = $this->fiveCras();
         MonthlyCostRow::factory()->fixed(19500)->create(['user_id' => $cras[0]->id]);
@@ -256,25 +257,41 @@ class ActualIncomeTest extends TestCase
         $withoutHer = fn (string $month) => app(MonthlyMni::class)->for($cras, CarbonImmutable::parse($month.'-01'), '1m',
             MonthlyCostRow::countingOn(CarbonImmutable::parse($month.'-01')->endOfMonth()->startOfDay())->reject(fn ($row) => $row->is($engineer)))['cras'];
 
-        // September: not onboarded yet, no card, and her salary isn't in the CRAs'.
-        $september = $data('2026-09');
-        $this->assertTrue($september['staff']->isEmpty());
-        $this->assertEqualsWithDelta($withoutHer('2026-09')[$cras[0]->id]['salaries'], $september['cras'][$cras[0]->id]['salaries'], 0.01);
-
-        // October on: her card, Salaries from CRD - MC; the CRD card adds it to the CRAs'.
-        $this->actingAs($supervisor)->get(route('actual-income.index', ['month' => '2026-10']))->assertSee('Kristine Labayan')->assertSee('Junior AI Engineer - for Automation');
+        // October: not onboarded yet, no card, and her salary isn't in the CRAs'.
         $october = $data('2026-10');
-        $card = $october['staffCards'][$engineer->id];
-        $this->assertSame([30000.0, 2500.0, 0.0, 0.0], [$card['salaries'], $card['thirteenth_month'], $card['tax'], $card['advertising']]);
+        $this->assertTrue($october['staff']->isEmpty());
         $this->assertEqualsWithDelta($withoutHer('2026-10')[$cras[0]->id]['salaries'], $october['cras'][$cras[0]->id]['salaries'], 0.01);
-        $this->assertEqualsWithDelta(collect($october['cras'])->sum('salaries') + 30000, $october['department']['salaries'], 0.01);
 
-        // The Supervisor (or Team Lead) types her other lines; a CRA can't, and not for a month before October.
-        $this->putJson(route('actual-income.update'), ['month' => '2026-10', 'staff' => $engineer->id, 'field' => 'gross', 'value' => 5000])->assertOk();
+        // November on: her card, Salaries from CRD - MC; the CRD card adds it to the CRAs'.
+        $this->actingAs($supervisor)->get(route('actual-income.index', ['month' => '2026-11']))->assertSee('Kristine Labayan')->assertSee('Junior AI Engineer - for Automation');
+        $november = $data('2026-11');
+        $card = $november['staffCards'][$engineer->id];
+        $this->assertSame([30000.0, 2500.0, 0.0, 0.0], [$card['salaries'], $card['thirteenth_month'], $card['tax'], $card['advertising']]);
+        $this->assertEqualsWithDelta($withoutHer('2026-11')[$cras[0]->id]['salaries'], $november['cras'][$cras[0]->id]['salaries'], 0.01);
+        $this->assertEqualsWithDelta(collect($november['cras'])->sum('salaries') + 30000, $november['department']['salaries'], 0.01);
+
+        // The Supervisor (or Team Lead) types her other lines; a CRA can't, and not for a month before November.
+        $this->putJson(route('actual-income.update'), ['month' => '2026-11', 'staff' => $engineer->id, 'field' => 'gross', 'value' => 5000])->assertOk();
         $this->assertDatabaseHas('actual_income_inputs', ['monthly_cost_row_id' => $engineer->id, 'user_id' => null, 'field' => 'gross', 'amount' => 5000]);
-        $this->assertSame(5000.0, $data('2026-10')['staffCards'][$engineer->id]['gross']);
-        $this->assertSame(0.0, $data('2026-10')['department']['tax']);
-        $this->putJson(route('actual-income.update'), ['month' => '2026-09', 'staff' => $engineer->id, 'field' => 'gross', 'value' => 1])->assertStatus(422);
-        $this->actingAs($cras[0])->putJson(route('actual-income.update'), ['month' => '2026-10', 'staff' => $engineer->id, 'field' => 'gross', 'value' => 1])->assertForbidden();
+        $this->assertSame(5000.0, $data('2026-11')['staffCards'][$engineer->id]['gross']);
+        $this->assertSame(0.0, $data('2026-11')['department']['tax']);
+        $this->putJson(route('actual-income.update'), ['month' => '2026-10', 'staff' => $engineer->id, 'field' => 'gross', 'value' => 1])->assertStatus(422);
+        $this->actingAs($cras[0])->putJson(route('actual-income.update'), ['month' => '2026-11', 'staff' => $engineer->id, 'field' => 'gross', 'value' => 1])->assertForbidden();
+    }
+
+    public function test_sharie_shows_only_in_the_months_she_was_a_cra(): void
+    {
+        // Added inactive for her June and July sheet cards; left before August (migration set_sharie_galano_left_on_august_1_2026).
+        $sharie = User::create(['email' => 'sharie.galano@crd-deck.invalid', 'display_name' => 'Sharie', 'name' => 'Sharie Galano',
+            'role_id' => Role::firstWhere('slug', Role::CRA)->id, 'is_active' => false]);
+        $sharie->forceFill(['deactivated_at' => CarbonImmutable::parse('2026-11-12 12:01')])->save();
+        (include database_path('migrations/'.collect(scandir(database_path('migrations')))->first(fn ($file) => str_contains($file, 'set_sharie_galano_left_on_august_1_2026'))))->up();
+        $this->fiveCras();
+
+        $this->assertTrue(LeadGenerator::crasOfMonth(CarbonImmutable::parse('2026-07-01'))->contains('id', $sharie->id));
+        foreach (['2026-08-01', '2026-10-01', '2026-11-01'] as $month) {
+            $this->assertFalse(LeadGenerator::crasOfMonth(CarbonImmutable::parse($month))->contains('id', $sharie->id), $month);
+        }
+        $this->actingAs($this->user('Sup', Role::CRA_SUPERVISOR))->get(route('actual-income.index', ['month' => '2026-10']))->assertOk()->assertDontSee('Sharie');
     }
 }
