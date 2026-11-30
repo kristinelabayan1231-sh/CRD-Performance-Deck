@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\ExclusiveFsaAccount;
 use App\Models\ExclusiveListLead;
 use App\Models\ExclusiveOldTag;
 use App\Models\ExclusivePeriod;
@@ -231,5 +232,33 @@ class ExclusiveMovesTest extends TestCase
         $this->assertFalse(ExclusiveReservedLead::where('source', ExclusiveLeads::RANDOM)->exists());
         // The lead she already had stays hers.
         $this->assertSame($this->joanna->id, $randomBefore->fresh()->assigned_to);
+    }
+
+    public function test_the_dec_1_set_up_gives_each_cra_their_tag_and_fsd_accounts_and_moves_them_in(): void
+    {
+        $july = $this->cra('July Ann', 'CRD JULY ANN');
+        ExclusiveFsaAccount::create(['user_id' => $this->joanna->id, 'seller_name' => 'SHEI']);
+        ExclusiveFsaAccount::create(['user_id' => $this->joanna->id, 'seller_name' => 'KIM GAN']);
+        $this->travelTo(CarbonImmutable::parse('2026-12-01 10:00', 'Asia/Manila'));
+
+        (require database_path('migrations/2026_11_30_161344_set_up_all_cras_on_exclusive_leads.php'))->up();
+
+        foreach ([[$this->regina, 768], [$july, 769], [$this->lhea, 770]] as [$cra, $tag]) {
+            $cra = $cra->fresh();
+            $this->assertSame($tag, (int) $cra->exclusive_tag_id);
+            $this->assertSame('2026-12-01', $cra->exclusive_from->toDateString());
+            $this->assertFalse($cra->isExclusiveOn(CarbonImmutable::parse('2026-11-30')));
+        }
+        $this->assertSame(749, (int) $this->joanna->fresh()->exclusive_tag_id);
+        $this->assertSame('2026-11-01', $this->joanna->fresh()->exclusive_from->toDateString());
+        $this->assertFalse(ExclusiveFsaAccount::where('seller_name', 'SHEI')->exists());
+        $this->assertSame(10, ExclusiveFsaAccount::where('user_id', $this->joanna->id)->count());
+        $this->assertSame(11, ExclusiveFsaAccount::where('user_id', $july->id)->count());
+        $this->assertSame(10, ExclusiveFsaAccount::where('user_id', $this->regina->id)->count());
+        $this->assertSame(15, ExclusiveFsaAccount::where('user_id', $this->lhea->id)->count());
+
+        // Running it again changes nothing.
+        (require database_path('migrations/2026_11_30_161344_set_up_all_cras_on_exclusive_leads.php'))->up();
+        $this->assertSame(46, ExclusiveFsaAccount::count());
     }
 }
