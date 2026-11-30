@@ -179,6 +179,14 @@
                             @endif
                         </form>
                     @endif
+                    {{-- The month's whole list: the leads listed so far and those held for the days ahead (Upcoming), with Copy all and Excel --}}
+                    <div class="flex flex-wrap items-center justify-between gap-2 border-t border-line p-4 text-sm">
+                        <p class="text-muted">Every lead of {{ $month->format('F') }}: listed so far and held for the days ahead.</p>
+                        <a href="{{ route('exclusive-leads.index', [...$kept, 'date' => $day->toDateString(), 'view' => 'month']) }}" class="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-white px-3 text-sm font-semibold text-ink hover:border-ink">
+                            See the whole month's list
+                            <svg class="size-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M5 12h14m-6-6 6 6-6 6"/></svg>
+                        </a>
+                    </div>
                 </x-panel>
             </div>
 
@@ -203,6 +211,7 @@
                             <span class="ml-1 rounded-full bg-canvas px-2 py-0.5 text-xs font-semibold text-muted">History · leads she already had</span>
                         @endif
                     </h2>
+                    <a href="{{ route('exclusive-leads.index', [...$kept, 'date' => $day->toDateString(), 'view' => 'month']) }}" class="text-sm font-semibold text-gold-text hover:underline">See the whole month's list →</a>
                 </div>
                 {{-- One row of tiles, as the Segmentation Tracker's: each goal's figure in its chart colour, then the day's mix --}}
                 <div class="grid sm:grid-cols-2 xl:grid-cols-[repeat(4,minmax(0,1fr))_minmax(0,1.6fr)]">
