@@ -11,7 +11,7 @@
     $total = max(0.01, $totals['total']);
     $parts = [
         ['Customer Retention', $totals['customer_retention'], 'bg-brand-600'],
-        ['13th Month', $totals['thirteenth_month'], 'bg-[#1f8fb8]'],
+        ['13th Month', $totals['thirteenth_month'], 'gold-swatch'],
         ['SIL', $totals['sil'], 'bg-[#eb6834]'],
         ['Gov. Benefits', $totals['gov_benefits'], 'bg-teal-700'],
     ];
@@ -46,7 +46,7 @@
             </div>
             @foreach ([
                 ['Customer Retention', $totals['customer_retention'], 'Total salary of CRD', 'bg-brand-600'],
-                ['13th Month', $totals['thirteenth_month'], 'Customer Retention ÷ 12', 'bg-[#1f8fb8]'],
+                ['13th Month', $totals['thirteenth_month'], 'Customer Retention ÷ 12', 'gold-swatch'],
                 ['SIL', $totals['sil'], 'Customer Retention × 12 ÷ '.config('monthly_cost.sil_days'), 'bg-[#eb6834]'],
                 ['Gov. Benefits', $totals['gov_benefits'], $plain($cost->govBenefitsPerPerson()).' × '.$totals['people'].' '.Str::plural('person', $totals['people']), 'bg-teal-700'],
             ] as [$label, $amount, $formula, $dot])

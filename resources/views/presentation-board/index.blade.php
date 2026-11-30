@@ -135,7 +135,7 @@
             --pb-mark: rgb(255 194 26 / .12); --pb-link-line: rgb(17 17 17 / .35);
             --pb-good-bg: rgb(20 184 166 / .12); --pb-good: #0f766e; --pb-bad-bg: rgb(214 60 70 / .1); --pb-bad: #b3263a;
             --pb-crd: #8b5cf6; --pb-crd-tint: rgb(139 92 246 / .28); --pb-fsd: #0ea5e9; --pb-fsd-tint: rgb(14 165 233 / .28);
-            --pb-added: #14b8a6; --pb-added-tint: rgb(20 184 166 / .3); --pb-crd-text: #6d28d9; --pb-added-text: #0f766e; --pb-lost: #e0564f; --pb-react: rgb(17 17 17 / .22);
+            --pb-added: #14b8a6; --pb-added-tint: rgb(20 184 166 / .3); --pb-crd-text: #6d28d9; --pb-added-text: #0f766e; --pb-lost: #e0564f; --pb-react: rgb(17 17 17 / .22); --pb-bar-text: #ffffff;
             --pb-bc: #f97316; --pb-excl: #c99400;
             --pb-sales: #a87b00; --pb-sales-bg: rgb(255 194 26 / .16); --pb-gold: #ffc21a; --pb-gold-text: #3b2a00; --pb-silver: #d9d9d6; --pb-silver-text: #22252c; --pb-bronze: #e0a070; --pb-bronze-text: #3a1d06; --pb-best: rgb(255 194 26 / .2);
             color-scheme: light;
@@ -155,7 +155,7 @@
             --pb-mark: rgb(255 194 26 / .1); --pb-link-line: rgb(255 255 255 / .45);
             --pb-good-bg: rgb(94 234 212 / .14); --pb-good: #5eead4; --pb-bad-bg: rgb(255 154 157 / .16); --pb-bad: #ffb3b5;
             --pb-crd: #a78bfa; --pb-crd-tint: rgb(167 139 250 / .35); --pb-fsd: #38bdf8; --pb-fsd-tint: rgb(56 189 248 / .32);
-            --pb-added: #2dd4bf; --pb-added-tint: rgb(45 212 191 / .38); --pb-crd-text: #c4b5fd; --pb-added-text: #5eead4; --pb-lost: #ff9a9d; --pb-react: rgb(255 255 255 / .28);
+            --pb-added: #2dd4bf; --pb-added-tint: rgb(45 212 191 / .38); --pb-crd-text: #c4b5fd; --pb-added-text: #5eead4; --pb-lost: #ff9a9d; --pb-react: rgb(255 255 255 / .28); --pb-bar-text: #111111;
             --pb-bc: #fb923c; --pb-excl: #ffc21a;
             --pb-sales: #ffc21a; --pb-sales-bg: rgb(255 194 26 / .14); --pb-gold: #ffc21a; --pb-gold-text: #3b2a00; --pb-silver: #d9d9d6; --pb-silver-text: #22252c; --pb-bronze: #e0a070; --pb-bronze-text: #3a1d06; --pb-best: rgb(255 194 26 / .18);
             color-scheme: dark;
@@ -828,7 +828,7 @@
                 <div class="flex flex-wrap gap-5" style="padding: 16px">
                     <div class="flex flex-col gap-4" style="flex: 1 1 280px">
                         @if ($tagged > 0)
-                            <div class="flex overflow-hidden" role="img" aria-label="{{ $splitRead }}" style="min-height: 64px; border-radius: 12px; color: #fff">
+                            <div class="flex overflow-hidden" role="img" aria-label="{{ $splitRead }}" style="min-height: 64px; border-radius: 12px; color: var(--pb-bar-text)">
                                 @foreach ($salesTypes as $type)
                                     @php
                                         $typeShare = $totals[$type['key'].'_gross'] / $tagged * 100;
@@ -882,7 +882,7 @@
                                             @php
                                                 $share = $month[$type['key'].'_gross'] / $monthAll * 100;
                                             @endphp
-                                            <span class="flex items-center justify-center" style="width: {{ round($share, 2) }}%; background: {{ $type['color'] }}; font-size: 11px; font-weight: 700; color: {{ $type['key'] === 'untagged' ? 'var(--pb-text)' : '#fff' }}">{{ $share >= 12 ? number_format($share).'%' : '' }}</span>
+                                            <span class="flex items-center justify-center" style="width: {{ round($share, 2) }}%; background: {{ $type['color'] }}; font-size: 11px; font-weight: 700; color: {{ $type['key'] === 'untagged' ? 'var(--pb-text)' : 'var(--pb-bar-text)' }}">{{ $share >= 12 ? number_format($share).'%' : '' }}</span>
                                         @endif
                                     @endforeach
                                 </span>

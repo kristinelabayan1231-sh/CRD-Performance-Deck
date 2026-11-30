@@ -30,7 +30,10 @@ html[data-theme="dark"] .shadow-sm,html[data-theme="dark"] .shadow{box-shadow:0 
 html[data-theme="dark"] .shadow-xl,html[data-theme="dark"] .shadow-2xl,html[data-theme="dark"] .shadow-lg{box-shadow:0 18px 40px rgba(0,0,0,.6)!important}
 /* Black buttons (bg-brand-600) turn gold with black text, like the light theme's black on the canvas. */
 html[data-theme="dark"] .bg-brand-600,html[data-theme="dark"] .aria-pressed\\:bg-brand-600[aria-pressed="true"],html[data-theme="dark"] .peer:checked ~ .peer-checked\\:bg-brand-600{background-color:#ffc21a!important;color:#111111!important}
-html[data-theme="dark"] .bg-brand-600 *,html[data-theme="dark"] .aria-pressed\\:bg-brand-600[aria-pressed="true"] *{color:#111111}
+html[data-theme="dark"] .bg-brand-600 *,html[data-theme="dark"] .aria-pressed\\:bg-brand-600[aria-pressed="true"] *,html[data-theme="dark"] .peer:checked ~ .peer-checked\\:bg-brand-600 *{color:#111111}
+/* Text on gold is always black: buttons that turn black on hover turn gold here, so their white hover text goes black. */
+html[data-theme="dark"] .hover\\:bg-brand-600:hover{background-color:#ffc21a!important;color:#111111!important}
+html[data-theme="dark"] .hover\\:bg-brand-600:hover *{color:#111111!important}
 html[data-theme="dark"] .hover\\:bg-brand-700:hover,html[data-theme="dark"] .bg-brand-700{background-color:#e0a800!important;color:#111111!important}
 `;
 

@@ -6,7 +6,7 @@
 <x-layouts.app title="Confirmed Orders">
     <div class="space-y-4">
         <header class="flex flex-wrap items-center justify-between gap-4">
-            <h1 class="text-xl font-semibold">Confirmed Orders <span class="text-sm font-normal text-muted">· {{ $range->label() }} · tagged CRD - BROADCAST or CRD - SEGMENTATION</span></h1>
+            <h1 class="text-xl font-semibold">Confirmed Orders <span class="page-sub text-sm font-normal text-muted">{{ $range->label() }} · tagged CRD - BROADCAST or CRD - SEGMENTATION</span></h1>
             <a href="{{ route('dashboard', $dashboardQuery) }}" class="text-sm font-semibold text-brand-600 hover:underline">&larr; Dashboard</a>
         </header>
 

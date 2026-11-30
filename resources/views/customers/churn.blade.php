@@ -12,11 +12,9 @@
 
 <x-layouts.app title="Customer Churn">
     <div class="space-y-4">
-        @include('customers._tabs')
-
         <header class="flex flex-wrap items-center justify-between gap-4">
             <div>
-                <h1 class="text-xl font-semibold">Customer churn <span class="text-sm font-normal text-muted">· reorder deadline {{ $deadlines }}</span></h1>
+                <h1 class="text-xl font-semibold">Customer churn <span class="page-sub text-sm font-normal text-muted">reorder deadline {{ $deadlines }}</span></h1>
                 <p class="text-xs text-muted">Customers delivered in earlier months who ran out, and whose {{ $graceDays }} days to reorder ended in these dates. Same numbers as the dashboard's churn rate. Click a customer to see their order history.</p>
             </div>
 
@@ -52,6 +50,7 @@
                 <noscript><button type="submit" class="h-9 rounded-lg bg-brand-600 px-3 text-xs font-semibold text-white">Apply</button></noscript>
             </form>
         </header>
+        @include('customers._tabs')
 
         @if ($errors->any())
             <div role="alert" class="rounded-lg border border-coral/60 bg-coral/10 px-4 py-3 text-sm text-coral-700">{{ $errors->first() }}</div>

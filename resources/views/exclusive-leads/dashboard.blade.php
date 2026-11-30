@@ -10,19 +10,19 @@
         @php($keep = ['cra' => $cra->id, 'period' => $period])
         <div class="flex flex-col gap-3">
             {{-- CRA, period and the period's totals --}}
-            <div class="flex flex-wrap items-center gap-x-5 gap-y-3 rounded-2xl border border-line bg-white px-4 py-3 shadow-sm">
+            <div class="flex flex-wrap items-center gap-x-5 gap-y-3">
                 <div class="flex items-center gap-3">
-                    <x-avatar :user="$cra" class="size-12 text-sm" />
+                    <x-avatar :user="$cra" class="size-10 text-sm" />
                     <div>
-                        <h1 class="text-lg leading-tight font-semibold">Exclusive Leads Dashboard · {{ $cra->displayName() }}</h1>
+                        <h1 class="text-xl font-semibold">Exclusive Leads Dashboard · {{ $cra->displayName() }}</h1>
                         <p class="text-xs text-muted">From the leads assigned to {{ $cra->displayName() }} on the Exclusive Lead Tracker, by bottles in the delivered order that made each one a lead.</p>
                     </div>
                 </div>
 
-                <nav aria-label="Period" class="flex gap-0.5 rounded-xl bg-canvas p-1 text-sm">
+                <nav aria-label="Period" class="flex gap-0.5 rounded-xl border border-line bg-white p-1 text-sm">
                     @foreach (\App\Http\Controllers\ExclusiveLeadDashboardController::PERIODS as $key => $label)
                         <a href="{{ route('exclusive-leads.dashboard', ['cra' => $cra->id, 'period' => $key]) }}" @if ($key === $period) aria-current="page" @endif
-                           @class(['flex min-h-9 items-center rounded-lg px-3.5 font-medium', 'bg-brand-600 text-white shadow-sm' => $key === $period, 'text-ink hover:bg-white' => $key !== $period])>{{ $label }}</a>
+                           @class(['flex min-h-9 items-center rounded-lg px-3.5 font-medium', 'bg-brand-600 text-white shadow-sm' => $key === $period, 'text-ink hover:bg-canvas' => $key !== $period])>{{ $label }}</a>
                     @endforeach
                 </nav>
                 <span class="text-sm text-muted">{{ $periodRange }}{{ $period !== 'today' ? ' · with the leads held for the days ahead' : '' }}</span>

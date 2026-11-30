@@ -46,7 +46,7 @@
 @endphp
 
 <x-layouts.app title="Segmentation Summary">
-    <h1 class="mb-4 text-xl font-semibold">Segmentation Summary <span class="text-sm font-normal text-muted">· Segmentation Tracker leads, {{ $period }}@if ($leadDays) <span title="The leads handled on these days come from these lead days (est. out of stock).">(lead days {{ $leadDays }})</span>@endif</span></h1>
+    <h1 class="mb-4 text-xl font-semibold">Segmentation Summary <span class="page-sub text-sm font-normal text-muted">Segmentation Tracker leads, {{ $period }}@if ($leadDays) <span title="The leads handled on these days come from these lead days (est. out of stock).">(lead days {{ $leadDays }})</span>@endif</span></h1>
 
     {{-- Filters: CRA, type, product on the left; month and day on the right --}}
     <form method="GET" action="{{ route('segmentation-summary.index') }}" class="mb-4 flex flex-wrap items-end gap-3 rounded-xl bg-white p-4 shadow-sm">

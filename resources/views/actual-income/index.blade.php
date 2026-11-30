@@ -6,7 +6,7 @@
 <x-layouts.app title="Actual Income">
     <div class="space-y-4" data-actual-income data-url="{{ route('actual-income.update') }}" data-cards-url="{{ $link($month) }}" data-month="{{ $month->format('Y-m') }}">
         <header class="flex flex-wrap items-center justify-between gap-4">
-            <h1 class="text-xl font-semibold">Actual Income <span class="text-sm font-normal text-muted">· The month's CRD and CRA income statements</span></h1>
+            <h1 class="text-xl font-semibold">Actual Income <span class="page-sub text-sm font-normal text-muted">The month's CRD and CRA income statements</span></h1>
 
             <div class="flex items-center gap-2">
                 <form method="GET" action="{{ route('actual-income.index') }}" class="flex h-9 items-center rounded-lg border border-line bg-white text-sm">
@@ -28,6 +28,8 @@
             </div>
         </header>
 
+        <details class="hint">
+            <summary>How it works</summary>
         <div role="note" class="rounded-lg border border-[#e0b400]/60 bg-[#fff6d6] px-4 py-2 text-sm text-[#473821]">
             @if ($data['fromSheet'])
                 <span class="font-semibold">From the CRD Sales Report sheet:</span> {{ $month->format('F Y') }} shows the sheet's Actual Income as it is, every line.
@@ -63,6 +65,7 @@
             Gross Profit = Delivered − Tax Allocation − Product Cost. NET INCOME = Gross Profit − Total Selling Costs − Total Operating Costs.
             @endif
         </div>
+        </details>
 
 
         <div data-actual-income-cards>

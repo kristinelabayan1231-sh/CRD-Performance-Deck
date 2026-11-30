@@ -30,7 +30,7 @@
 <x-layouts.app title="Conversion Breakdown">
     <div class="space-y-4">
         <header class="flex flex-wrap items-center justify-between gap-4">
-            <h1 class="text-xl font-semibold">Conversion Breakdown <span class="text-sm font-normal text-muted">· {{ $period['label'] }} <span class="text-muted/80">· compared with {{ $compare['label'] }}</span></span></h1>
+            <h1 class="text-xl font-semibold">Conversion Breakdown <span class="page-sub text-sm font-normal text-muted">{{ $period['label'] }} <span class="text-muted/80">· compared with {{ $compare['label'] }}</span></span></h1>
             <div class="flex flex-wrap items-center gap-3 text-xs text-muted">
                 <span>
                     @if ($syncing)

@@ -2,7 +2,7 @@
     <div class="space-y-4">
         <header class="flex flex-wrap items-center justify-between gap-4">
             <div>
-                <h1 class="text-xl font-semibold">{{ $title }} <span class="text-sm font-normal text-muted">· {{ $rangeLabel }}</span></h1>
+                <h1 class="text-xl font-semibold">{{ $title }} <span class="page-sub text-sm font-normal text-muted">{{ $rangeLabel }}</span></h1>
                 @if ($customers->total() === $listedCount)
                     <p class="text-sm text-muted">{{ number_format($customers->total()) }} {{ Str::plural('customer', $customers->total()) }}, the same ones the board counts. A customer in two months is listed in each.</p>
                 @else

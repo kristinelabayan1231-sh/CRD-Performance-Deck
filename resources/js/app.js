@@ -10,6 +10,7 @@ import { initActualIncome } from './actual-income';
 import { initCraGrossSales } from './cra-gross-sales';
 import { initMonthlyCost } from './monthly-cost';
 import { initPageLoader } from './page-loader';
+import { initPageSkin } from './page-skin';
 import { initPcReport, initProductGroups } from './pc-report';
 import { initPoster } from './poster';
 import { initPresentationBoard } from './presentation-board';
@@ -55,4 +56,5 @@ document.addEventListener('DOMContentLoaded', () => {
     initProductGroups();
     initProductPerformance();
     initProductTargetMarket();
+    initPageSkin();
 });
