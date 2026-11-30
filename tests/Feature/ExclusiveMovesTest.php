@@ -164,6 +164,9 @@ class ExclusiveMovesTest extends TestCase
 
     public function test_move_all_moves_every_cra_not_on_the_exclusive_lead_tracker(): void
     {
+        $disabled = $this->cra('Rose-An', 'CRD ROSE');
+        $disabled->update(['is_active' => false]);
+
         $this->actingAs($this->supervisor)->post(route('settings.exclusive-leads.store-all'), ['effective_on' => '2026-12-01'])
             ->assertSessionHas('status', 'Regina and Lhea move to the Exclusive Lead Tracker from Dec 1, 2026.');
 
@@ -171,6 +174,9 @@ class ExclusiveMovesTest extends TestCase
         $this->assertSame('2026-12-01', $this->lhea->fresh()->exclusive_from->toDateString());
         $this->assertSame('2026-11-01', $this->joanna->fresh()->exclusive_from->toDateString());
         $this->assertTrue($this->regina->fresh()->isOnExclusiveTracker());
+        // A disabled CRA isn't moved, and isn't listed in Settings.
+        $this->assertNull($disabled->fresh()->exclusive_from);
+        $this->get(route('exclusive-leads.index'))->assertOk()->assertDontSee('Rose-An');
 
         $this->actingAs($this->joanna)->post(route('settings.exclusive-leads.store-all'), ['effective_on' => '2026-12-01'])->assertForbidden();
     }
