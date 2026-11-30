@@ -27,7 +27,7 @@
 <x-layouts.app title="PC Report">
     <div class="space-y-4" data-pc-report data-rows-url="{{ route('pc-report.rows.update') }}" data-entries-url="{{ route('pc-report.entries.update') }}" data-date="{{ $day->toDateString() }}">
         <header class="flex flex-wrap items-center justify-between gap-4">
-            <h1 class="text-xl font-semibold">PC Report <span class="text-sm font-normal text-muted">· Each CRA's pages per product</span></h1>
+            <h1 class="text-xl font-semibold">PC Report <span class="page-sub text-sm font-normal text-muted">Each CRA's pages per product</span></h1>
 
             <form method="GET" action="{{ route('pc-report.index') }}" class="flex flex-wrap items-center gap-2">
                 <label>
@@ -71,9 +71,12 @@
             <div role="alert" class="rounded-lg border border-coral/60 bg-coral/10 px-4 py-3 text-sm text-coral-700">{{ $errors->first() }}</div>
         @endif
 
+        <details class="hint">
+            <summary>How it works</summary>
         <div role="note" class="rounded-lg border border-[#e0b400]/60 bg-[#fff6d6] px-4 py-2 text-sm text-[#473821]">
             <span class="font-semibold">How it fills in:</span> type each row's Total Inquiries and Total Engagement for the day picked; they save when you leave the box. # of Orders and Amount come from the CRA's CVR Tracker for the day picked: their tagged orders on that page (canceled and deleted left out); a split page's Dormant and Active rows share them. Conversion Rate = # of Orders ÷ Total Engagement (a split page's two rows together).
         </div>
+        </details>
 
         @if ($ordersMissingPage)
             <div role="status" class="rounded-lg border border-brand-200 bg-brand-50 px-4 py-2 text-sm text-brand-700">

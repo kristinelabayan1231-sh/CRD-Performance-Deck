@@ -90,12 +90,11 @@
 
 <x-layouts.app title="Product Performance">
     <div class="space-y-5">
-        @include('product-performance._tabs')
-
-        <header class="flex flex-wrap items-end justify-between gap-4">
-            <div>
+        <header class="flex flex-wrap items-start justify-between gap-4">
+            <div class="min-w-0 flex-1 basis-96">
                 <h1 class="text-xl font-semibold">Product Performance</h1>
                 <p class="text-sm text-muted">{{ $label }} · @if ($scopeSource){{ $scopeSource }} on @endif every CRD account's Pancake POS orders (Settings → Pancake Accounts), by the day the order was created</p>
+                <div class="mt-2">@include('product-performance._tabs')</div>
             </div>
 
             {{-- Day, week (Monday–Sunday), month, last 3 months or From–To; switching keeps the dates shown as the starting point --}}

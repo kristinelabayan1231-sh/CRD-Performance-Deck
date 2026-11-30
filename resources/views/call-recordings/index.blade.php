@@ -13,7 +13,7 @@
 <x-layouts.app title="Call Recordings">
     <div class="space-y-4">
         <header class="flex flex-wrap items-center justify-between gap-4">
-            <h1 class="text-xl font-semibold">Call Recordings <span class="text-sm font-normal text-muted">· {{ $label }} · calls uploaded from the CRAs' phones; AHT is the average call length</span></h1>
+            <h1 class="text-xl font-semibold">Call Recordings <span class="page-sub text-sm font-normal text-muted">{{ $label }} · calls uploaded from the CRAs' phones; AHT is the average call length</span></h1>
         </header>
 
         @unless ($driveConnected)

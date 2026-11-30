@@ -5,7 +5,7 @@
 @php($groups = collect(\App\Support\SettingsTabs::for(auth()->user()))->map(fn (array $tabs) => collect($tabs)))
 
 <x-layouts.app :title="$title">
-    <h1 class="mb-4 text-xl font-semibold">Settings <span class="text-sm font-normal text-muted">· Reference data used across the deck.</span></h1>
+    <h1 class="mb-4 text-xl font-semibold">Settings <span class="page-sub text-sm font-normal text-muted">Reference data used across the deck.</span></h1>
 
     <div class="flex flex-col gap-4 lg:flex-row lg:items-start lg:gap-6">
         <nav aria-label="Settings sections" class="-mx-4 shrink-0 overflow-x-auto px-4 lg:sticky lg:top-6 lg:mx-0 lg:w-56 lg:overflow-visible lg:rounded-xl lg:bg-white lg:p-3 lg:shadow-sm">
