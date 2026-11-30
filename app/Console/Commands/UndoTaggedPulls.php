@@ -92,7 +92,7 @@ class UndoTaggedPulls extends Command
             return self::SUCCESS;
         }
 
-        $untag = $tagging->untag($stillTagged);
+        $untag = $tagging->untag($cra, $stillTagged);
         $this->info("Tag taken off {$untag['untagged']} orders in Pancake.");
         foreach ($untag['failed'] as $failure) {
             $this->warn("  Not untagged {$failure}");

@@ -1,17 +1,17 @@
-{{-- Settings: the page's limits ($canSetLimits) and which CRAs work from it instead of the Segmentation Tracker ($settingsCras). --}}
+{{-- Settings: the page's limits ($canSetLimits), which tracker each CRA works on from which day, and each CRA's POS tag and FSD accounts ($settingsCras). --}}
 @php($button = 'flex h-9 cursor-pointer list-none items-center rounded-lg border border-line bg-white px-3 text-sm font-semibold hover:border-brand-400 hover:text-brand-600 [&::-webkit-details-marker]:hidden')
-<dialog id="exclusive-settings" aria-labelledby="exclusive-settings-title" class="m-auto w-[min(34rem,calc(100%-2rem))] rounded-xl p-0 shadow-2xl backdrop:bg-ink/40">
+<dialog id="exclusive-settings" aria-labelledby="exclusive-settings-title" class="m-auto w-[min(64rem,calc(100%-2rem))] rounded-2xl p-0 shadow-2xl backdrop:bg-ink/40">
     <div class="flex items-start justify-between gap-4 border-b border-line px-5 py-4">
         <div>
             <h2 id="exclusive-settings-title" class="text-base font-semibold">Settings · Exclusive Lead Tracker</h2>
-            <p class="text-sm text-muted">{{ $settingsCras ? 'A CRA here leaves the Segmentation Tracker. Their leads stay with them.' : 'The leads and orders each exclusive CRA aims for.' }}</p>
+            <p class="text-sm text-muted">{{ $settingsCras ? 'Which tracker each CRA works on, from which day, and each one\'s POS tag and FSD accounts. Earlier days stay as they were.' : 'The leads and orders each exclusive CRA aims for.' }}</p>
         </div>
         <button type="button" data-dialog-close aria-label="Close" class="rounded-lg p-1.5 text-muted hover:bg-canvas hover:text-ink">
             <svg class="size-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" d="M6 6l12 12M18 6 6 18"/></svg>
         </button>
     </div>
 
-    <div class="max-h-[65vh] overflow-y-auto">
+    <div class="max-h-[75vh] overflow-y-auto">
         @if ($canSetLimits)
             @php($limitField = 'h-9 w-full rounded-lg border border-line bg-white px-2.5 text-sm focus:border-brand-500 focus:ring-2 focus:ring-brand-200 focus:outline-none')
             <h3 class="bg-canvas/60 px-5 py-2 text-xs font-semibold tracking-wide text-muted uppercase">Limits</h3>
@@ -60,84 +60,138 @@
         @endif
 
         @if ($settingsCras)
-        <datalist id="fsa-sellers">
-            @foreach ($settingsCras['sellers'] as $seller)
-                <option value="{{ $seller }}"></option>
-            @endforeach
-        </datalist>
-        <h3 class="bg-canvas/60 px-5 py-2 text-xs font-semibold tracking-wide text-muted uppercase">On this page ({{ $settingsCras['current']->count() }})</h3>
-        <ul class="divide-y divide-line">
-            @forelse ($settingsCras['current'] as $member)
-                <li class="px-5 py-3">
-                    <div class="flex flex-wrap items-center justify-between gap-3">
-                        <div class="min-w-0">
-                            <p class="truncate font-medium">{{ $member->displayName() }}</p>
-                            <p class="text-xs text-muted">Since {{ $member->exclusive_from->format('M j, Y') }}</p>
-                        </div>
-                        <details class="group">
-                            <summary class="{{ $button }}">Move back</summary>
-                            <form method="POST" action="{{ route('settings.exclusive-leads.destroy', $member) }}" class="mt-2 w-64 rounded-lg border border-line bg-canvas/50 p-3 text-sm">
-                                @csrf @method('DELETE')
-                                <p class="mb-3">Move {{ $member->displayName() }} back to the Segmentation Tracker? Leads already assigned stay with them.</p>
-                                <button type="submit" class="h-9 rounded-lg bg-brand-600 px-3 text-sm font-semibold text-white hover:bg-brand-700">Yes, move back</button>
-                            </form>
-                        </details>
-                    </div>
+            @php($field = 'h-9 rounded-lg border border-line bg-white px-2.5 text-sm text-ink focus:border-brand-500 focus:ring-2 focus:ring-brand-200 focus:outline-none')
+            @php($minDay = $settingsCras['today']->toDateString())
+            <datalist id="fsa-sellers">
+                @foreach ($settingsCras['sellers'] as $seller)
+                    <option value="{{ $seller }}"></option>
+                @endforeach
+            </datalist>
 
-                    {{-- FSA accounts whose customers are hers while no CRA has handled them (ExclusiveFsaCustomers). --}}
-                    @php($fsaAccounts = $settingsCras['fsa'][$member->id] ?? collect())
-                    <div class="mt-3 rounded-lg border border-line bg-canvas/40 p-3">
-                        <p class="text-xs font-semibold text-muted">FSA accounts ({{ $fsaAccounts->count() }})</p>
-                        <p class="mt-0.5 text-xs text-muted">A customer no CRA has handled whose latest order one of these accounts sold goes only to {{ $member->displayName() }}, after High AOV / VIP and handled customers, before random leads.</p>
-                        @if ($fsaAccounts->isNotEmpty())
-                            <ul class="mt-2 flex flex-wrap gap-1.5">
-                                @foreach ($fsaAccounts as $account)
-                                    <li class="flex items-center gap-1 rounded-full border border-line bg-white py-0.5 pr-1 pl-2.5 text-xs font-medium">
-                                        {{ $account->seller_name }}
-                                        <form method="POST" action="{{ route('settings.exclusive-leads.fsa-accounts.destroy', $account) }}">
-                                            @csrf @method('DELETE')
-                                            <button type="submit" aria-label="Remove {{ $account->seller_name }}" title="Remove" class="flex size-5 cursor-pointer items-center justify-center rounded-full text-muted hover:bg-coral/20 hover:text-coral-700">
-                                                <svg class="size-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path stroke-linecap="round" d="M6 6l12 12M18 6 6 18"/></svg>
-                                            </button>
-                                        </form>
-                                    </li>
-                                @endforeach
-                            </ul>
-                        @endif
-                        <form method="POST" action="{{ route('settings.exclusive-leads.fsa-accounts.store', $member) }}" class="mt-2 flex gap-2">
-                            @csrf
-                            <label class="sr-only" for="fsa-account-{{ $member->id }}">FSA account to add</label>
-                            <input id="fsa-account-{{ $member->id }}" name="seller_name" list="fsa-sellers" required autocomplete="off" placeholder="Pancake account, e.g. KIM GAN"
-                                   class="h-9 min-w-0 flex-1 rounded-lg border border-line bg-white px-2.5 text-sm focus:border-brand-500 focus:ring-2 focus:ring-brand-200 focus:outline-none">
-                            <button type="submit" class="h-9 shrink-0 cursor-pointer rounded-lg bg-brand-600 px-3 text-sm font-semibold text-white hover:bg-brand-700">Add</button>
-                        </form>
+            {{-- Which tracker each CRA works on: a move takes effect on the day picked; the days before stay as they were. --}}
+            <section aria-labelledby="exclusive-moves-title" class="border-t border-line">
+                <div class="flex flex-wrap items-end gap-3 px-5 py-4">
+                    <div class="min-w-0 flex-1 basis-80">
+                        <h3 id="exclusive-moves-title" class="text-sm font-semibold">Which tracker each CRA works on</h3>
+                        <p class="text-xs text-muted">Move a CRA from a day. The days before it stay exactly as they were: their Segmentation Tracker data and figures don't change.</p>
                     </div>
-                </li>
-            @empty
-                <li class="px-5 py-5 text-sm text-muted">Nobody yet. Move a CRA in from the list below.</li>
-            @endforelse
-        </ul>
+                    <form method="POST" action="{{ route('settings.exclusive-leads.store-all') }}" class="flex flex-wrap items-end gap-2">
+                        @csrf
+                        <label class="grid gap-1 text-xs font-semibold text-muted">From
+                            <input type="date" name="effective_on" required min="{{ $minDay }}" value="{{ old('effective_on', $minDay) }}" class="{{ $field }}">
+                        </label>
+                        <button type="submit" class="h-9 rounded-lg bg-brand-500 px-3 text-sm font-bold text-ink hover:bg-brand-400">Move all to Exclusive</button>
+                    </form>
+                </div>
+                <div class="overflow-x-auto">
+                    <table class="w-full text-sm">
+                        <thead class="bg-canvas/60 text-left text-xs font-semibold tracking-wide text-muted uppercase">
+                            <tr>
+                                <th scope="col" class="px-5 py-2">CRA</th>
+                                <th scope="col" class="px-3 py-2">Now</th>
+                                <th scope="col" class="px-3 py-2">Next</th>
+                                <th scope="col" class="px-3 py-2">History</th>
+                                <th scope="col" class="px-5 py-2 text-right">Move</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-line">
+                            @forelse ($settingsCras['all'] as $row)
+                                @php($member = $row['cra'])
+                                @php($toExclusive = $row['now'] === 'Segmentation')
+                                <tr>
+                                    <th scope="row" class="px-5 py-3 text-left align-top font-semibold whitespace-nowrap">{{ $member->displayName() }}</th>
+                                    <td class="px-3 py-3 align-top"><span class="rounded-full border border-line px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap">{{ $row['now'] }}</span></td>
+                                    <td class="px-3 py-3 align-top text-xs font-semibold whitespace-nowrap text-gold-text">{{ $row['next'] ?? '—' }}</td>
+                                    <td class="px-3 py-3 align-top text-xs text-muted">{{ $row['history'] }}</td>
+                                    <td class="px-5 py-2 align-top text-right">
+                                        <details class="text-left">
+                                            <summary class="{{ $button }} ml-auto w-max">{{ $toExclusive ? 'Move to Exclusive' : 'Move to Segmentation' }}</summary>
+                                            <form method="POST" action="{{ route($toExclusive ? 'settings.exclusive-leads.store' : 'settings.exclusive-leads.destroy', $member) }}"
+                                                  class="mt-2 ml-auto grid w-72 gap-2 rounded-xl border border-brand-400 bg-brand-50 p-3 text-sm">
+                                                @csrf
+                                                @unless ($toExclusive) @method('DELETE') @endunless
+                                                <p class="font-semibold">{{ $toExclusive ? 'Move to Exclusive' : 'Move to Segmentation' }}: {{ $member->displayName() }}</p>
+                                                <p class="text-xs text-muted">From this day their list is on the {{ $toExclusive ? 'Exclusive Lead Tracker' : 'Segmentation Tracker' }}. Days before it stay as they were. Their leads stay with them.</p>
+                                                <label class="grid gap-1 text-xs font-semibold text-muted">Takes effect on
+                                                    <input type="date" name="effective_on" required min="{{ $minDay }}" value="{{ $minDay }}" class="{{ $field }}">
+                                                </label>
+                                                <button type="submit" class="h-9 rounded-lg bg-brand-600 px-3 text-sm font-semibold text-white hover:bg-brand-700">Confirm move</button>
+                                            </form>
+                                        </details>
+                                    </td>
+                                </tr>
+                            @empty
+                                <tr><td colspan="5" class="px-5 py-5 text-sm text-muted">No active CRAs.</td></tr>
+                            @endforelse
+                        </tbody>
+                    </table>
+                </div>
+            </section>
 
-        <h3 class="bg-canvas/60 px-5 py-2 text-xs font-semibold tracking-wide text-muted uppercase">In the Segmentation Tracker ({{ $settingsCras['available']->count() }})</h3>
-        <ul class="divide-y divide-line">
-            @forelse ($settingsCras['available'] as $member)
-                <li class="px-5 py-3">
-                    <div class="flex flex-wrap items-center justify-between gap-3">
-                        <p class="min-w-0 truncate font-medium">{{ $member->displayName() }}</p>
-                        <details>
-                            <summary class="{{ $button }}">Move to Exclusive</summary>
-                            <form method="POST" action="{{ route('settings.exclusive-leads.store', $member) }}" class="mt-2 w-64 rounded-lg border border-line bg-canvas/50 p-3 text-sm">
-                                @csrf
-                                <p class="mb-3">From today, {{ $member->displayName() }} works from this page with {{ number_format($limitsNow['daily_leads']) }} leads a day, taken before the other CRAs. They leave the Segmentation Tracker.</p>
-                                <button type="submit" class="h-9 rounded-lg bg-brand-600 px-3 text-sm font-semibold text-white hover:bg-brand-700">Yes, move to Exclusive</button>
+            {{-- Each CRA's own POS tag and FSD accounts; set ahead of a move too. --}}
+            <section aria-labelledby="exclusive-cras-title" class="border-t border-line px-5 py-4">
+                <h3 id="exclusive-cras-title" class="text-sm font-semibold">POS tag and FSD accounts</h3>
+                <p class="text-xs text-muted">On the Exclusive Lead Tracker a CRA's FSD leads come only from their FSD accounts: a customer no CRA has handled whose latest order one of these accounts sold. Their POS tag goes on their leads' orders, and a supervisor tagging an open lead gives it to them.</p>
+                @error('seller_name') <p role="alert" class="mt-2 text-sm font-semibold text-coral-700">{{ $message }}</p> @enderror
+                @error('exclusive_tag_id') <p role="alert" class="mt-2 text-sm font-semibold text-coral-700">{{ $message }}</p> @enderror
+                <div class="mt-3 grid gap-3 md:grid-cols-2">
+                    @foreach ($settingsCras['all'] as $row)
+                        @php($member = $row['cra'])
+                        @php($fsaAccounts = $settingsCras['fsa'][$member->id] ?? collect())
+                        <article class="grid gap-3 rounded-xl border border-line bg-white p-4">
+                            <div class="flex items-center gap-2.5">
+                                <x-avatar :user="$member" class="size-9 text-xs" />
+                                <div class="min-w-0 flex-1">
+                                    <h4 class="truncate font-semibold">{{ $member->displayName() }}</h4>
+                                    <p class="text-xs text-muted">{{ $row['now'] }}{{ $row['next'] ? ' · '.$row['next'] : '' }}</p>
+                                </div>
+                            </div>
+
+                            <form method="POST" action="{{ route('settings.exclusive-leads.tag', $member) }}" class="grid gap-1.5">
+                                @csrf @method('PUT')
+                                <p class="text-xs font-semibold tracking-wide text-muted uppercase">POS tag for their leads</p>
+                                <div class="flex flex-wrap gap-2">
+                                    <label class="sr-only" for="tag-id-{{ $member->id }}">Tag ID in Pancake for {{ $member->displayName() }}</label>
+                                    <input id="tag-id-{{ $member->id }}" name="exclusive_tag_id" type="number" min="1" inputmode="numeric" placeholder="Tag ID" value="{{ $member->exclusive_tag_id }}" class="{{ $field }} w-24">
+                                    <label class="sr-only" for="tag-name-{{ $member->id }}">Tag name for {{ $member->displayName() }}</label>
+                                    <input id="tag-name-{{ $member->id }}" name="exclusive_tag_name" placeholder="e.g. CRD - JULY (EXCLUSIVE LEADS)" value="{{ $member->exclusive_tag_name }}" class="{{ $field }} min-w-0 flex-1">
+                                    <button type="submit" class="{{ $button }}">Save tag</button>
+                                </div>
+                                <p class="text-xs text-muted">{{ $member->exclusive_tag_id ? 'Orders tagged before it was set never pull a lead.' : 'No tag yet: create it in Pancake POS, then enter its ID and name.' }}</p>
                             </form>
-                        </details>
-                    </div>
-                </li>
-            @empty
-                <li class="px-5 py-5 text-sm text-muted">No other active CRAs.</li>
-            @endforelse
-        </ul>
+
+                            <div class="grid gap-1.5">
+                                <p class="text-xs font-semibold tracking-wide text-muted uppercase">FSD accounts ({{ $fsaAccounts->count() }})</p>
+                                @if ($fsaAccounts->isNotEmpty())
+                                    <ul class="flex flex-wrap gap-1.5">
+                                        @foreach ($fsaAccounts as $account)
+                                            <li class="flex items-center gap-1 rounded-full border border-line bg-white py-0.5 pr-1 pl-2.5 text-xs font-semibold">
+                                                {{ $account->seller_name }}
+                                                <form method="POST" action="{{ route('settings.exclusive-leads.fsa-accounts.destroy', $account) }}">
+                                                    @csrf @method('DELETE')
+                                                    <button type="submit" aria-label="Remove {{ $account->seller_name }} from {{ $member->displayName() }}" title="Remove" class="flex size-5 cursor-pointer items-center justify-center rounded-full text-muted hover:bg-coral/20 hover:text-coral-700">
+                                                        <svg class="size-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path stroke-linecap="round" d="M6 6l12 12M18 6 6 18"/></svg>
+                                                    </button>
+                                                </form>
+                                            </li>
+                                        @endforeach
+                                    </ul>
+                                @endif
+                                <form method="POST" action="{{ route('settings.exclusive-leads.fsa-accounts.store', $member) }}" class="flex gap-2">
+                                    @csrf
+                                    <label class="sr-only" for="fsa-account-{{ $member->id }}">FSD account to add for {{ $member->displayName() }}</label>
+                                    <input id="fsa-account-{{ $member->id }}" name="seller_name" list="fsa-sellers" required autocomplete="off" placeholder="Pancake seller, e.g. KIM GAN" class="{{ $field }} min-w-0 flex-1">
+                                    <button type="submit" class="{{ $button }}">Add</button>
+                                </form>
+                            </div>
+                        </article>
+                    @endforeach
+                </div>
+            </section>
         @endif
     </div>
 </dialog>
+@if ($errors->hasAny(['seller_name', 'exclusive_tag_id', 'exclusive_tag_name', 'effective_on']))
+    {{-- A refused move, tag or FSD account: the settings open again with the reason. --}}
+    <script>document.addEventListener('DOMContentLoaded', () => document.getElementById('exclusive-settings')?.showModal());</script>
+@endif

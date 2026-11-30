@@ -60,7 +60,7 @@ class ExclusiveLeadTrackerTest extends TestCase
     {
         return User::create([
             'email' => strtolower(strtok($name, ' ')).'@example.com', 'display_name' => $name, 'pancake_name' => $pancake,
-            'role_id' => Role::firstWhere('slug', Role::CRA)->id, 'is_active' => true, 'exclusive_from' => $exclusiveFrom,
+            'role_id' => Role::firstWhere('slug', Role::CRA)->id, 'is_active' => true, 'exclusive_from' => $exclusiveFrom, 'exclusive_tag_id' => $exclusiveFrom ? 749 : null, 'exclusive_tag_name' => $exclusiveFrom ? 'CRD - ANNA (EXCLUSIVE LEADS)' : null,
         ]);
     }
 
@@ -672,7 +672,10 @@ class ExclusiveLeadTrackerTest extends TestCase
         $unassigned = $this->lead('2026-11-06');
         $this->delete(route('settings.exclusive-leads.destroy', $this->regina))->assertRedirect()->assertSessionHas('status');
 
-        $this->assertNull($this->regina->fresh()->exclusive_from);
+        // Back from today: her exclusive day before it stays exclusive.
+        $this->assertSame('2026-11-05', $this->regina->fresh()->exclusive_until->toDateString());
+        $this->assertTrue($this->regina->fresh()->isExclusiveOn(CarbonImmutable::parse('2026-11-05')));
+        $this->assertFalse($this->regina->fresh()->isExclusiveOn(CarbonImmutable::parse('2026-11-06')));
         $this->assertContains($this->regina->id, LeadGenerator::segmentationCras()->pluck('id'));
         $this->assertSame($this->regina->id, $leads[0]->fresh()->assigned_to);
         $this->assertSame($this->regina->id, $leads[1]->fresh()->assigned_to);

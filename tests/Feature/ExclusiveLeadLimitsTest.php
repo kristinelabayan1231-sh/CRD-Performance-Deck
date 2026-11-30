@@ -20,7 +20,7 @@ class ExclusiveLeadLimitsTest extends TestCase
     {
         return User::create([
             'email' => strtolower($name).'@example.com', 'display_name' => $name, 'pancake_name' => 'P '.$name,
-            'role_id' => Role::firstWhere('slug', $slug)->id, 'is_active' => true, 'exclusive_from' => $exclusiveFrom,
+            'role_id' => Role::firstWhere('slug', $slug)->id, 'is_active' => true, 'exclusive_from' => $exclusiveFrom, 'exclusive_tag_id' => $exclusiveFrom ? 749 : null, 'exclusive_tag_name' => $exclusiveFrom ? 'CRD - ANNA (EXCLUSIVE LEADS)' : null,
         ]);
     }
 

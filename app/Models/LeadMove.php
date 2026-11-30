@@ -41,13 +41,16 @@ class LeadMove extends Model
     }
 
     /**
-     * Moves the Segmentation Tracker counts: all but those off an exclusive CRA's days from their transfer day on.
+     * Moves the Segmentation Tracker counts: all but those off an exclusive CRA's days on the Exclusive Lead Tracker.
      */
     public function scopeInSegmentationTracker(Builder $query): Builder
     {
-        foreach (User::whereNotNull('exclusive_from')->get(['id', 'exclusive_from']) as $cra) {
-            $query->where(fn (Builder $q) => $q->where('lead_moves.assigned_to', '!=', $cra->id)
-                ->orWhereDate('lead_moves.listed_on', '<', $cra->exclusive_from));
+        foreach (User::exclusiveStintsByCra() as $craId => $stints) {
+            foreach ($stints as [$from, $until]) {
+                $query->where(fn (Builder $q) => $q->where('lead_moves.assigned_to', '!=', $craId)
+                    ->orWhereDate('lead_moves.listed_on', '<', $from)
+                    ->when($until !== null, fn (Builder $q) => $q->orWhereDate('lead_moves.listed_on', '>', $until)));
+            }
         }
 
         return $query;

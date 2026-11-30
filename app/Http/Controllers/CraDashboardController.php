@@ -156,10 +156,13 @@ class CraDashboardController extends Controller
         $to = $cras->firstWhere('id', (int) $data['to']);
         $isKept = $lead->assigned_to === $to->id;
 
+        // The lead leaves its exclusive CRA: their POS tag comes off its order (the new CRA's own tag, if any, goes on with
+        // the tag sync).
         $isUntagged = false;
-        if (! $isKept && ! $to->isExclusiveOn(Lead::today()) && $this->hasExclusiveTag($lead)) {
+        $fromTag = $isKept ? null : $this->exclusiveTagToTakeOff($lead, $to);
+        if ($fromTag !== null) {
             try {
-                $isUntagged = $this->removeExclusiveTag($lead, $user, $pancake);
+                $isUntagged = $this->removeExclusiveTag($lead, $user, $pancake, $fromTag['id']);
             } catch (RuntimeException $e) {
                 return back()->withErrors(['assign' => "{$lead->customer_name}'s lead stays where it is: the exclusive tag couldn't come off its order. {$e->getMessage()}"]);
             }
@@ -192,17 +195,39 @@ class CraDashboardController extends Controller
         $name = $lead->customer_name ?: 'The customer';
 
         return back()->with('status', $isKept ? "{$name}'s lead stays with {$to->displayName()}." : "{$name}'s lead is now {$to->displayName()}'s."
-            .($isUntagged ? ' The '.config('exclusive_leads.order_tag.name').' tag was taken off its order.' : ''));
+            .($isUntagged ? ' The '.$fromTag['name'].' tag was taken off its order.' : ''));
+    }
+
+    /**
+     * The exclusive POS tag (any exclusive CRA's) that comes off the lead's order when it goes to $to: the one of the CRA it
+     * leaves, or one the synced order carries, never $to's own tag. Null when none applies.
+     *
+     * @return array{id: int, name: string}|null
+     */
+    private function exclusiveTagToTakeOff(Lead $lead, User $to): ?array
+    {
+        $tags = User::whereNotNull('exclusive_tag_id')->where('id', '!=', $to->id)->get(['id', 'exclusive_tag_id', 'exclusive_tag_name'])
+            ->map(fn (User $cra) => $cra->exclusiveTag())->keyBy('id')
+            // The first exclusive tag (Anna's), even when no CRA has it set any more.
+            ->put((int) config('exclusive_leads.order_tag.id'), ['id' => (int) config('exclusive_leads.order_tag.id'), 'name' => (string) config('exclusive_leads.order_tag.name')]);
+        $ownTag = $lead->assignee?->exclusiveTag();
+        if ($ownTag !== null && $ownTag['id'] !== (int) $to->exclusive_tag_id && $this->hasExclusiveTag($lead, $ownTag['id'])) {
+            return $ownTag;
+        }
+
+        $onOrder = array_map('intval', PancakeOrder::where('pancake_order_id', $this->orderNumber($lead))->value('tags') ?? []);
+
+        return $tags->first(fn (array $tag) => in_array($tag['id'], $onOrder, true) && $tag['id'] !== (int) $to->exclusive_tag_id);
     }
 
     /**
      * Whether the lead's own order may carry the exclusive POS tag: it does in the synced orders, or the lead is on the
      * Exclusive Lead Tracker (a tag added in Pancake shows up here only after the next sync).
      */
-    private function hasExclusiveTag(Lead $lead): bool
+    private function hasExclusiveTag(Lead $lead, int $tagId): bool
     {
-        return PancakeOrder::where('pancake_order_id', $this->orderNumber($lead))->whereJsonContains('tags', (int) config('exclusive_leads.order_tag.id'))->exists()
-            || $lead->assignee?->exclusive_from !== null
+        return PancakeOrder::where('pancake_order_id', $this->orderNumber($lead))->whereJsonContains('tags', $tagId)->exists()
+            || $lead->assignee?->isOnExclusiveTracker()
             || ExclusiveListLead::where('lead_id', $lead->id)->exists()
             || ExclusiveReservedLead::where('lead_id', $lead->id)->exists();
     }
@@ -213,12 +238,12 @@ class CraDashboardController extends Controller
      *
      * @throws RuntimeException when Pancake can't be reached or the change doesn't save cleanly
      */
-    private function removeExclusiveTag(Lead $lead, User $user, PancakeClient $pancake): bool
+    private function removeExclusiveTag(Lead $lead, User $user, PancakeClient $pancake, int $tagId): bool
     {
         $orderNumber = $this->orderNumber($lead);
 
         try {
-            $tags = $pancake->removeOrderTag($orderNumber, (int) config('exclusive_leads.order_tag.id'));
+            $tags = $pancake->removeOrderTag($orderNumber, $tagId);
         } catch (RuntimeException $e) {
             Log::warning('Exclusive tag not removed', ['lead_id' => $lead->id, 'order' => $orderNumber, 'user_id' => $user->id, 'message' => $e->getMessage()]);
 

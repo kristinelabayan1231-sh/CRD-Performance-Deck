@@ -1431,7 +1431,7 @@
                                     <div class="min-w-0">
                                         <p class="flex items-center gap-1.5" style="margin: 0; font-size: 12px; font-weight: 600; color: var(--pb-soft)"><span class="flex items-center justify-center" style="width: 20px; height: 20px; border-radius: 50%; font-size: 11px; font-weight: 700; {{ $medal($row['rank']) }}">{{ $row['rank'] }}</span>Rank {{ $row['rank'] }}</p>
                                         <h3 style="margin: 1px 0 0; font-size: 16px; font-weight: 700">{{ $row['user']->displayName() }}</h3>
-                                        @if ($row['user']->exclusive_from)
+                                        @if ($row['user']->isOnExclusiveTracker())
                                             <p style="margin: 2px 0 0; font-size: 12px; {{ $muted }}">Exclusive leads @if ($exclusive) · <a href="#exclusive" style="{{ $link }}">see the section</a>@endif</p>
                                         @endif
                                     </div>

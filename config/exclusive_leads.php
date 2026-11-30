@@ -48,6 +48,8 @@ return [
     // before it every sale of hers was exclusive work.
     'pancake_leads_from' => '2026-11-18',
 
+    // Real day from which an exclusive CRA's FSD leads come only from their FSD accounts (Settings): no random FSD leads.
+    'fsd_accounts_only_from' => '2026-12-01',
     // A daily target: the month's is this × her working days (days off have none).
     'confirmed_orders_per_day' => 54,
 

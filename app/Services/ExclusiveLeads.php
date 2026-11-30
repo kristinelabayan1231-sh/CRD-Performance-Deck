@@ -89,6 +89,9 @@ class ExclusiveLeads
      */
     public function sync(CarbonImmutable $day): array
     {
+        // A CRA whose stint ended (moved back to the Segmentation Tracker) holds nothing for days ahead any more.
+        ExclusiveReservedLead::whereNotIn('user_id', User::exclusiveOn($day)->select('id'))->delete();
+
         return LeadGenerator::cras()
             ->filter(fn (User $cra) => $cra->isExclusiveOn($day))
             ->mapWithKeys(fn (User $cra) => [$cra->displayName() => $this->syncCra($cra, $day)])
@@ -140,6 +143,11 @@ class ExclusiveLeads
         }
 
         $this->releaseLeftovers($cra, $day);
+
+        // From fsd_accounts_only_from, FSD leads come only from the CRA's FSD accounts: random leads held earlier go back.
+        if (self::fsdFromAccountsOnly($day)) {
+            ExclusiveReservedLead::where('user_id', $cra->id)->where('source', self::RANDOM)->delete();
+        }
 
         // The day's new leads come from those held for her: hold up to autoHold() first.
         if ($isFlat) {
@@ -347,8 +355,8 @@ class ExclusiveLeads
         $found = [];
 
         // Her own customers first (High AOV / VIP, handled, her FSA accounts' customers: nobody else gets those), then
-        // random FSD leads. The second pass runs only when the first leaves room.
-        foreach ([false, true] as $isRandomPass) {
+        // random FSD leads. The second pass runs only when the first leaves room, and not from fsd_accounts_only_from.
+        foreach (self::fsdFromAccountsOnly($day) ? [false] : [false, true] as $isRandomPass) {
             for ($offset = 0; count($found) < $count; $offset += self::HOLD_BATCH) {
                 $batch = (clone $pool)->offset($offset)->limit(self::HOLD_BATCH)->get($columns);
                 $leads = app(BacklogFill::class)->withoutReordered($batch, $phoneOf);
@@ -459,13 +467,14 @@ class ExclusiveLeads
         $classify = $this->classifier($cra, $day, $waiting);
         $niches = NicheRules::current();
         $tiers = [self::HIGH_VALUE => [], self::HANDLED => [], self::FSA => [], self::RANDOM => []];
+        $randomOff = self::fsdFromAccountsOnly($day);
 
         foreach ($waiting as $lead) {
             ['owner' => $owner, 'source' => $source] = $classify($lead);
 
             $skip = isset($listedThisMonth[$lead->id]) || isset($leftoverIds[$lead->id])
                 || ($owner !== null && $owner !== $cra->id)
-                || ($source === self::RANDOM && ($lead->lead_type !== Lead::TYPE_FSD || ! $niches->allows($cra->id, $lead->product_name)));
+                || ($source === self::RANDOM && ($randomOff || $lead->lead_type !== Lead::TYPE_FSD || ! $niches->allows($cra->id, $lead->product_name)));
 
             if (! $skip) {
                 $tiers[$source][] = $lead;
@@ -847,6 +856,17 @@ class ExclusiveLeads
         return CarbonImmutable::parse(config('exclusive_leads.pancake_leads_from'));
     }
 
+    /**
+     * From exclusive_leads.fsd_accounts_only_from (a real day), an exclusive CRA's FSD leads come only from their FSD
+     * accounts' customers (FSA): no more random FSD leads. Lead day $leadDay goes by its paired real day.
+     */
+    public static function fsdFromAccountsOnly(CarbonImmutable $leadDay): bool
+    {
+        $from = config('exclusive_leads.fsd_accounts_only_from');
+
+        return $from !== null && WorkingDate::realDayFor($leadDay)->toDateString() >= $from;
+    }
+
     public static function buildFrom(): CarbonImmutable
     {
         return CarbonImmutable::parse(config('exclusive_leads.build_from'));
@@ -903,7 +923,7 @@ class ExclusiveLeads
      */
     public function cras(): Collection
     {
-        return User::query()->whereNotNull('exclusive_from')->where('is_active', true)
+        return User::query()->onExclusiveTracker()->where('is_active', true)
             ->get()->sortBy(fn (User $cra) => mb_strtolower($cra->displayName()))->values();
     }
 
@@ -965,7 +985,7 @@ class ExclusiveLeads
         }
 
         $listed = $this->firstListed($cra, $to);
-        $tagged = $this->taggedCustomers();
+        $tagged = $this->taggedCustomers($cra);
         $pancakeLeadsFrom = self::pancakeLeadsFrom();
         $customers = app(CustomerDatabase::class);
         $types = [];
@@ -1073,7 +1093,7 @@ class ExclusiveLeads
      */
     public function exclusiveCustomers(User $cra, CarbonImmutable $to): array
     {
-        return $this->assignedCustomers($cra, $to) + $this->taggedCustomers();
+        return $this->assignedCustomers($cra, $to) + $this->taggedCustomers($cra);
     }
 
     /**
@@ -1145,13 +1165,18 @@ class ExclusiveLeads
     }
 
     /**
-     * The customers (last 10 digits of the number) with an order carrying the exclusive POS tag, for the Tag column.
+     * The customers (last 10 digits of the number) with an order carrying the CRA's own exclusive POS tag, for the Tag
+     * column and their exclusive sales. None when the CRA has no tag set.
      *
      * @return array<string, int> phone key => any value, to look up with isset()
      */
-    public function taggedCustomers(): array
+    public function taggedCustomers(User $cra): array
     {
-        return PancakeOrder::whereJsonContains('tags', config('exclusive_leads.order_tag.id'))
+        if (! $cra->exclusive_tag_id) {
+            return [];
+        }
+
+        return PancakeOrder::whereJsonContains('tags', (int) $cra->exclusive_tag_id)
             ->whereNotNull('phone_key')
             ->distinct()
             ->pluck('phone_key')

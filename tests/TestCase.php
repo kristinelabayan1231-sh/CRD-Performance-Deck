@@ -2,6 +2,7 @@
 
 namespace Tests;
 
+use App\Models\User;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
 use Illuminate\Process\PendingProcess;
 use Illuminate\Support\Facades\Artisan;
@@ -16,6 +17,9 @@ abstract class TestCase extends BaseTestCase
     protected function setUp(): void
     {
         parent::setUp();
+
+        // A rolled-back test leaves no stints behind, but the short cache of them would.
+        User::refreshExclusiveStints();
 
         // Never let a test reach the real retention API (or anything else).
         Http::preventStrayRequests();

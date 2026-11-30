@@ -156,7 +156,8 @@ class ExclusiveLeadController extends Controller
             ],
             'products' => Product::crd()->orderBy('name')->pluck('name'),
             'listedDays' => $listDetails['days'] ?? null,
-            'taggedCustomers' => $exclusive->taggedCustomers(),
+            'taggedCustomers' => $exclusive->taggedCustomers($cra),
+            'exclusiveTag' => $cra->exclusiveTag(),
             'upcomingCount' => count($upcoming),
             'sources' => isset($listDetails) ? $listDetails['sources'] + $upcoming : ($search ? $exclusive->latestSources($cra) : $exclusive->sourcesFor($cra, $leadDay)),
             'allPhonesUrl' => route('exclusive-leads.phones', $wholeList = array_filter(['cra' => $cra->id, 'month' => $month->format('Y-m'), 'type' => $filters['type'] ?? null, 'product' => $filters['product'] ?? null])),
@@ -220,11 +221,12 @@ class ExclusiveLeadController extends Controller
         abort_if($this->isViewOnly($request->user(), $cra), 403, 'You can only view this list.');
         $details = $exclusive->listDetailsBetween($cra, $month->startOfMonth(), $month->endOfMonth()->startOfDay());
         $upcoming = $exclusive->upcomingSources($cra, $month);
-        $taggedCustomers = $exclusive->taggedCustomers();
+        $taggedCustomers = $exclusive->taggedCustomers($cra);
+        $tagName = $cra->exclusiveTag()['name'] ?? null;
 
         $leads = $list->with('assignee')
             ->lazy(1000)
-            ->map(function (Lead $lead) use ($details, $upcoming, $taggedCustomers) {
+            ->map(function (Lead $lead) use ($details, $upcoming, $taggedCustomers, $tagName) {
                 $listed = $details['days'][$lead->id] ?? null;
                 $source = $details['sources'][$lead->id] ?? $upcoming[$lead->id] ?? null;
 
@@ -244,7 +246,7 @@ class ExclusiveLeadController extends Controller
                     self::SOURCE_LABELS[$source] ?? $source,
                     $listed ? CarbonImmutable::parse($listed['last']) : null,
                     $listed['count'] ?? null,
-                    isset($taggedCustomers[LeadGenerator::normalizePhone((string) $lead->phone_number)]) ? config('exclusive_leads.order_tag.name') : null,
+                    isset($taggedCustomers[LeadGenerator::normalizePhone((string) $lead->phone_number)]) ? $tagName : null,
                 ];
             });
 
@@ -355,19 +357,37 @@ class ExclusiveLeadController extends Controller
     }
 
     /**
-     * Active CRAs that can move in, the ones already in, and the FSA accounts whose customers go to each of those.
+     * Every active CRA with the tracker they work on now, any move planned and their earlier stints (Settings → Which
+     * tracker each CRA works on), and each one's POS tag and FSA accounts (set ahead of a move too).
      *
      * @param  Collection<int, User>  $exclusiveCras
-     * @return array{available: Collection<int, User>, current: Collection<int, User>, fsa: Collection<int, Collection<int, ExclusiveFsaAccount>>, sellers: list<string>}
+     * @return array{all: Collection<int, array{cra: User, now: string, next: ?string, history: string}>, current: Collection<int, User>, fsa: Collection<int, Collection<int, ExclusiveFsaAccount>>, sellers: list<string>, today: CarbonImmutable}
      */
     private function settingsCras(Collection $exclusiveCras): array
     {
+        $today = Lead::today();
+        $real = fn (string $leadDay) => WorkingDate::realDayFor(CarbonImmutable::parse($leadDay))->format('M j, Y');
+        $cras = LeadGenerator::cras()->sortBy(fn (User $cra) => mb_strtolower($cra->displayName()))->values();
+
         return [
-            'available' => LeadGenerator::cras()->whereNull('exclusive_from')->values(),
+            'all' => $cras->map(function (User $cra) use ($today, $real) {
+                $isExclusive = $cra->isExclusiveOn($today);
+                $stints = $cra->exclusiveStints();
+                $next = match (true) {
+                    $cra->exclusive_from !== null && $cra->exclusive_from->greaterThan($today) => 'Exclusive from '.$real($cra->exclusive_from->toDateString()),
+                    $isExclusive && $cra->exclusive_until !== null => 'Segmentation from '.$real($cra->exclusive_until->addDay()->toDateString()),
+                    default => null,
+                };
+                $history = collect($stints)->filter(fn (array $stint) => $stint[0] <= $today->toDateString())
+                    ->map(fn (array $stint) => $stint[1] !== null ? 'Exclusive '.$real($stint[0]).' – '.$real($stint[1]) : 'Exclusive since '.$real($stint[0]))->join(' · ');
+
+                return ['cra' => $cra, 'now' => $isExclusive ? 'Exclusive' : 'Segmentation', 'next' => $next, 'history' => $history !== '' ? $history : 'Segmentation Tracker only'];
+            }),
             'current' => $exclusiveCras,
-            // Each exclusive CRA's FSA accounts (ExclusiveFsaCustomers), and the Pancake accounts to pick from.
-            'fsa' => ExclusiveFsaAccount::whereIn('user_id', $exclusiveCras->pluck('id'))->orderBy('seller_name')->get()->groupBy('user_id'),
+            // Each CRA's FSA accounts (ExclusiveFsaCustomers), and the Pancake accounts to pick from.
+            'fsa' => ExclusiveFsaAccount::whereIn('user_id', $cras->pluck('id'))->orderBy('seller_name')->get()->groupBy('user_id'),
             'sellers' => rescue(fn () => ExclusiveFsaAccountController::sellerNames(), []),
+            'today' => WorkingDate::realToday(),
         ];
     }
 

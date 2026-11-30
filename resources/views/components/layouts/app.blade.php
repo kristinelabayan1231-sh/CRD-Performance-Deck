@@ -178,7 +178,7 @@
         {{-- The redesign's shared page touches (page-skin.js) stay off the pages with their own design. --}}
         <main @class(['float-in flex-1 px-4 pt-4 pb-8 sm:px-6', 'lg:flex lg:min-h-0 lg:flex-col lg:overflow-hidden' => $fit]) data-skin="{{ request()->routeIs('home', 'dashboard', 'dashboard.*', 'presentation-board.index', 'segmentation.index', 'segmentation.weekly', 'exclusive-leads.index', 'sms-reminders.*', 'settings.*', 'user-access.*', 'roles.*') ? 'off' : 'on' }}">
             {{-- Only the Segmentation Tracker runs on the working date (its header shows it as a pill); the Exclusive Lead Tracker is by real date with paired lead days. --}}
-            @if (request()->routeIs('segmentation.*', 'exclusive-leads.*') && ! request()->routeIs('segmentation.index') && ($workingDate = \App\Support\WorkingDate::get()))
+            @if (request()->routeIs('segmentation.*', 'exclusive-leads.*') && ! request()->routeIs('segmentation.index', 'exclusive-leads.index') && ($workingDate = \App\Support\WorkingDate::get()))
                 <div role="note" class="mb-2 flex flex-wrap items-center gap-x-1.5 text-xs text-muted">
                     <span class="font-semibold">Working date: {{ $workingDate->format('M j, Y') }}</span>
                     @if (request()->routeIs('exclusive-leads.*'))
