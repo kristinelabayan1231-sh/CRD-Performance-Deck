@@ -15,7 +15,7 @@ use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Illuminate\Support\Str;
 
-#[Fillable(['name', 'display_name', 'sms_name', 'cra_order', 'pancake_name', 'exclusive_from', 'daily_sales_goal', 'show_product_qty', 'email', 'password', 'google_id', 'avatar', 'role_id', 'is_active', 'deactivated_at', 'granted_by', 'last_login_at'])]
+#[Fillable(['name', 'display_name', 'sms_name', 'cra_order', 'pancake_name', 'exclusive_from', 'exclusive_until', 'exclusive_tag_id', 'exclusive_tag_name', 'daily_sales_goal', 'show_product_qty', 'email', 'password', 'google_id', 'avatar', 'role_id', 'is_active', 'deactivated_at', 'granted_by', 'last_login_at'])]
 #[Hidden(['password', 'remember_token', 'recording_token', 'call_webhook_url'])]
 class User extends Authenticatable
 {
@@ -33,6 +33,7 @@ class User extends Authenticatable
             'email_verified_at' => 'datetime',
             'last_login_at' => 'datetime',
             'exclusive_from' => 'immutable_date',
+            'exclusive_until' => 'immutable_date',
             'recording_token_created_at' => 'datetime',
             'call_webhook_url' => 'encrypted',
             'password' => 'hashed',
@@ -80,16 +81,110 @@ class User extends Authenticatable
     }
 
     /**
-     * On the Exclusive Lead Tracker on $day, not the Segmentation Tracker (Settings, ExclusiveLeads).
+     * Every CRA's earlier stints on the Exclusive Lead Tracker (a handful of rows), read at most once a minute for all of
+     * them: isExclusiveOn() runs per lead in some loops.
+     *
+     * @var array{at: int, stints: array<int, list<array{0: string, 1: string}>>}|null
+     */
+    private static ?array $pastExclusiveStints = null;
+
+    /**
+     * On the Exclusive Lead Tracker on lead day $day, not the Segmentation Tracker (Settings, ExclusiveLeads): inside the
+     * current or planned stint (exclusive_from, exclusive_until), or inside an earlier one (ExclusivePeriod).
      */
     public function isExclusiveOn(CarbonImmutable $day): bool
     {
-        return $this->exclusive_from !== null && $this->exclusive_from->toDateString() <= $day->toDateString();
+        $date = $day->toDateString();
+
+        foreach ($this->exclusiveStints() as [$from, $until]) {
+            if ($from <= $date && ($until === null || $date <= $until)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
+    /**
+     * Every stint on the Exclusive Lead Tracker, earliest first, as lead-day strings [from, until or null].
+     *
+     * @return list<array{0: string, 1: ?string}>
+     */
+    public function exclusiveStints(): array
+    {
+        if (self::$pastExclusiveStints === null || self::$pastExclusiveStints['at'] < time() - 60) {
+            $stints = [];
+            foreach (ExclusivePeriod::orderBy('starts_on')->get(['user_id', 'starts_on', 'ends_on']) as $period) {
+                $stints[$period->user_id][] = [$period->starts_on->toDateString(), $period->ends_on->toDateString()];
+            }
+            self::$pastExclusiveStints = ['at' => time(), 'stints' => $stints];
+        }
+
+        $current = $this->exclusive_from !== null ? [[$this->exclusive_from->toDateString(), $this->exclusive_until?->toDateString()]] : [];
+
+        return [...(self::$pastExclusiveStints['stints'][$this->id] ?? []), ...$current];
+    }
+
+    /**
+     * Every CRA who ever had a stint on the Exclusive Lead Tracker (current, planned or earlier), with their stints.
+     *
+     * @return array<int, list<array{0: string, 1: ?string}>> CRA id => stints
+     */
+    public static function exclusiveStintsByCra(): array
+    {
+        return self::query()->whereNotNull('exclusive_from')->orWhereIn('id', ExclusivePeriod::select('user_id'))
+            ->get(['id', 'exclusive_from', 'exclusive_until'])
+            ->mapWithKeys(fn (User $cra) => [$cra->id => $cra->exclusiveStints()])->all();
+    }
+
+    /**
+     * Forget the earlier stints read, after a move changed them.
+     */
+    public static function refreshExclusiveStints(): void
+    {
+        self::$pastExclusiveStints = null;
+    }
+
+    /**
+     * On the Exclusive Lead Tracker today or from a planned day on: their current stint hasn't ended.
+     */
+    public function isOnExclusiveTracker(?CarbonImmutable $today = null): bool
+    {
+        $today ??= Lead::today();
+
+        return $this->exclusive_from !== null && ($this->exclusive_until === null || $this->exclusive_until->toDateString() >= $today->toDateString());
+    }
+
+    /**
+     * CRAs on the Exclusive Lead Tracker on lead day $day.
+     */
     public function scopeExclusiveOn(Builder $query, CarbonImmutable $day): void
     {
-        $query->whereNotNull('exclusive_from')->whereDate('exclusive_from', '<=', $day);
+        $query->where(fn (Builder $q) => $q
+            ->where(fn (Builder $q) => $q->whereNotNull('exclusive_from')->whereDate('exclusive_from', '<=', $day)
+                ->where(fn (Builder $q) => $q->whereNull('exclusive_until')->orWhereDate('exclusive_until', '>=', $day)))
+            ->orWhereIn('id', ExclusivePeriod::whereDate('starts_on', '<=', $day)->whereDate('ends_on', '>=', $day)->select('user_id')));
+    }
+
+    /**
+     * CRAs on the Exclusive Lead Tracker today or from a planned day on (isOnExclusiveTracker()).
+     */
+    public function scopeOnExclusiveTracker(Builder $query, ?CarbonImmutable $today = null): void
+    {
+        $today ??= Lead::today();
+
+        $query->whereNotNull('exclusive_from')
+            ->where(fn (Builder $q) => $q->whereNull('exclusive_until')->orWhereDate('exclusive_until', '>=', $today));
+    }
+
+    /**
+     * The POS order tag that goes with this CRA's exclusive leads (Settings), or null when none is set.
+     *
+     * @return array{id: int, name: string}|null
+     */
+    public function exclusiveTag(): ?array
+    {
+        return $this->exclusive_tag_id ? ['id' => (int) $this->exclusive_tag_id, 'name' => (string) ($this->exclusive_tag_name ?: "Tag #{$this->exclusive_tag_id}")] : null;
     }
 
     public function role(): BelongsTo

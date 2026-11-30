@@ -29,7 +29,7 @@ class ExclusiveLeadPageTest extends TestCase
     {
         return User::create([
             'email' => strtolower($name).'@example.com', 'display_name' => $name, 'pancake_name' => 'P '.$name,
-            'role_id' => Role::firstWhere('slug', $slug)->id, 'is_active' => true, 'exclusive_from' => $exclusiveFrom,
+            'role_id' => Role::firstWhere('slug', $slug)->id, 'is_active' => true, 'exclusive_from' => $exclusiveFrom, 'exclusive_tag_id' => $exclusiveFrom ? 749 : null, 'exclusive_tag_name' => $exclusiveFrom ? 'CRD - ANNA (EXCLUSIVE LEADS)' : null,
         ]);
     }
 
@@ -52,7 +52,7 @@ class ExclusiveLeadPageTest extends TestCase
 
         $this->actingAs($joanna)->get(route('exclusive-leads.index'))
             ->assertOk()
-            ->assertSee('Working date: Oct 7, 2026')
+            ->assertSee('leads of Oct 7')
             ->assertSee('Friday, Nov 6')
             ->assertSee('from Oct 7')
             ->assertSee('November plans 6,250 different leads: 0 so far, then up to 250 new leads a day.');
@@ -810,7 +810,7 @@ class ExclusiveLeadPageTest extends TestCase
         $this->actingAs($this->user(Role::CRA_SUPERVISOR, 'Lead'))->get(route('exclusive-leads.index'))
             ->assertOk()
             ->assertSee('Settings · Exclusive Lead Tracker')
-            ->assertSee('Move back')
+            ->assertSee('Move to Segmentation')
             ->assertSee('Move to Exclusive');
     }
 }

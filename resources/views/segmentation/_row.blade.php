@@ -202,7 +202,7 @@
         <td data-col="order_tag" class="px-4 py-3">
             @isset($taggedCustomers[\App\Services\LeadGenerator::normalizePhone((string) $lead->phone_number)])
                 <span class="inline-flex items-center gap-1.5">
-                    <span class="rounded-full bg-brand-100 px-2.5 py-1 text-xs font-semibold whitespace-nowrap text-brand-700">{{ config('exclusive_leads.order_tag.name') }}</span>
+                    <span class="rounded-full bg-brand-100 px-2.5 py-1 text-xs font-semibold whitespace-nowrap text-brand-700">{{ $exclusiveTag['name'] ?? '' }}</span>
                     @can('exclusive_leads.manage')
                         {{-- Supervisors: the tag comes off the order and the lead off her list; another lead takes its place --}}
                         <form method="POST" action="{{ route('exclusive-leads.order-tag.destroy', $lead) }}"
@@ -214,8 +214,8 @@
                         </form>
                     @endcan
                 </span>
-            @elseif ($readOnly)
-                <span class="text-xs text-muted">—</span>
+            @elseif ($readOnly || empty($exclusiveTag))
+                <span class="text-xs text-muted" @if (empty($exclusiveTag)) title="No POS tag is set for this CRA yet (Settings)" @endif>—</span>
             @else
                 {{-- The CRA whose list it is and supervisors can tag; other CRAs only view it --}}
                 <form method="POST" action="{{ route('exclusive-leads.order-tag', $lead) }}" data-autosave>
@@ -223,7 +223,7 @@
                     <select name="order_tag" aria-label="Add a POS tag to the order of {{ $lead->customer_name }}"
                             class="h-9 max-w-64 rounded-full border-0 bg-canvas px-3 text-xs font-semibold text-muted focus:ring-2 focus:ring-brand-200 focus:outline-none">
                         <option value="" class="bg-white text-ink">— Add tag —</option>
-                        <option value="{{ config('exclusive_leads.order_tag.id') }}" class="bg-white text-ink">{{ config('exclusive_leads.order_tag.name') }}</option>
+                        <option value="{{ $exclusiveTag['id'] }}" class="bg-white text-ink">{{ $exclusiveTag['name'] }}</option>
                     </select>
                 </form>
             @endisset

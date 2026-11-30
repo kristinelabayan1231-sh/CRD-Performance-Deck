@@ -56,7 +56,7 @@ class ExclusiveFsaLeadsTest extends TestCase
     {
         return User::create([
             'email' => strtolower(strtok($name, ' ')).'@example.com', 'display_name' => $name, 'pancake_name' => $pancake,
-            'role_id' => Role::firstWhere('slug', Role::CRA)->id, 'is_active' => true, 'exclusive_from' => $exclusiveFrom,
+            'role_id' => Role::firstWhere('slug', Role::CRA)->id, 'is_active' => true, 'exclusive_from' => $exclusiveFrom, 'exclusive_tag_id' => $exclusiveFrom ? 749 : null, 'exclusive_tag_name' => $exclusiveFrom ? 'CRD - ANNA (EXCLUSIVE LEADS)' : null,
         ]);
     }
 
@@ -184,17 +184,20 @@ class ExclusiveFsaLeadsTest extends TestCase
         $this->assertSame([], app(LeadGenerator::class)->ownersFor([LeadGenerator::normalizePhone($lead->phone_number)])['fsa']);
     }
 
-    public function test_only_a_pancake_fsa_account_can_be_added_and_only_for_an_exclusive_cra(): void
+    public function test_only_a_pancake_fsa_account_can_be_added_and_each_account_goes_to_one_cra(): void
     {
         $lead = $this->lead('2026-11-06');
         $this->soldBy($this->regina->pancake_name, $lead, '2026-06-01');
+        $this->soldBy(self::FSA, $this->lead('2026-11-06'), '2026-06-02');
         $this->actingAs($this->supervisor);
 
         foreach (['NOBODY', $this->regina->pancake_name] as $notFsa) {
             $this->post(route('settings.exclusive-leads.fsa-accounts.store', $this->joanna), ['seller_name' => $notFsa])
                 ->assertSessionHasErrors(['seller_name' => 'Pick an FSA account from the list: it has to be a Pancake seller that is not a CRD account.']);
         }
-        $this->post(route('settings.exclusive-leads.fsa-accounts.store', $this->regina), ['seller_name' => self::FSA])->assertStatus(422);
+        // Joanna has it already: another CRA, even one set up ahead of their move, can't have it too.
+        $this->post(route('settings.exclusive-leads.fsa-accounts.store', $this->regina), ['seller_name' => self::FSA])
+            ->assertSessionHasErrors(['seller_name' => self::FSA." is already Joanna Rose's. Remove it there first."]);
 
         $this->assertSame([self::FSA], ExclusiveFsaAccount::pluck('seller_name')->all());
     }
@@ -213,6 +216,6 @@ class ExclusiveFsaLeadsTest extends TestCase
     {
         $this->actingAs($this->supervisor)->get(route('exclusive-leads.index'))
             ->assertOk()
-            ->assertSeeInOrder(['FSA accounts (1)', self::FSA, 'Add']);
+            ->assertSeeInOrder(['FSD accounts (1)', self::FSA, 'Add']);
     }
 }

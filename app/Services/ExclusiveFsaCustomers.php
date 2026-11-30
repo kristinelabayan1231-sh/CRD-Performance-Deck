@@ -3,7 +3,9 @@
 namespace App\Services;
 
 use App\Models\ExclusiveFsaAccount;
+use App\Models\Lead;
 use App\Models\PancakeOrder;
+use App\Models\User;
 
 /**
  * An exclusive CRA's FSA customers: customers no CRD account has ever sold to (current or former team accounts), whose
@@ -61,13 +63,15 @@ class ExclusiveFsaCustomers
     }
 
     /**
-     * The FSA accounts set for exclusive CRAs who are still active and on the Exclusive Lead Tracker.
+     * The FSA accounts set for CRAs who are active and on the Exclusive Lead Tracker today (a CRA moving in later gets
+     * their FSA customers from their first day there).
      *
      * @return array<string, int> seller name => CRA id
      */
     public function accounts(): array
     {
-        $active = LeadGenerator::cras()->whereNotNull('exclusive_from')->pluck('id')->all();
+        $today = Lead::today();
+        $active = LeadGenerator::cras()->filter(fn (User $cra) => $cra->isExclusiveOn($today))->pluck('id')->all();
 
         return ExclusiveFsaAccount::whereIn('user_id', $active)->orderBy('id')->pluck('user_id', 'seller_name')->all();
     }

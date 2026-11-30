@@ -1,31 +1,44 @@
 <x-layouts.app title="Exclusive Lead Tracker">
     <div class="flex flex-col">
-        <div class="mb-3 flex shrink-0 flex-wrap items-center justify-between gap-3">
-            <h1 class="text-xl font-semibold">Exclusive Lead Tracker <span class="text-sm font-normal text-muted">· {{ $readOnly ? 'Pick a day on the calendar to see its leads.' : 'Pick a day on the calendar, then update the leads below.' }}</span></h1>
+        @php($goalView = $cra && request('goals') === 'month' && ! $search ? 'month' : 'day')
+        @php($roundButton = 'relative grid size-10 place-items-center rounded-full border border-line bg-white text-ink transition hover:border-ink')
+        {{-- One row, as on the Segmentation Tracker: the title, the tracker's tabs, then the day, My schedule and Settings --}}
+        <div class="mb-3 flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2">
+            <h1 class="text-xl font-semibold" title="{{ $readOnly ? 'Pick a day to see its leads.' : 'Pick a day, then update the leads below.' }}">Exclusive Lead Tracker</h1>
+            @if ($cra)
+                @include('segmentation._tabs', ['exclusiveCra' => $cra, 'tabsOnly' => true])
+            @endif
 
-            <div class="flex flex-wrap items-center gap-3 text-sm">
+            <div class="ml-auto flex items-center gap-1.5">
+                @if ($cra)
+                    {{-- The real day picked and the lead day its leads come from --}}
+                    @php($pairedLeadDay = \App\Support\WorkingDate::leadDayFor($day))
+                    <span class="inline-flex h-10 cursor-help items-center gap-1.5 rounded-full bg-brand-100 px-3.5 text-[0.8125rem] font-bold whitespace-nowrap text-ink"
+                          title="This page goes by the real date (today is {{ \App\Support\WorkingDate::realToday()->format('M j') }}). Each day's leads come from the lead day paired with it.">
+                        <svg class="size-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path stroke-linecap="round" d="M16 3v4M8 3v4M3 10h18"/></svg>
+                        {{ $day->format('D, M j') }}
+                        @unless ($pairedLeadDay->isSameDay($day))
+                            <small class="text-[0.6875rem] font-medium text-ink/70">leads of {{ $pairedLeadDay->format('M j') }}</small>
+                        @endunless
+                    </span>
+                @endif
                 @if (auth()->user()->role?->slug === \App\Models\Role::CRA)
                     {{-- Opens the on-duty pop-up: log in for today, and the calendar to set days off ahead --}}
-                    <button type="button" data-schedule-open class="flex h-9 items-center gap-1.5 rounded-lg border border-line bg-white px-3 font-medium text-ink hover:border-brand-400 hover:text-brand-600">
-                        <svg class="size-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path stroke-linecap="round" d="M16 3v4M8 3v4M3 10h18"/></svg>
-                        My schedule
+                    <button type="button" data-schedule-open title="My schedule" aria-label="My schedule" class="{{ $roundButton }}">
+                        <svg class="size-4.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path stroke-linecap="round" d="M16 3v4M8 3v4M3 10h18"/></svg>
                     </button>
                 @endif
                 @if ($canManageSettings || $canSetLimits)
-                    <button type="button" onclick="document.getElementById('exclusive-settings').showModal()" aria-haspopup="dialog"
-                            class="flex h-9 items-center gap-1.5 rounded-lg border border-line bg-white px-3 font-medium text-ink hover:border-brand-400 hover:text-brand-600">
-                        <svg class="size-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path stroke-linecap="round" stroke-linejoin="round" d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg>
-                        Settings
+                    <button type="button" onclick="document.getElementById('exclusive-settings').showModal()" aria-haspopup="dialog" title="Settings" aria-label="Settings" class="{{ $roundButton }}">
+                        <svg class="size-4.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path stroke-linecap="round" stroke-linejoin="round" d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg>
                     </button>
                 @endif
             </div>
         </div>
 
         @if ($cra)
-            @php($goalView = request('goals') === 'month' && ! $search ? 'month' : 'day')
-            @include('segmentation._tabs', ['exclusiveCra' => $cra])
-            {{-- Same search and filters as the Segmentation Tracker --}}
-            <div class="mb-3 shrink-0" data-goal-panel="day" @if ($goalView !== 'day') hidden @endif>@include('segmentation._filters', ['filtersRoute' => 'exclusive-leads.index', 'oneCraAtATime' => true, 'dayLinks' => 'exclusive-leads._day-links', 'rangeHint' => "Leads on the lists of every day in this range."])</div>
+            {{-- Same search and filters as the Segmentation Tracker, in one bar --}}
+            <div class="mb-3 shrink-0 rounded-2xl border border-line bg-white p-2" data-goal-panel="day" @if ($goalView !== 'day') hidden @endif>@include('segmentation._filters', ['filtersRoute' => 'exclusive-leads.index', 'oneCraAtATime' => true, 'dayLinks' => 'exclusive-leads._day-links', 'rangeHint' => "Leads on the lists of every day in this range."])</div>
         @endif
 
         @if ($readOnly)
@@ -183,32 +196,33 @@
             {{-- The selected day --}}
             @php($quota = $dayMetrics['quota'])
             @php($dayAov = $dayMetrics['aov'])
-            <section aria-label="The day's goals" class="mb-3 rounded-2xl border border-line bg-white px-4 py-3">
-                <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <section aria-label="The day's goals" class="mb-3 overflow-hidden rounded-2xl border border-line bg-white">
+                <div class="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2.5">
                     <h2 class="text-sm font-semibold">{{ $day->format('l, M j') }} <span class="font-normal text-muted">· {{ number_format($dayMetrics['listed']) }} {{ \Illuminate\Support\Str::plural('lead', $dayMetrics['listed']) }}{{ $leadDay ? ' from '.$leadDay->format('M j') : '' }}</span>
                         @if ($dayMetrics['is_history'])
                             <span class="ml-1 rounded-full bg-canvas px-2 py-0.5 text-xs font-semibold text-muted">History · leads she already had</span>
                         @endif
                     </h2>
                 </div>
-                <div class="grid gap-x-8 gap-y-3 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-                    <dl class="grid grid-cols-2 gap-x-6 gap-y-3 lg:grid-cols-4">
+                {{-- One row of tiles, as the Segmentation Tracker's: each goal's figure in its chart colour, then the day's mix --}}
+                <div class="grid sm:grid-cols-2 xl:grid-cols-[repeat(4,minmax(0,1fr))_minmax(0,1.6fr)]">
+                    <dl class="contents">
                         @foreach ([
                             ['Leads worked', number_format($dayMetrics['worked']), '/ '.number_format($dayMetrics['listed']), $dayMetrics['left'] > 0 ? number_format($dayMetrics['left']).' left'.($day->isSameDay($today) ? ' for tomorrow' : '') : ($dayMetrics['listed'] > 0 ? 'All handled' : 'Nothing listed'), $dayMetrics['worked'], $dayMetrics['listed'], 'bg-brand-500'],
                             ['Repeat purchases', number_format($dayMetrics['repeat'] + $dayMetrics['retained']), '/ '.number_format($dayMetrics['repeat_goal']), number_format($dayMetrics['repeat']).' repeat · '.number_format($dayMetrics['retained']).' retained · goal '.$targets['repeat_percent'].'% of '.number_format($quota), $dayMetrics['repeat'] + $dayMetrics['retained'], $dayMetrics['repeat_goal'], 'bg-teal'],
                             ['Confirmed orders', number_format($dayMetrics['confirmed']), $dayMetrics['confirmed_goal'] > 0 ? '/ '.number_format($dayMetrics['confirmed_goal']).($day->isSameDay($today) ? ' today' : '') : null, ($dayMetrics['is_day_off'] ? 'Day off, no target · ' : '').'Month: '.number_format($actual['confirmed']).' of '.number_format($targets['confirmed_orders']), $dayMetrics['confirmed'], $dayMetrics['confirmed_goal'], 'bg-coral'],
                             ['AOV', $dayAov !== null ? '₱'.number_format($dayAov) : '—', '/ ₱'.number_format($targets['high_aov_min']), $dayAov === null ? 'No orders yet' : ($dayAov >= $targets['high_aov_min'] ? 'Meets ₱'.number_format($targets['high_aov_min']) : '₱'.number_format($targets['high_aov_min'] - $dayAov).' below ₱'.number_format($targets['high_aov_min'])), $dayAov ?? 0, $targets['high_aov_min'], 'bg-violet'],
                         ] as [$label, $value, $of, $note, $done, $goal, $bar])
-                            <div>
-                                <dt class="text-xs text-muted">{{ $label }}</dt>
-                                <dd class="font-display text-xl font-bold tabular-nums">{{ $value }} @if ($of)<small class="text-sm font-semibold text-muted">{{ $of }}</small>@endif</dd>
+                            <div class="border-b border-line px-4 py-3 xl:border-r xl:border-b-0">
+                                <dt class="text-xs font-semibold text-ink">{{ $label }}</dt>
+                                <dd @class(['font-display text-2xl font-bold tabular-nums', ['text-ink', 'text-teal-700', 'text-[#ea580c]', 'text-violet'][$loop->index]])>{{ $value }} @if ($of)<small class="text-sm font-semibold text-muted">{{ $of }}</small>@endif</dd>
                                 <dd class="my-1 h-1.5 overflow-hidden rounded-full bg-line" aria-hidden="true"><span class="block h-full rounded-full {{ $bar }}" style="width: {{ $goal > 0 ? min(100, $done / $goal * 100) : 0 }}%"></span></dd>
                                 <dd class="text-xs text-muted">{{ $note }}</dd>
                             </div>
                         @endforeach
                     </dl>
-                    <div>
-                        <p class="mb-1.5 text-xs text-muted">Daily mix by priority</p>
+                    <div class="px-4 py-3">
+                        <p class="mb-1.5 text-xs font-semibold text-ink">Daily mix by priority</p>
                         @include('exclusive-leads._mix', ['mix' => $dayMetrics['mix']])
                         @if ($dayMetrics['pos'] > 0)
                             <p class="mt-1.5 text-xs text-muted">Plus {{ number_format($dayMetrics['pos']) }} of her own POS {{ \Illuminate\Support\Str::plural('sale', $dayMetrics['pos']) }}, not counted in the quota.</p>
@@ -228,7 +242,9 @@
 
             @php($lockAssignee = true)
             @php($switch = $unprocessed && $processed ? ['unprocessed' => $unprocessed->total(), 'processed' => $processed->total()] : null)
-            <div class="flex-col gap-3 [&:not([hidden])]:flex" data-goal-panel="day" @if ($goalView !== 'day') hidden @endif>
+            {{-- The list, with the customer panel beside it once a customer is open (wide screens), as on the Segmentation Tracker --}}
+            <div class="flex-col gap-3 [&:not([hidden])]:flex lg:items-start lg:[&:not([hidden])]:grid lg:has-[>[data-spiels-panel]:not([hidden])]:grid-cols-[minmax(0,1fr)_22rem]" data-goal-panel="day" @if ($goalView !== 'day') hidden @endif>
+            <div class="flex min-w-0 flex-col gap-3">
                 @if ($unprocessed)
                     @include('segmentation._section', [
                         'leads' => $unprocessed, 'id' => 'unprocessed', 'title' => 'Pending',
@@ -243,6 +259,8 @@
                         'empty' => $search ? 'No catered leads match this search.' : ($filters['type'] || $filters['product'] ? 'No catered customers for this filter yet.' : ($range ? 'No catered customers on these days\' lists yet.' : ($wholeMonth ? 'No catered customers on this month\'s lists yet.' : 'No catered customers for this day yet.'))),
                     ])
                 @endif
+            </div>
+            @include('segmentation._spiels-panel', ['docked' => true])
             </div>
         @endunless
     </div>
@@ -259,7 +277,6 @@
                 <iframe title="Full list" class="min-h-0 w-full flex-1 border-0" src="about:blank"></iframe>
             </div>
         </dialog>
-        @include('segmentation._spiels-panel')
         @include('segmentation._note-dialog')
         @include('segmentation._recording-dialog')
     @endif

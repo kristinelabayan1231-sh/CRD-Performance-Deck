@@ -32,7 +32,11 @@ class ExclusiveLeadTagController extends Controller
         );
         abort_unless($this->isOnExclusiveTracker($lead), 404);
 
-        $tagId = (int) config('exclusive_leads.order_tag.id');
+        // The tag of the exclusive CRA the lead belongs to.
+        $cra = $tagging->craOf($lead);
+        $tag = $cra?->exclusiveTag();
+        abort_if($tag === null, 422, 'No POS tag is set for this CRA yet. Set it in the Exclusive Lead Tracker settings.');
+        $tagId = $tag['id'];
         $request->validate(['order_tag' => ['required', Rule::in([(string) $tagId])]], [
             'order_tag.required' => 'Pick the tag to add.',
             'order_tag.in' => "That tag isn't available.",
@@ -56,12 +60,11 @@ class ExclusiveLeadTagController extends Controller
         ]);
 
         // From now on the website looks after the tag: it comes off if the lead leaves her.
-        $cra = $tagging->owner(Lead::today());
-        if ($cra !== null && ($lead->assigned_to === $cra->id || ExclusiveReservedLead::where('lead_id', $lead->id)->where('user_id', $cra->id)->exists())) {
+        if ($cra->isExclusiveOn(Lead::today()) && ($lead->assigned_to === $cra->id || ExclusiveReservedLead::where('lead_id', $lead->id)->where('user_id', $cra->id)->exists())) {
             $tagging->note($cra, $lead, ['tagged_at' => now(), 'failed_at' => null, 'last_error' => null]);
         }
 
-        return response()->json(['order_tag' => config('exclusive_leads.order_tag.name')]);
+        return response()->json(['order_tag' => $tag['name']]);
     }
 
     /**
@@ -70,8 +73,8 @@ class ExclusiveLeadTagController extends Controller
      */
     public function destroy(Request $request, Lead $lead, ExclusiveLeadTagging $tagging): RedirectResponse
     {
-        $cra = $tagging->owner(Lead::today());
-        abort_if($cra === null, 404);
+        $cra = $tagging->craOf($lead);
+        abort_if($cra === null || $cra->exclusiveTag() === null, 404);
         $name = $lead->customer_name ?: 'The customer';
 
         try {
@@ -84,12 +87,12 @@ class ExclusiveLeadTagController extends Controller
             return back()->with('status', "{$name}'s lead stays with {$cra->displayName()}: the tag couldn't come off its order. {$e->getMessage()}");
         }
 
-        return back()->with('status', "{$name}'s lead is off {$cra->displayName()}'s list and the ".config('exclusive_leads.order_tag.name').' tag is off its order. Another lead took its place.');
+        return back()->with('status', "{$name}'s lead is off {$cra->displayName()}'s list and the ".$cra->exclusiveTag()['name'].' tag is off its order. Another lead took its place.');
     }
 
     private function isOnExclusiveTracker(Lead $lead): bool
     {
-        return $lead->assignee?->exclusive_from !== null
+        return $lead->assignee?->isOnExclusiveTracker()
             || ExclusiveListLead::where('lead_id', $lead->id)->exists()
             || ExclusiveReservedLead::where('lead_id', $lead->id)->exists();
     }
