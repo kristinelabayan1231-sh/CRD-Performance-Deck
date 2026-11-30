@@ -31,6 +31,9 @@ class LeadOwnerCorrectionsTest extends TestCase
     {
         parent::setUp();
 
+        // The saved High AOV / VIP CRA rule (customers.high_value_follows_owner off); the owner-by-orders rule is ExclusiveOwnerRuleTest.
+        config(['customers.high_value_follows_owner' => false]);
+
         $this->travelTo(CarbonImmutable::parse('2026-11-06 09:00', 'Asia/Manila'));
         $this->joanna = $this->cra('Joanna', 'CRD ANNA', '2026-11-01');
         $this->july = $this->cra('July', 'CRD JULY ANN');
