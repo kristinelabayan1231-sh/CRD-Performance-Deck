@@ -343,7 +343,9 @@ class HighValueCustomers
     }
 
     /**
-     * The CRA set for each of these numbers' customers, by number (only customers with one).
+     * The CRA set for each of these numbers' customers, by number (only customers with one). With
+     * customers.high_value_follows_owner on, a customer's own CRA by orders (CustomerOwners: claimed, else most orders,
+     * the last CRA when level) wins over the CRA saved by the High AOV rule, unless an admin or manager set it by hand.
      *
      * @param  list<string>  $phoneKeys
      * @return array<string, int>
@@ -352,7 +354,19 @@ class HighValueCustomers
     {
         $primaries = CustomerLink::whereIn('phone_key', $phoneKeys)->pluck('primary_phone_key', 'phone_key');
         $primaryOf = collect($phoneKeys)->mapWithKeys(fn (string $key) => [$key => $primaries[$key] ?? $key]);
-        $cras = CustomerAccount::whereIn('phone_key', $primaryOf->unique()->values())->whereNotNull('assigned_cra_id')->pluck('assigned_cra_id', 'phone_key');
+        $accounts = CustomerAccount::whereIn('phone_key', $primaryOf->unique()->values())->whereNotNull('assigned_cra_id')
+            ->get(['phone_key', 'assigned_cra_id', 'cra_set_by_hand'])->keyBy('phone_key');
+        $cras = $accounts->map(fn (CustomerAccount $account) => (int) $account->assigned_cra_id);
+
+        if (config('customers.high_value_follows_owner') && $accounts->isNotEmpty()) {
+            $byRule = $accounts->reject(fn (CustomerAccount $account) => $account->cra_set_by_hand)->keys()->map(fn ($key) => (string) $key)->values()->all();
+            $active = LeadGenerator::cras()->pluck('id')->flip();
+            foreach (app(CustomerOwners::class)->for($byRule) as $key => $owner) {
+                if (isset($active[$owner])) {
+                    $cras[(string) $key] = (int) $owner;
+                }
+            }
+        }
 
         return $primaryOf->map(fn (string $primary) => $cras[$primary] ?? null)->filter()->map(fn ($id) => (int) $id)->all();
     }
@@ -435,6 +449,64 @@ class HighValueCustomers
 
             return null;
         })->filter()->all();
+    }
+
+    /**
+     * With customers.high_value_follows_owner on: move each saved High AOV / VIP CRA (not set by hand) to the customer's own
+     * CRA by orders (crasFor() already reads it so), logging the CRA it had (high_value_cra_changes) so the change can be
+     * put back. $apply false only counts.
+     *
+     * @return int customers whose saved CRA changes
+     */
+    public function alignToOwners(bool $apply = true): int
+    {
+        if (! config('customers.high_value_follows_owner')) {
+            return 0;
+        }
+
+        $active = LeadGenerator::cras()->pluck('id')->flip();
+        $changed = 0;
+
+        CustomerAccount::whereNotNull('assigned_cra_id')->where('cra_set_by_hand', false)->orderBy('id')
+            ->chunkById(1000, function (Collection $accounts) use ($active, $apply, &$changed) {
+                $owners = app(CustomerOwners::class)->for($accounts->pluck('phone_key')->map(fn ($key) => (string) $key)->all());
+
+                foreach ($accounts as $account) {
+                    $owner = $owners[(string) $account->phone_key] ?? null;
+                    if ($owner === null || ! isset($active[$owner]) || (int) $owner === (int) $account->assigned_cra_id) {
+                        continue;
+                    }
+                    $changed++;
+                    if ($apply) {
+                        DB::table('high_value_cra_changes')->insert(['phone_key' => $account->phone_key, 'from_cra_id' => $account->assigned_cra_id,
+                            'to_cra_id' => $owner, 'created_at' => now(), 'updated_at' => now()]);
+                        $account->forceFill(['assigned_cra_id' => $owner, 'assigned_at' => now()])->save();
+                    }
+                }
+            });
+
+        return $changed;
+    }
+
+    /**
+     * Put back the saved High AOV / VIP CRAs alignToOwners() moved (each customer's first logged CRA), where the CRA is still
+     * the one it moved them to; then forget the log. For switching customers.high_value_follows_owner off.
+     *
+     * @return int customers put back
+     */
+    public function restoreSavedCras(): int
+    {
+        $first = DB::table('high_value_cra_changes')->orderBy('id')->get()->groupBy('phone_key')
+            ->map(fn (Collection $changes) => ['from' => $changes->first()->from_cra_id, 'to' => $changes->last()->to_cra_id]);
+        $restored = 0;
+
+        foreach ($first as $key => $change) {
+            $restored += CustomerAccount::where('phone_key', (string) $key)->where('assigned_cra_id', $change['to'])->where('cra_set_by_hand', false)
+                ->update(['assigned_cra_id' => $change['from'], 'assigned_at' => now()]);
+        }
+        DB::table('high_value_cra_changes')->delete();
+
+        return $restored;
     }
 
     /**

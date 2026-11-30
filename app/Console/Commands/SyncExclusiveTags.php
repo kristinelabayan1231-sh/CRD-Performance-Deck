@@ -8,6 +8,7 @@ use App\Services\ExclusiveLeads;
 use App\Services\ExclusiveLeadTagging;
 use Carbon\CarbonImmutable;
 use Illuminate\Console\Command;
+use Illuminate\Support\Collection;
 
 class SyncExclusiveTags extends Command
 {
@@ -30,7 +31,7 @@ class SyncExclusiveTags extends Command
         }
 
         foreach ($cras as $cra) {
-            $this->syncCra($tagging, $exclusive, $cra, $day);
+            $this->syncCra($tagging, $exclusive, $cra, $day, $cras);
         }
 
         return self::SUCCESS;
@@ -39,7 +40,7 @@ class SyncExclusiveTags extends Command
     /**
      * One exclusive CRA's leads and their own POS tag.
      */
-    private function syncCra(ExclusiveLeadTagging $tagging, ExclusiveLeads $exclusive, User $cra, CarbonImmutable $day): void
+    private function syncCra(ExclusiveLeadTagging $tagging, ExclusiveLeads $exclusive, User $cra, CarbonImmutable $day, Collection $cras): void
     {
         $name = $cra->displayName();
         $limit = max(0, (int) $this->option('limit'));
@@ -68,9 +69,11 @@ class SyncExclusiveTags extends Command
         $left = $tagging->applyTakenOff($cra, $day, $takenOff);
         $joined = $exclusive->addTagged($cra, $day, $tagged);
         $untag = $tagging->untagLeft($cra, $limit);
+        // Her tag put on another exclusive CRA's customer (e.g. tagged by hand): swapped for that CRA's tag.
+        $swap = $tagging->swapOthersTags($cra, $cras, $limit, now()->subHours(2));
         $tag = $tagging->tagNext($cra, $limit);
 
         $this->info("{$name}: {$left['removed']} taken off (tag removed in POS), {$left['kept']} already worked kept, {$joined} tagged leads added.");
-        $this->info("Tags: {$tag['already']} already on, {$tag['tagged']} added, {$tag['failed']} failed; {$untag['untagged']} taken off leads that left them, {$untag['failed']} failed.");
+        $this->info("Tags: {$tag['already']} already on, {$tag['tagged']} added, {$tag['failed']} failed; {$untag['untagged']} taken off leads that left them, {$untag['failed']} failed; {$swap['swapped']} swapped to the customer's own CRA.");
     }
 }
