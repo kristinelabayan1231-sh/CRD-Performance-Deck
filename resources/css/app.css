@@ -169,8 +169,8 @@ main h2 {
 }
 /* A black header or total row in a table keeps white text in both themes. */
 :is(table tr.bg-ink, table tr.bg-ink > *, table :is(th, td).bg-ink) {
-    background: #111111;
-    color: #ffffff;
+    background: #111111 !important;
+    color: #ffffff !important;
 }
 
 /* A 14px root, like the Shecom dashboard: every rem-based size (text, spacing, widths) scales down together. */
