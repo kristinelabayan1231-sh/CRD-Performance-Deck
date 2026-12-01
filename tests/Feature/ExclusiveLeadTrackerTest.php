@@ -745,10 +745,11 @@ class ExclusiveLeadTrackerTest extends TestCase
         $order('2026-11-04', '9178889999', extra: ['tags' => [config('exclusive_leads.order_tag.id')]]);
 
         $month = app(ExclusiveLeads::class)->month($this->joanna, CarbonImmutable::parse('2026-11-01'));
-        $day = fn (string $date) => array_intersect_key(collect($month['days'])->firstWhere('date', $date), array_flip(['repeat', 'retained', 'confirmed']));
+        $day = fn (string $date) => array_intersect_key(collect($month['days'])->firstWhere('date', $date), array_flip(['repeat', 'retained', 'confirmed', 'outside_orders']));
 
-        $this->assertSame(['repeat' => 1, 'retained' => 1, 'confirmed' => 3], $day('2026-11-03'));
-        $this->assertSame(['repeat' => 2, 'retained' => 1, 'confirmed' => 3], $day('2026-11-04'));
+        $this->assertSame(['repeat' => 1, 'retained' => 1, 'confirmed' => 3, 'outside_orders' => 0], $day('2026-11-03'));
+        // Dina (not yet listed) and the unlisted customer: her orders outside the exclusive leads, shown on the calendar too.
+        $this->assertSame(['repeat' => 2, 'retained' => 1, 'confirmed' => 3, 'outside_orders' => 2], $day('2026-11-04'));
         // Each customer once in the month: Ana and Cora Repeat, Bea and the tagged customer Retained.
         $this->assertSame([2, 2, 6], [$month['actual']['repeat'], $month['actual']['retained'], $month['actual']['confirmed']]);
     }
