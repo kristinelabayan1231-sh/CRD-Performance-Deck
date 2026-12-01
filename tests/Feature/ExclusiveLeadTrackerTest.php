@@ -784,6 +784,29 @@ class ExclusiveLeadTrackerTest extends TestCase
             ->assertSee($listed->customer_name);
     }
 
+    public function test_the_calendar_shows_a_shared_lead_day_on_the_day_she_worked_it_and_old_rule_days_count_carried_leads(): void
+    {
+        WorkingDate::startTomorrow(CarbonImmutable::parse('2026-10-08'));
+        // The gap grew on Nov 13: Nov 12 and Nov 13 both pair with lead day Oct 13.
+        $this->travelTo(CarbonImmutable::parse('2026-11-13 09:00', 'Asia/Manila'));
+        WorkingDate::startTomorrow(CarbonImmutable::parse('2026-10-14'));
+        $this->travelTo(CarbonImmutable::parse('2026-11-14 09:00', 'Asia/Manila'));
+        $this->joanna->update(['exclusive_from' => '2026-10-02']);
+        config(['exclusive_leads' => require config_path('exclusive_leads.php')]);
+        foreach ([['2026-10-08', ExclusiveLeads::HIGH_VALUE], ['2026-10-08', ExclusiveLeads::LEFTOVER], ['2026-10-13', ExclusiveLeads::HANDLED]] as [$listDay, $source]) {
+            $lead = $this->lead($listDay, $this->joanna);
+            ExclusiveListLead::create(['user_id' => $this->joanna->id, 'list_date' => $listDay, 'lead_id' => $lead->id, 'source' => $source]);
+        }
+        DutySchedule::create(['user_id' => $this->joanna->id, 'date' => '2026-11-12', 'type' => DutySchedule::REST]);
+
+        $days = collect(app(ExclusiveLeads::class)->month($this->joanna, CarbonImmutable::parse('2026-11-01'))['days'])->keyBy('date');
+
+        // Nov 12 was her day off, so lead day Oct 13 shows on Nov 13.
+        $this->assertSame([0, 1], [$days['2026-11-12']['day_leads'], $days['2026-11-13']['day_leads']]);
+        // Before the flat month (lead day Oct 9) carried-over leads filled the day's list, so they count on the calendar.
+        $this->assertSame([1, 2], [$days['2026-11-07']['new'], $days['2026-11-07']['day_leads']]);
+    }
+
     public function test_confirmed_orders_leave_canceled_out_gross_keeps_them_and_normal_customers_count_only_until_the_cutoff(): void
     {
         $listed = $this->lead('2026-11-03', $this->joanna);

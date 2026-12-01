@@ -1246,7 +1246,7 @@ class ExclusiveLeads
      *     limits: array{daily_leads: int, orders_rate_changed: bool},
      *     planned: array{leads: int, target: int, short_of_target: int},
      *     actual: array{listed: int, unique_leads: int, repeat: int, retained: int, confirmed: int, gross: float, aov: ?float, mix: array<string, int>},
-     *     days: list<array{date: string, lead_date: string, quota: int, is_history: bool, listed: int, worked: int, left: int, pos: int, mix: array<string, int>, repeat: int, retained: int, repeat_goal: int, confirmed: int, exclusive_orders: int, counts_normal: bool, confirmed_goal: int, outside_orders: int, is_day_off: bool, gross: float, aov: ?float}>
+     *     days: list<array{date: string, lead_date: string, quota: int, is_history: bool, listed: int, new: int, day_leads: int, worked: int, left: int, pos: int, mix: array<string, int>, repeat: int, retained: int, repeat_goal: int, confirmed: int, exclusive_orders: int, counts_normal: bool, confirmed_goal: int, outside_orders: int, is_day_off: bool, gross: float, aov: ?float}>
      * }
      */
     public function month(User $cra, CarbonImmutable $month): array
@@ -1314,9 +1314,16 @@ class ExclusiveLeads
         for ($day = $start; $day->lessThanOrEqualTo($end); $day = $day->addDay()) {
             $date = $day->toDateString();
             $leadDay = WorkingDate::leadDayFor($day);
-            // A lead day two real days share (the gap grew) counts on the first of them.
+            // A lead day two real days share (the gap grew) counts on the first of them, or the next when the first is her
+            // day off: she worked that list on the next day (Nov 12 off, Nov 13 = lead day Oct 13).
             $leadDate = $leadDay->toDateString();
-            $isShown = WorkingDate::realDayFor($leadDay, $start, $end)->isSameDay($day);
+            $shownOn = WorkingDate::realDayFor($leadDay, $start, $end);
+            $nextDay = $shownOn->addDay();
+            if (isset($offDays[$shownOn->toDateString()][$cra->id]) && ! isset($offDays[$nextDay->toDateString()][$cra->id])
+                && $nextDay->lessThanOrEqualTo($end) && WorkingDate::leadDayFor($nextDay)->isSameDay($leadDay)) {
+                $shownOn = $nextDay;
+            }
+            $isShown = $shownOn->isSameDay($day);
             $mix = $isShown ? ($mixByDay[$leadDate] ?? []) : [];
             $quota = $day->lessThan($firstDay) ? 0 : self::quotaFor($leadDay);
             $all = array_sum($mix);
@@ -1357,6 +1364,8 @@ class ExclusiveLeads
                 'is_before_transfer' => $isBeforeTransfer,
                 'listed' => $counted,
                 'new' => $new,
+                // The calendar's leads: new leads, or the whole list before flat_month_from, when carried-over leads filled the day's quota.
+                'day_leads' => $leadDay->lessThan(self::flatMonthFrom()) ? $counted : $new,
                 'worked' => $worked,
                 'left' => $counted - $worked,
                 'pos' => $pos,
