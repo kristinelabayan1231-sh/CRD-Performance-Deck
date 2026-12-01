@@ -1,6 +1,5 @@
 <?php
 
-use App\Services\HighValueCustomers;
 use App\Services\RunningSales;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
@@ -33,14 +32,6 @@ Schedule::command('leads:build-exclusive')
 
 // Exclusive Lead Tracker: her leads and the CRD - ANNA (EXCLUSIVE LEADS) POS tag kept together. A lead a supervisor tags in
 // POS joins her list, one whose tag comes off leaves her (another takes its place), and her month's orders get the tag.
-// High AOV / VIP customers' saved CRA follows their own CRA by orders (customers.high_value_follows_owner), each change
-// logged so customers:restore-high-value-cras can put it back; reading them already follows the owner.
-Schedule::call(fn () => app(HighValueCustomers::class)->alignToOwners())
-    ->name('customers:align-high-value-cras')
-    ->dailyAt('03:40')
-    ->timezone(config('segmentation.timezone'))
-    ->withoutOverlapping(60);
-
 Schedule::command('leads:sync-exclusive-tags')
     ->cron('2-59/5 * * * *')
     ->timezone(config('segmentation.timezone'))
