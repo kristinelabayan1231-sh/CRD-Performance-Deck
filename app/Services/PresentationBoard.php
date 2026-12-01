@@ -5,7 +5,6 @@ namespace App\Services;
 use App\Models\LogisticsOrder;
 use App\Models\PancakeOrder;
 use App\Models\PancakePage;
-use App\Models\User;
 use App\Support\MonthWeeks;
 use App\Support\PancakeAccounts;
 use App\Support\WorkingDate;
@@ -29,7 +28,8 @@ use Illuminate\Support\Facades\DB;
  * any delivery's (not a due lead, e.g. a page not counted). Else early = a delivery's supply still running on the order
  * day (early_days = days left on it); else late = 31+ days after their last supply ran out; else bought before without a
  * delivery on record; else no earlier order on record (records start mid-2025). Churned and for reactivation are Customer Churn's, by the end of each customer's reorder
- * window; Sales are Conversion Breakdown's gross sales of every CRA, also split Segmentation / Broadcast by tag
+ * window; Sales are every order (canceled too, deleted not; tagged or not, as Shecom's Retention sales) of every CRA who worked that month (one who left still counts for
+ * the months they sold, as in Shecom), also split Segmentation / Broadcast by tag
  * (untagged = before the tags existed).
  * Top products splits each product's sales into main / reorder and upsell: a product the customer hasn't bought before
  * (in any earlier Pancake order, its items named as on the new order's day) on an order with one they have, filed
@@ -140,8 +140,7 @@ class PresentationBoard
             $months[$month->format('Y-m')] = [];
         }
 
-        $cras = LeadGenerator::cras();
-        $this->addLeads($days, $cras, $yearStart, $today);
+        $this->addLeads($days, $yearStart, $today);
         $this->saveLists(['fsd_leads', 'crd_leads', 'fsd_waiting', 'crd_waiting', 'added', 'added_waiting', 'retained', 'repeat'], array_keys($months));
 
         foreach (array_keys($months) as $key) {
@@ -150,7 +149,7 @@ class PresentationBoard
         }
 
         $productDays = [];
-        $this->addSales($days, $productDays, $cras, $yearStart, $today);
+        $this->addSales($days, $productDays, $yearStart, $today);
 
         return ['built_at' => now()->toIso8601String(), 'today' => $today->toDateString(), 'days' => $days, 'months' => $months, 'product_days' => $productDays];
     }
@@ -561,11 +560,10 @@ class PresentationBoard
      * delivery on record and every CRA order of the year.
      *
      * @param  array<string, array<string, int|float>>  $days
-     * @param  Collection<int, User>  $cras
      */
-    private function addLeads(array &$days, Collection $cras, CarbonImmutable $yearStart, CarbonImmutable $today): void
+    private function addLeads(array &$days, CarbonImmutable $yearStart, CarbonImmutable $today): void
     {
-        $batches = $this->sortDeliveriesIntoBatches($cras, $yearStart, $today);
+        $batches = $this->sortDeliveriesIntoBatches($yearStart, $today);
         $last = $today->toDateString();
         $windowEnd = [];
         $until = function (string $ranOut) use (&$windowEnd) {
@@ -705,10 +703,9 @@ class PresentationBoard
      * page (listed, waiting or other), delivered day, out-of-stock day (empty when it isn't a lead) and order id. The
      * year's CRA orders follow as ORDER_LINE lines (writeCraOrders()).
      *
-     * @param  Collection<int, User>  $cras
      * @return list<resource>
      */
-    private function sortDeliveriesIntoBatches(Collection $cras, CarbonImmutable $yearStart, CarbonImmutable $today): array
+    private function sortDeliveriesIntoBatches(CarbonImmutable $yearStart, CarbonImmutable $today): array
     {
         $last = $today->toDateString();
         // Leads that ran out shortly before the year still claim the year's first orders.
@@ -799,33 +796,29 @@ class PresentationBoard
                 }
             });
 
-        $this->writeCraOrders($batches, $cras, $yearStart, $today);
+        $this->writeCraOrders($batches, $yearStart, $today);
 
         return $batches;
     }
 
     /**
-     * The year's confirmed CRA orders, the same ones the Orders figure counts (Conversion Breakdown's), into each
+     * The year's CRA orders, the same ones the Orders figure counts (every one but deleted, tagged or not), into each
      * customer's batch: ORDER_LINE, customer, day, order id and 1 when they had a confirmed Pancake order on an earlier day.
      *
      * @param  list<resource>  $batches
-     * @param  Collection<int, User>  $cras
      */
-    private function writeCraOrders(array $batches, Collection $cras, CarbonImmutable $from, CarbonImmutable $to): void
+    private function writeCraOrders(array $batches, CarbonImmutable $from, CarbonImmutable $to): void
     {
-        $accounts = ConversionBreakdown::accounts($cras);
-
-        if ($accounts->isEmpty()) {
-            return;
-        }
-
         // A month at a time: the database driver holds a whole result in memory.
         for ($start = $from; $start->lessThanOrEqualTo($to); $start = $start->addMonth()) {
             $end = $start->endOfMonth()->startOfDay()->min($to);
-            $orders = ConversionBreakdown::taggedOrders($accounts, $start, $end)
+            $accounts = self::monthsAccounts($start, $end);
+            if ($accounts->isEmpty()) {
+                continue;
+            }
+            $orders = ConversionBreakdown::craOrders($accounts, $start, $end)
                 ->select(['pancake_orders.pancake_order_id', 'pancake_orders.phone_key', 'pancake_orders.ordered_on', 'pancake_orders.status'])
-                ->get()
-                ->filter(fn (PancakeOrder $order) => $order->isCounted());
+                ->get();
             $firstOrdered = [];
             foreach ($orders->pluck('phone_key')->filter()->unique()->chunk(1000) as $phones) {
                 PancakeOrder::counted()->whereIn('phone_key', $phones->values()->all())
@@ -925,26 +918,24 @@ class PresentationBoard
      *
      * @param  array<string, array<string, int|float>>  $days
      * @param  array<string, array<string, mixed>>  $productDays
-     * @param  Collection<int, User>  $cras
      */
-    private function addSales(array &$days, array &$productDays, Collection $cras, CarbonImmutable $from, CarbonImmutable $to): void
+    private function addSales(array &$days, array &$productDays, CarbonImmutable $from, CarbonImmutable $to): void
     {
-        $accounts = ConversionBreakdown::accounts($cras);
-
-        if ($accounts->isEmpty()) {
-            return;
-        }
-
         // A month at a time: the database driver holds a whole result in memory.
         for ($start = $from; $start->lessThanOrEqualTo($to); $start = $start->addMonth()) {
             $end = $start->endOfMonth()->startOfDay()->min($to);
-            $phones = ConversionBreakdown::taggedOrders($accounts, $start, $end)
+            $accounts = self::monthsAccounts($start, $end);
+            if ($accounts->isEmpty()) {
+                continue;
+            }
+            $phones = ConversionBreakdown::craOrders($accounts, $start, $end)
                 ->select('pancake_orders.phone_key')->distinct()->whereNotNull('pancake_orders.phone_key')->pluck('phone_key');
             $firstBought = $this->firstBought($phones, $end);
 
-            foreach (ConversionBreakdown::taggedOrders($accounts, $start, $end)->cursor() as $order) {
+            foreach (ConversionBreakdown::craOrders($accounts, $start, $end)->cursor() as $order) {
                 $day = $order->ordered_on->toDateString();
-                $counted = $order->isCounted();
+                // Every CRA order but a deleted one counts, canceled too, as in Shecom's Retention sales.
+                $counted = true;
                 $days[$day]['gross'] += $order->sales();
                 $days[$day]['shecom_gross'] += (float) ($order->shecom_sales ?? 0);
                 $days[$day]['orders'] += $counted ? 1 : 0;
@@ -987,6 +978,17 @@ class PresentationBoard
                 $days[$day]['upsell_orders'] += $counted && $upsold ? 1 : 0;
             }
         }
+    }
+
+    /**
+     * The Pancake accounts of the CRAs who worked in $from–$to: today's CRAs and those disabled after $from, so a CRA
+     * who left still counts for the months they sold (as Shecom does).
+     *
+     * @return Collection<string, int>
+     */
+    private static function monthsAccounts(CarbonImmutable $from, CarbonImmutable $to): Collection
+    {
+        return ConversionBreakdown::accounts(LeadGenerator::crasBetween($from, $to));
     }
 
     /**

@@ -91,15 +91,38 @@ class SegmentationProductivity
      */
     public function answeredPerDay(Collection $cras, CarbonImmutable $from, CarbonImmutable $to): array
     {
-        $answered = $this->calls($cras->pluck('id'), $from, $to);
+        ['calls' => $answered, 'chats' => $chats] = $this->answeredBySource($cras, $from, $to);
 
-        foreach ($this->chats(ConversionBreakdown::accounts($cras), $from, $to) as $cra => $perDay) {
+        foreach ($chats as $cra => $perDay) {
             foreach ($perDay as $day => $n) {
                 $answered[$cra][$day] = ($answered[$cra][$day] ?? 0) + $n;
             }
         }
 
         return $answered;
+    }
+
+    /**
+     * answeredPerDay()'s two parts apart: calls = tracker leads with that Contact Date (Segmentation), chats = Pancake
+     * customer engagements of the CRA's Pancake accounts.
+     *
+     * @param  Collection<int, User>  $cras
+     * @return array{calls: array<int, array<string, int>>, chats: array<int, array<string, int>>} cra id => Y-m-d => count
+     */
+    public function answeredBySource(Collection $cras, CarbonImmutable $from, CarbonImmutable $to): array
+    {
+        return ['calls' => $this->calls($cras->pluck('id'), $from, $to), 'chats' => $this->chats(ConversionBreakdown::accounts($cras), $from, $to)];
+    }
+
+    /**
+     * Pancake customer engagements of the CRAs' Pancake accounts, per day.
+     *
+     * @param  Collection<int, User>  $cras
+     * @return array<int, array<string, int>> cra id => Y-m-d => engagements
+     */
+    public function chatsPerDay(Collection $cras, CarbonImmutable $from, CarbonImmutable $to): array
+    {
+        return $this->chats(ConversionBreakdown::accounts($cras), $from, $to);
     }
 
     /**

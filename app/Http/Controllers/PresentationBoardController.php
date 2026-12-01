@@ -106,7 +106,7 @@ class PresentationBoardController extends Controller
      *
      * @param  array<string, mixed>  $craSnapshot
      * @param  list<string>  $months
-     * @return array<string, array<int, array{gross: float, orders: int, aov: ?float, capacity: ?float, ni: ?float}>> month => user id => figures
+     * @return array<string, array<int, array{gross: float, orders: int, aov: ?float, convert_per_day: ?float, leads_per_day: ?float, segmentation_per_day: ?float, broadcast_per_day: ?float, ni: ?float}>> month => user id => figures
      */
     private function craMonths(PresentationBoardCras $cras, array $craSnapshot, array $months): array
     {
@@ -115,7 +115,12 @@ class PresentationBoardController extends Controller
                 'gross' => (float) $row['gross'],
                 'orders' => $row['orders'],
                 'aov' => $row['aov'],
-                'capacity' => $row['capacity'],
+                'convert_per_day' => $row['convert_per_day'],
+                'leads_per_day' => $row['leads_per_day'],
+                'segmentation_per_day' => $row['segmentation_per_day'],
+                'broadcast_per_day' => $row['broadcast_per_day'],
+                'untagged_per_day' => $row['untagged_per_day'],
+                'engagements_per_day' => $row['engagements_per_day'],
                 'ni' => $row['ni'],
             ]])
             ->all()])->all();

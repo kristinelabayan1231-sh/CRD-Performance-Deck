@@ -385,7 +385,7 @@
                             <span class="flex items-center gap-1.5"><span aria-hidden="true" style="{{ $swatch }}; background: {{ $crd }}"></span>Segmentation</span>
                             <span class="flex items-center gap-1.5"><span aria-hidden="true" style="{{ $swatch }}; background: {{ $broadcast }}"></span>Broadcast</span>
                             @if ($totals['untagged_gross'])
-                                <span class="flex items-center gap-1.5"><span aria-hidden="true" style="{{ $swatch }}; background: {{ $reactivation }}"></span>Before the tags</span>
+                                <span class="flex items-center gap-1.5"><span aria-hidden="true" style="{{ $swatch }}; background: {{ $reactivation }}"></span>Untagged</span>
                             @endif
                         </span>
                     </div>
@@ -508,12 +508,16 @@
                         ['label' => 'Due to reorder · FSD', 'about' => 'supply ran out, no CRA yet', 'color' => $fsd, 'value' => fn (array $m) => $m['fsd_leads'], 'format' => $number, 'neutral' => true],
                         ['label' => 'Due to reorder · CRD', 'about' => "a CRA's customer, ran out again", 'color' => $crd, 'value' => fn (array $m) => $m['crd_leads'], 'format' => $number, 'neutral' => true],
                         ['group' => 'Ordered within '.$window.' days', 'color' => $good],
-                        ['label' => 'FSD retained %', 'about' => 'of FSD leads due', 'color' => $fsd, 'value' => fn (array $m) => $m['retained_rate'], 'format' => $percent, 'rate' => true],
-                        ['label' => 'CRD repeat %', 'about' => 'of CRD leads due', 'color' => $crd, 'value' => fn (array $m) => $m['repeat_rate'], 'format' => $percent, 'rate' => true],
-                        ['label' => 'Conversion', 'about' => 'leads due + early reorderers', 'color' => $accent, 'value' => fn (array $m) => $m['conversion_rate'], 'format' => $percent, 'rate' => true],
+                        ['label' => 'FSD retained %', 'about' => 'of FSD leads', 'color' => $fsd, 'value' => fn (array $m) => $m['retained_rate'], 'format' => $percent, 'rate' => true,
+                            'detail' => fn (array $m) => $number($m['retained']).' of '.$number($m['fsd_leads']).' FSD leads'],
+                        ['label' => 'CRD repeat %', 'about' => 'of CRD leads', 'color' => $crd, 'value' => fn (array $m) => $m['repeat_rate'], 'format' => $percent, 'rate' => true,
+                            'detail' => fn (array $m) => $number($m['repeat']).' of '.$number($m['crd_leads']).' CRD leads'],
+                        ['label' => 'Conversion', 'about' => 'leads + early reorderers', 'color' => $accent, 'value' => fn (array $m) => $m['conversion_rate'], 'format' => $percent, 'rate' => true,
+                            'detail' => fn (array $m) => $number($m['conversion_customers']).' of '.$number($m['conversion_base']).' ('.$number($m['retained'] + $m['repeat']).' of '.$number($m['fsd_leads'] + $m['crd_leads']).' leads + '.$number($m['early_customers']).' early)'],
                         ['group' => 'Sales', 'color' => $sales],
                         ['label' => 'Orders', 'about' => 'every CRA', 'color' => $sales, 'value' => fn (array $m) => $m['orders'], 'format' => $number, 'flow' => true],
-                        ...array_map(fn (array $source) => ['label' => ($source[3] ? 'of which ' : '').$source[1], 'about' => $source[4] ?: 'orders', 'color' => $source[2], 'value' => fn (array $m) => $m[$source[0]], 'format' => $number, 'flow' => true, 'neutral' => true], $orderSources),
+                        ...array_map(fn (array $source) => ['label' => ($source[3] ? 'of which ' : '').$source[1], 'about' => $source[4] ?: 'orders', 'color' => $source[2], 'value' => fn (array $m) => $m[$source[0]], 'format' => $number,
+                            'detail' => fn (array $m) => $percent($m['orders'] ? $m[$source[0]] / $m['orders'] : null).' of '.$number($m['orders']).' orders'.($source[0] === 'orders_early' && $m['orders_early'] ? ' · avg '.$daysEarly($m['early_days_average']).' early' : ''), 'flow' => true, 'neutral' => true], $orderSources),
                         ['label' => 'Total sales', 'about' => 'every CRA', 'color' => $sales, 'value' => fn (array $m) => $m['gross'], 'format' => $pesoShort, 'flow' => true],
                         ['label' => 'AOV', 'about' => 'average order', 'color' => $sales, 'value' => fn (array $m) => $m['aov'], 'format' => $peso],
                         ['group' => 'Lost', 'color' => $lost],
@@ -539,6 +543,8 @@
                             $noChange = $index === 0 ? 'first month' : ($before === null ? 'starts here' : '—');
                             $cells[] = [
                                 'text' => $value === null ? null : ($row['format'])($value),
+                                // What a rate is out of, or a part's share: "142 of 10,029 FSD leads due".
+                                'detail' => $value === null || ! isset($row['detail']) ? null : ($row['detail'])($months[$index]),
                                 'compared' => $compared[$index],
                                 'change' => $change,
                                 'noChange' => $noChange,
@@ -552,7 +558,7 @@
                         'months' => array_map(fn (array $month) => $monthName($month), $months),
                         'figures' => collect($sideFigures)->map(fn (array $row) => isset($row['group'])
                             ? ['group' => $row['group']]
-                            : ['label' => $row['label'], 'later' => $row['later'] ?? false, 'rate' => $row['rate'] ?? false, 'lower' => $row['lower'] ?? false, 'neutral' => $row['neutral'] ?? false, 'cells' => array_map(fn (array $cell) => ['text' => $cell['text'], 'value' => $cell['compared']], $row['cells'])])->values()->all(),
+                            : ['label' => $row['label'], 'later' => $row['later'] ?? false, 'rate' => $row['rate'] ?? false, 'lower' => $row['lower'] ?? false, 'neutral' => $row['neutral'] ?? false, 'cells' => array_map(fn (array $cell) => ['text' => $cell['text'], 'detail' => $cell['detail'], 'value' => $cell['compared']], $row['cells'])])->values()->all(),
                     ];
                     $sideGrid = 'display: grid; grid-template-columns: minmax(190px, 1.2fr) repeat('.$monthCount.', minmax(118px, 1fr)); column-gap: 6px; min-width: '.(200 + $monthCount * 124).'px';
                 @endphp
@@ -613,6 +619,9 @@
                                                 <span style="font-size: 12px; {{ $muted }}">{{ ($sideRow['later'] ?? false) ? 'Not tracked yet' : '—' }}</span>
                                             @else
                                                 <strong style="font-size: 16px">{{ $sideCell['text'] }}</strong>
+                                                @if ($sideCell['detail'])
+                                                    <span style="font-size: 11px; line-height: 1.3; {{ $muted }}">{{ $sideCell['detail'] }}</span>
+                                                @endif
                                                 <span class="flex flex-wrap justify-center gap-1">
                                                     @if ($sideCell['change'])
                                                         <span style="{{ $sideCell['change']['style'] }}; font-size: 11px; padding: 1px 7px">{{ $sideCell['change']['text'] }}</span>
@@ -886,7 +895,7 @@
                             </div>
                         @endforeach
                         @if ($totals['untagged_gross'])
-                            <p style="{{ $note }}"><span aria-hidden="true" style="display: inline-block; {{ $swatch }}; margin-right: 5px; background: {{ $untaggedColor }}"></span><strong style="color: {{ $text }}">{{ $peso($totals['untagged_gross']) }}</strong> ({{ $number($totals['untagged_orders']) }} {{ Str::plural('order', $totals['untagged_orders']) }}) sold before the tags started on {{ $tagsFrom }}, so not split. Shares are of tagged sales.</p>
+                            <p style="{{ $note }}"><span aria-hidden="true" style="display: inline-block; {{ $swatch }}; margin-right: 5px; background: {{ $untaggedColor }}"></span><strong style="color: {{ $text }}">{{ $peso($totals['untagged_gross']) }}</strong> ({{ $number($totals['untagged_orders']) }} {{ Str::plural('order', $totals['untagged_orders']) }}) without a CRD - SEGMENTATION / BROADCAST tag (every order before the tags started on {{ $tagsFrom }}, and any CRA order still untagged after), so not split. Shares are of tagged sales.</p>
                         @endif
                         <p style="{{ $note }}">By each order's CRD - SEGMENTATION / CRD - BROADCAST tag; the CVR Tracker's Type of Order wins over it. Together they make the total sales above.</p>
                     </div>
@@ -896,7 +905,7 @@
                                 <span class="flex items-center gap-1.5"><span aria-hidden="true" style="{{ $swatch }}; background: {{ $type['color'] }}"></span>{{ $type['name'] }}</span>
                             @endforeach
                             @if ($totals['untagged_gross'])
-                                <span class="flex items-center gap-1.5"><span aria-hidden="true" style="{{ $swatch }}; background: {{ $untaggedColor }}"></span>Before the tags</span>
+                                <span class="flex items-center gap-1.5"><span aria-hidden="true" style="{{ $swatch }}; background: {{ $untaggedColor }}"></span>Untagged</span>
                             @endif
                             <span>Bar = each month's sales, by share</span>
                         </div>
@@ -905,7 +914,7 @@
                                 $monthTagged = $month['sc_gross'] + $month['bc_gross'];
                                 $read = $month['label'].': Segmentation '.$peso($month['sc_gross']).' ('.$number($month['sc_orders']).' orders) · Broadcast '.$peso($month['bc_gross']).' ('.$number($month['bc_orders']).' orders)'
                                     .($monthTagged ? ' · Broadcast '.number_format($month['bc_gross'] / $monthTagged * 100, 1).'%' : '')
-                                    .($month['untagged_gross'] ? ' · before the tags '.$peso($month['untagged_gross']) : '');
+                                    .($month['untagged_gross'] ? ' · untagged '.$peso($month['untagged_gross']) : '');
                                 $monthAll = $monthTagged + $month['untagged_gross'];
                             @endphp
                             <a href="{{ $ordersUrl($month['key']) }}" data-point="split-{{ $month['key'] }}" data-read="{{ $read }}" data-read-target="board-read-split" title="{{ $read }}. Click for the orders." class="grid items-center gap-2.5" style="grid-template-columns: 48px minmax(0, 1fr) 84px; padding: 3px 4px; border-radius: 6px; background: transparent; color: inherit; font-size: 12px">
@@ -1273,8 +1282,9 @@
                                                     <div class="flex min-w-0 flex-col gap-1.5" style="padding: 2px 4px">
                                                         <h3 style="{{ $h3 }}">By month</h3>
                                                         <div class="overflow-x-auto">
-                                                            <table style="width: 100%; border-collapse: collapse">
-                                                                <thead><tr style="text-align: right; {{ $muted }}"><th scope="col" style="text-align: left; font-weight: 600; padding: 3px 0"><span class="sr-only">Figure</span></th>@foreach ($months as $month)<th scope="col" style="font-weight: 600; padding: 3px 0 3px 10px; white-space: nowrap">{{ $monthName($month) }}</th>@endforeach</tr></thead>
+                                                            {{-- As wide as its months need, so a short range keeps each value beside its label. --}}
+                                                            <table style="width: auto; border-collapse: collapse">
+                                                                <thead><tr style="text-align: right; {{ $muted }}"><th scope="col" style="text-align: left; font-weight: 600; padding: 3px 24px 3px 0; min-width: 72px"><span class="sr-only">Figure</span></th>@foreach ($months as $month)<th scope="col" style="font-weight: 600; padding: 3px 0 3px 10px; min-width: 64px; white-space: nowrap">{{ $monthName($month) }}</th>@endforeach</tr></thead>
                                                                 <tbody>
                                                                     <tr style="text-align: right; border-top: 1px solid var(--pb-row)"><th scope="row" style="text-align: left; font-weight: 600; padding: 4px 0">Sales</th>@foreach ($byMonth as $value)<td style="{{ $miniCell }}" title="{{ $peso($value) }}">{{ $pesoShort($value) }}</td>@endforeach</tr>
                                                                     <tr style="text-align: right; border-top: 1px solid var(--pb-row)"><th scope="row" style="text-align: left; font-weight: 600; padding: 4px 0">Orders</th>@foreach ($monthlyOrders($product['name']) as $value)<td style="{{ $miniCell }}">{{ $number($value) }}</td>@endforeach</tr>
@@ -1423,9 +1433,11 @@
                 @else
                     @php
                         $craSharers = collect($craPerformance['rows'])->filter(fn (array $row) => $row['gross'] > 0)->values();
-                        // Shades of the CRD purple, darkest first, so no CRA takes the FSD, Broadcast or Lost colour.
-                        $craShade = fn (int $index) => 'color-mix(in srgb, var(--pb-crd) '.max(22, 100 - $index * 13).'%, var(--pb-solid))';
-                        $craParts = $craSharers->map(fn (array $row, int $index) => [$row['user']->displayName(), $row['gross'], $craShade($index), $peso($row['gross'])])->all();
+                        // One colour per CRA, kept whatever months are picked (by the CRA, not the rank), so each is easy to follow.
+                        $craColors = ['var(--pb-crd)', 'var(--pb-added)', 'var(--pb-bc)', 'var(--pb-fsd)', 'var(--pb-excl)', 'var(--pb-lost)'];
+                        $craOrder = \App\Models\User::whereHas('role', fn ($query) => $query->where('slug', \App\Models\Role::CRA))->orderBy('id')->pluck('id')->flip();
+                        $craColor = fn (\App\Models\User $user) => $craColors[($craOrder[$user->id] ?? 0) % count($craColors)];
+                        $craParts = $craSharers->map(fn (array $row) => [$row['user']->displayName(), $row['gross'], $craColor($row['user']), $peso($row['gross'])])->all();
                         $craTopShare = max(.0001, $craSharers->max('share') ?? 0);
                     @endphp
                     @if ($craParts && $craPerformance['gross'] > 0)
@@ -1449,7 +1461,8 @@
                     <div class="grid gap-3" style="grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); padding: 16px">
                         @foreach ($craPerformance['rows'] as $row)
                             @php
-                                $craFigures = array_map(fn (array $month) => $craMonths[$month['key']][$row['user']->id] ?? ['gross' => 0.0, 'orders' => 0, 'aov' => null, 'capacity' => null, 'ni' => null], $months);
+                                $craFigures = array_map(fn (array $month) => $craMonths[$month['key']][$row['user']->id] ?? ['gross' => 0.0, 'orders' => 0, 'aov' => null, 'convert_per_day' => null, 'leads_per_day' => null, 'segmentation_per_day' => null, 'broadcast_per_day' => null, 'untagged_per_day' => null, 'engagements_per_day' => null, 'ni' => null], $months);
+                                $color = $craColor($row['user']);
                                 $craValues = array_column($craFigures, 'gross');
                                 // By default against her first month with sales in the range (a CRA who started later has none before).
                                 $craFirst = collect($craValues)->search(fn (float $value) => $value > 0);
@@ -1461,13 +1474,19 @@
                             @endphp
                             <article data-cra-card class="flex flex-col gap-3.5" style="padding: 16px; {{ $cell }}; border-radius: 14px; {{ $row['rank'] === 1 ? 'background: color-mix(in srgb, var(--pb-gold) 14%, var(--pb-glass))' : '' }}">
                                 <div class="flex items-center gap-3">
-                                    <x-avatar :user="$row['user']" style="width: 64px; height: 64px; font-size: 20px; font-weight: 700; color: var(--pb-text); background: {{ $crdTint }}; border: 2px solid var(--pb-hero-line)" />
+                                    <x-avatar :user="$row['user']" style="width: 64px; height: 64px; font-size: 20px; font-weight: 700; color: var(--pb-text); background: color-mix(in srgb, {{ $color }} 18%, var(--pb-solid)); border: 3px solid {{ $color }}" />
                                     <div class="min-w-0">
                                         <p class="flex items-center gap-1.5" style="margin: 0; font-size: 12px; font-weight: 600; color: var(--pb-soft)"><span class="flex items-center justify-center" style="width: 20px; height: 20px; border-radius: 50%; font-size: 11px; font-weight: 700; {{ $medal($row['rank']) }}">{{ $row['rank'] }}</span>Rank {{ $row['rank'] }}</p>
-                                        <h3 style="margin: 1px 0 0; font-size: 16px; font-weight: 700">{{ $row['user']->displayName() }}</h3>
+                                        <h3 class="flex items-center gap-1.5" style="margin: 1px 0 0; font-size: 16px; font-weight: 700"><span aria-hidden="true" style="width: 10px; height: 10px; flex: none; border-radius: 50%; background: {{ $color }}"></span>{{ $row['user']->displayName() }}</h3>
                                         @if ($row['user']->isOnExclusiveTracker())
                                             <p style="margin: 2px 0 0; font-size: 12px; {{ $muted }}">Exclusive leads @if ($exclusive) · <a href="#exclusive" style="{{ $link }}">see the section</a>@endif</p>
                                         @endif
+                                    </div>
+                                    {{-- High AOV and VIP customers assigned to her now: beside her name, out of the month table. --}}
+                                    <div class="ml-auto flex flex-col items-end gap-1" style="flex: none; text-align: right">
+                                        @foreach ([['High AOV', $row['high_aov']], ['VIP', $row['vip']]] as [$valueName, $valueCount])
+                                            <span style="padding: 3px 9px; border-radius: 999px; background: var(--pb-chip); font-size: 12px; white-space: nowrap"><span style="{{ $muted }}">{{ $valueName }}</span> <strong>{{ $number($valueCount) }}</strong></span>
+                                        @endforeach
                                     </div>
                                 </div>
 
@@ -1475,7 +1494,7 @@
                                     <p style="margin: 0; font-size: 12px; font-weight: 600; {{ $muted }}">Gross sales</p>
                                     <p style="margin: 2px 0 8px; font-size: 26px; font-weight: 700">{{ $peso($row['gross']) }}</p>
                                     <div aria-hidden="true" style="height: 6px; border-radius: 999px; background: var(--pb-track)">
-                                        <div style="width: {{ round($row['share'] * 100, 1) }}%; height: 6px; border-radius: 999px; background: {{ $crd }}"></div>
+                                        <div style="width: {{ round($row['share'] * 100, 1) }}%; height: 6px; border-radius: 999px; background: {{ $color }}"></div>
                                     </div>
                                     <p style="margin: 5px 0 0; font-size: 12px; {{ $muted }}">{{ number_format($row['share'] * 100, 1) }}% of team gross</p>
                                 </div>
@@ -1485,8 +1504,8 @@
                                     <div>
                                         <div style="position: relative; height: 96px; margin: 18px 6px 0">
                                             <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true" style="position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible">
-                                                <path d="M{{ $craX(0) }},100 L{{ str_replace(' ', ' L', $craPoints) }} L{{ $craX($monthCount - 1) }},100 Z" style="fill: {{ $crd }}; opacity: .14"></path>
-                                                <polyline points="{{ $craPoints }}" vector-effect="non-scaling-stroke" style="fill: none; stroke: {{ $crd }}; stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round"></polyline>
+                                                <path d="M{{ $craX(0) }},100 L{{ str_replace(' ', ' L', $craPoints) }} L{{ $craX($monthCount - 1) }},100 Z" style="fill: {{ $color }}; opacity: .14"></path>
+                                                <polyline points="{{ $craPoints }}" vector-effect="non-scaling-stroke" style="fill: none; stroke: {{ $color }}; stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round"></polyline>
                                             </svg>
                                             @foreach ($craFigures as $index => $figures)
                                                 @php
@@ -1497,7 +1516,7 @@
                                                     $tipShift = $left < 25 ? '0' : ($left > 75 ? '-100%' : '-50%');
                                                 @endphp
                                                 <button type="button" data-cra-dot="{{ $index }}" class="pb-dot" style="left: {{ $left }}%; bottom: {{ $craY($figures['gross']) }}%" aria-label="{{ $monthName($months[$index]) }}: gross {{ $peso($figures['gross']) }}, {{ $number($figures['orders']) }} orders">
-                                                    <span aria-hidden="true" class="pb-dot-mark" style="background: {{ $isOpen ? 'var(--pb-solid)' : $crd }}; border-color: {{ $crd }}"></span>
+                                                    <span aria-hidden="true" class="pb-dot-mark" style="background: {{ $isOpen ? 'var(--pb-solid)' : $color }}; border-color: {{ $color }}"></span>
                                                     <span aria-hidden="true" class="pb-dot-tip" style="left: {{ $left < 25 ? '-4px' : ($left > 75 ? 'calc(100% + 4px)' : '50%') }}; transform: translateX({{ $tipShift }})">
                                                         <strong style="display: block; font-size: 12px">{{ $monthName($months[$index]) }} {{ \Carbon\CarbonImmutable::parse($months[$index]['key'].'-01')->format('Y') }}</strong>
                                                         <span style="display: block; margin-top: 1px; font-size: 15px; font-weight: 700">{{ $figures['gross'] > 0 ? $peso($figures['gross']) : 'No sales' }}</span>
@@ -1538,6 +1557,7 @@
                                 'orders' => (int) ($craMonths[$key][$row['user']->id]['orders'] ?? 0),
                             ]),
                             'rank' => $row['rank'],
+                            'color' => $craColor($row['user']),
                         ])->all();
                     @endphp
                     @if (count($gridColumns) > 1 && $craGrid)
@@ -1551,8 +1571,8 @@
                     @endif
                     <div class="grid gap-x-6 gap-y-2" style="grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); padding: 14px 16px; border-top: 1px solid var(--pb-line)">
                         <p style="{{ $note }}"><strong style="color: {{ $text }}">NI:</strong> the Daily I.S. CRA card's Net Income. Shows only when November or later is in the months picked.</p>
-                        <p style="{{ $note }}"><strong style="color: {{ $text }}">Capacity a day:</strong> customers answered ÷ days they answered anyone (tracker contact dates + Pancake engagements).</p>
-                        <p style="{{ $note }}"><strong style="color: {{ $text }}">High AOV and VIP:</strong> customers assigned to the CRA now, from all their orders. Doesn't change with the months picked. The trend line is each month's gross.</p>
+                        <p style="{{ $note }}"><strong style="color: {{ $text }}">Capacity to convert a day:</strong> customers she converted a day (each once a day, on days she converted any) out of her leads a day: the leads on her tracker list, or for an exclusive CRA the new leads her lists got. Segmentation and Broadcast as the CVR Tracker labels the orders. Pancake engagements a day = Pancake's Customer engagement report for her accounts, for context.</p>
+                        <p style="{{ $note }}"><strong style="color: {{ $text }}">High AOV and VIP</strong> (beside each name): customers assigned to the CRA now, from all their orders. Don't change with the months picked. The trend line is each month's gross.</p>
                     </div>
                 @endif
             </section>
@@ -1732,12 +1752,9 @@
                                         <thead>
                                             <tr>
                                                 <th scope="col" style="{{ $tableHead }}; text-align: left">{{ $periodName }}</th>
-                                                <th scope="col" style="{{ $tableHead }}">Out of<span style="{{ $headNote }}">customers counted</span></th>
-                                                @if ($team['added'])
-                                                    <th scope="col" style="{{ $tableHead }}">New<span style="{{ $headNote }}">first order ever</span></th>
-                                                @endif
+                                                <th scope="col" style="{{ $tableHead }}">Due to reorder · {{ strtoupper($team['id']) }}<span style="{{ $headNote }}">supply ran out that {{ $period === 'daily' ? 'day' : ($period === 'monthly' ? 'month' : 'week') }}</span></th>
                                                 <th scope="col" style="{{ $tableHead }}">{{ $team['boughtName'] }}<span style="{{ $headNote }}">{{ $team['id'] === 'fsd' ? 'ordered via a CRA' : 'ordered via a CRA again' }}</span></th>
-                                                <th scope="col" style="{{ $tableHead }}">Rate<span style="{{ $headNote }}">{{ strtolower($team['boughtName']) }} ÷ out of</span></th>
+                                                <th scope="col" style="{{ $tableHead }}">Rate<span style="{{ $headNote }}">{{ strtolower($team['boughtName']) }} ÷ due</span></th>
                                             </tr>
                                         </thead>
                                         <tbody>
@@ -1745,9 +1762,6 @@
                                                 <tr style="{{ $rowLine }}">
                                                     <th scope="row" style="{{ $tableCell }}; text-align: left; font-weight: 600">{{ $row['label'] }}</th>
                                                     <td style="{{ $tableCell }}">{{ $number($row[$team['base']]) }}</td>
-                                                    @if ($team['added'])
-                                                        <td style="{{ $tableCell }}">{{ $number($row['added']) }}</td>
-                                                    @endif
                                                     <td style="{{ $tableCell }}">{{ $number($row[$team['bought']]) }}</td>
                                                     <td style="{{ $tableCell }}"><span style="padding: 1px 8px; border-radius: 999px; font-weight: 700; background: {{ $team['tint'] }}">{{ $percent($row[$team['rate']]) }}</span></td>
                                                 </tr>
@@ -1885,8 +1899,8 @@
                         'Conversion' => 'Overall = (FSD retained + CRD repeat + customers not due yet who reordered early) ÷ (all leads due + those customers). Not due yet = a delivery\'s supply was still running when they ordered through a CRA; counted once a month, and not again if they were due that month. Leads due only = retained + repeat ÷ leads due. Leads from the last 30 days can still order, so recent months can go up.',
                         'Side by side' => 'Every month picked as a column, each compared with the month before; ★ Best = the strongest month for that figure. Top products and CRAs also show the month before the range.',
                         'Orders split' => 'Each CRA order once, by when it came against the customer\'s est. out-of-stock date (delivered + qty × consumption days − 1). Within range = 0–30 days after: FSD or CRD leads when it falls in a due lead\'s 30 days, else not a due lead (e.g. a page or product not counted, or an FSD lead already handled by a CRA). Early = a delivery\'s supply still running on the order day; days early = days left on it. Late = 31+ days after their last supply ran out. Then bought before with no supply record, and no earlier order on record (no Pancake order or delivery before it; records start mid-2025, so some are older customers or a different number). They add up to Orders.',
-                        'Sales' => "Every CRA's gross, as Conversion Breakdown. Shecom's amount per order, Pancake's until synced.",
-                        'Segmentation vs Broadcast' => "The same sales split by each order's CRD - SEGMENTATION / CRD - BROADCAST tag (the CVR Tracker's Type of Order wins). Orders before the tags started aren't split. AOV = gross ÷ confirmed orders of that type.",
+                        'Sales' => "Every CRA order but deleted ones, canceled and untagged too, as Shecom's Retention sales count them, by every CRA who worked that month. Shecom's amount per order, Pancake's until synced.",
+                        'Segmentation vs Broadcast' => "The same sales split by each order's CRD - SEGMENTATION / CRD - BROADCAST tag (the CVR Tracker's Type of Order wins). Untagged orders (before the tags started, or never tagged) aren't split. AOV = gross ÷ orders of that type.",
                         'Top products' => "The same orders split by each item's Pancake price × qty (SRP when an item has none). Unlisted items go under Others.",
                         'Upsell' => "A product the customer hasn't bought before (in any earlier Pancake order, canceled left out, named as on the new order's day) on an order with one they have. It's filed under the biggest of those as upsold on its orders, at its Pancake price (Shecom's sales leave TSD add-ons out, so its value can be on top of gross); Upsell % = upsold ÷ the product's sales. Top products has its own dates; they follow the months until you pick some.",
                         'Exclusive leads' => "As the Exclusive Leads Dashboard: the CRA's month list (leads still theirs), its targets, Repeat + Retained bought from it, confirmed orders, and sales split Exclusive (her exclusive leads, assigned or tagged in POS) vs Normal.",
