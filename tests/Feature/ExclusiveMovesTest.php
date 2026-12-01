@@ -261,4 +261,21 @@ class ExclusiveMovesTest extends TestCase
         (require database_path('migrations/2026_11_30_161344_set_up_all_cras_on_exclusive_leads.php'))->up();
         $this->assertSame(46, ExclusiveFsaAccount::count());
     }
+
+    public function test_the_month_view_lists_the_months_leads_listed_then_upcoming(): void
+    {
+        $listed = $this->lead('2026-11-06', $this->joanna, ['customer_name' => 'Listed Customer', 'listed_on' => '2026-11-06']);
+        ExclusiveListLead::create(['user_id' => $this->joanna->id, 'list_date' => '2026-11-06', 'lead_id' => $listed->id, 'source' => ExclusiveLeads::HANDLED]);
+        $held = $this->lead('2026-11-20', null, ['customer_name' => 'Held Customer']);
+        ExclusiveReservedLead::create(['user_id' => $this->joanna->id, 'month' => '2026-11-01', 'lead_id' => $held->id, 'source' => ExclusiveLeads::FSA]);
+
+        $this->actingAs($this->supervisor)->get(route('exclusive-leads.index', ['cra' => $this->joanna->id, 'goals' => 'month']))
+            ->assertOk()
+            ->assertSee('showing 2 of 2')
+            ->assertSeeInOrder(['Listed Customer', 'Pending', 'Held Customer', 'Upcoming'])
+            ->assertDontSee('Whole month');
+
+        // The day view doesn't read the month's list.
+        $this->get(route('exclusive-leads.index', ['cra' => $this->joanna->id]))->assertOk()->assertViewHas('monthList', null);
+    }
 }

@@ -7,6 +7,8 @@ never needs to re-read the whole PDF. Newest first.
 
 <!-- Add one line per user-facing change: `- YYYY-MM-DD · <Module> · <what changed> · shots: <screenshot names>` -->
 
+- 2026-12-01 · Exclusive Lead Tracker · Month view lists the month's leads under the calendar and goals (listed so far, then held as Upcoming): first 1,000, Show 500 more, Copy all numbers and Excel; the hidden Whole month choice in Filters is gone · shots: exclusive-tracker
+
 - 2026-12-01 · Exclusive Lead Tracker · "See the whole month's list" link in Month goals and on the day's goals: the month's leads listed so far and held for the days ahead (Upcoming), with Copy all and Excel · shots: exclusive-tracker
 
 - 2026-11-30 · Exclusive Lead Tracker · Same layout as the Segmentation Tracker: title and tabs on one row with the day pill (real day · leads of the lead day), one filter bar, the day's goals as tiles, and the customer panel docked beside the list. Settings: which tracker each CRA works on, with Move to Exclusive / Move to Segmentation taking effect on a date picked (earlier days stay as they were) and Move all to Exclusive; each CRA's own POS tag (ID and name) and FSD accounts, set ahead of a move too, one account per CRA. From Dec 1 an exclusive CRA's FSD leads come only from their FSD accounts (no random FSD leads) · shots: exclusive-tracker, exclusive-settings

@@ -672,7 +672,7 @@ class ExclusiveLeadPageTest extends TestCase
         }
 
         $this->actingAs($joanna)->get(route('exclusive-leads.index', ['date' => '2026-11-05']))
-            ->assertOk()->assertSee('Pedro Reyes')->assertDontSee('Maria Santos')->assertDontSee('Last listed')->assertSee('Whole month');
+            ->assertOk()->assertSee('Pedro Reyes')->assertDontSee('Maria Santos')->assertDontSee('Last listed')->assertSee("See the whole month's list", false);
     }
 
     public function test_a_lead_moved_to_another_cra_leaves_her_day_and_her_search(): void

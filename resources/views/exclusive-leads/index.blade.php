@@ -38,7 +38,7 @@
 
         @if ($cra)
             {{-- Same search and filters as the Segmentation Tracker, in one bar --}}
-            <div class="mb-3 shrink-0 rounded-2xl border border-line bg-white p-2" data-goal-panel="day" @if ($goalView !== 'day') hidden @endif>@include('segmentation._filters', ['filtersRoute' => 'exclusive-leads.index', 'oneCraAtATime' => true, 'dayLinks' => 'exclusive-leads._day-links', 'rangeHint' => "Leads on the lists of every day in this range."])</div>
+            <div class="mb-3 shrink-0 rounded-2xl border border-line bg-white p-2" data-goal-panel="day" @if ($goalView !== 'day') hidden @endif>@include('segmentation._filters', ['filtersRoute' => 'exclusive-leads.index', 'oneCraAtATime' => true, 'rangeHint' => "Leads on the lists of every day in this range."])</div>
         @endif
 
         @if ($readOnly)
@@ -179,16 +179,80 @@
                             @endif
                         </form>
                     @endif
-                    {{-- The month's whole list: the leads listed so far and those held for the days ahead (Upcoming), with Copy all and Excel --}}
-                    <div class="flex flex-wrap items-center justify-between gap-2 border-t border-line p-4 text-sm">
-                        <p class="text-muted">Every lead of {{ $month->format('F') }}: listed so far and held for the days ahead.</p>
-                        <a href="{{ route('exclusive-leads.index', [...$kept, 'date' => $day->toDateString(), 'view' => 'month']) }}" class="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-white px-3 text-sm font-semibold text-ink hover:border-ink">
-                            See the whole month's list
-                            <svg class="size-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M5 12h14m-6-6 6 6-6 6"/></svg>
-                        </a>
-                    </div>
                 </x-panel>
             </div>
+
+            {{-- Month view: the month's whole list (listed so far, then held for the days ahead), the first 1,000 then 500 more a click --}}
+            <section data-goal-panel="month" @if ($goalView !== 'month') hidden @endif aria-labelledby="month-list-title" class="mb-3 overflow-hidden rounded-2xl border border-line bg-white">
+                <div class="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line px-4 py-3">
+                    <h2 id="month-list-title" class="text-sm font-semibold">{{ $month->format('F') }} leads · {{ $cra->displayName() }}
+                        @if ($monthList)
+                            <span class="font-normal text-muted">· showing {{ number_format($monthList['shown']) }} of {{ number_format($monthList['total']) }}</span>
+                        @endif
+                    </h2>
+                    <span class="ml-auto flex items-center gap-1.5">
+                        <button type="button" data-copy-all-phones="{{ $allPhonesUrl }}" class="flex h-8 items-center gap-1.5 rounded-lg border border-line bg-white px-2.5 text-xs font-semibold text-ink hover:border-ink disabled:opacity-60">
+                            <svg data-copy-icon class="size-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>
+                            <svg data-copied-icon class="hidden size-3.5 text-teal-700" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="m5 12 5 5 9-9"/></svg>
+                            <span data-copy-label>Copy all numbers</span>
+                        </button>
+                        @if ($exportUrl)
+                            <a href="{{ $exportUrl }}" class="flex h-8 items-center gap-1.5 rounded-lg border border-line bg-white px-2.5 text-xs font-semibold text-ink hover:border-ink">Excel</a>
+                        @endif
+                    </span>
+                </div>
+                @if (! $monthList)
+                    <p class="px-4 py-6 text-center text-sm text-muted">
+                        <a href="{{ request()->fullUrlWithQuery(['goals' => 'month', 'shown' => null]) }}" class="font-semibold text-gold-text hover:underline">Load {{ $month->format('F') }}'s list</a>
+                    </p>
+                @elseif ($monthList['total'] === 0)
+                    <p class="px-4 py-6 text-center text-sm text-muted">No leads for {{ $month->format('F') }} yet.</p>
+                @else
+                    <div class="max-h-[70vh] overflow-auto">
+                        <table class="w-full text-sm">
+                            <thead class="sticky top-0 bg-canvas text-left text-xs font-semibold tracking-wide text-muted uppercase">
+                                <tr>
+                                    <th scope="col" class="px-3 py-2 text-right">#</th>
+                                    <th scope="col" class="px-3 py-2">Customer</th>
+                                    <th scope="col" class="px-3 py-2">Contact #</th>
+                                    <th scope="col" class="px-3 py-2">Product</th>
+                                    <th scope="col" class="px-3 py-2 text-right">Qty</th>
+                                    <th scope="col" class="px-3 py-2">Type</th>
+                                    <th scope="col" class="px-3 py-2">Listed as</th>
+                                    <th scope="col" class="px-3 py-2">Status</th>
+                                    <th scope="col" class="px-3 py-2">Last listed</th>
+                                    <th scope="col" class="px-3 py-2">Out of stock</th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-line">
+                                @foreach ($monthList['rows'] as $row)
+                                    @php($listLead = $row['lead'])
+                                    <tr>
+                                        <td class="px-3 py-1.5 text-right text-xs text-muted tabular-nums">{{ $loop->iteration }}</td>
+                                        <td class="px-3 py-1.5 font-semibold whitespace-nowrap">{{ $listLead->customer_name }}</td>
+                                        <td class="px-3 py-1.5 whitespace-nowrap tabular-nums">{{ $listLead->phone_number }}</td>
+                                        <td class="px-3 py-1.5 whitespace-nowrap">{{ $listLead->product_name }}</td>
+                                        <td class="px-3 py-1.5 text-right tabular-nums">{{ $listLead->qty_unknown ? '?' : $listLead->qty }}</td>
+                                        <td class="px-3 py-1.5 whitespace-nowrap">{{ $listLead->typeLabel() }}</td>
+                                        <td class="px-3 py-1.5 whitespace-nowrap text-muted">{{ $row['source'] ?? '—' }}</td>
+                                        <td class="px-3 py-1.5"><span @class(['rounded-full px-2 py-0.5 text-xs font-semibold whitespace-nowrap',
+                                            'bg-brand-100 text-ink' => $row['status'] === 'Pending', 'bg-teal/15 text-teal-700' => $row['status'] === 'Catered', 'border border-line text-muted' => $row['status'] === 'Upcoming'])>{{ $row['status'] }}</span></td>
+                                        <td class="px-3 py-1.5 whitespace-nowrap text-muted">{{ $row['listed'] ? \Carbon\CarbonImmutable::parse($row['listed'])->format('M j').($row['times'] > 1 ? ' · '.$row['times'].'×' : '') : '—' }}</td>
+                                        <td class="px-3 py-1.5 whitespace-nowrap text-muted">{{ $listLead->est_out_of_stock_date?->format('M j, Y') }}</td>
+                                    </tr>
+                                @endforeach
+                            </tbody>
+                        </table>
+                    </div>
+                    @if ($monthList['shown'] < $monthList['total'])
+                        <div class="flex flex-wrap items-center justify-between gap-2 border-t border-line px-4 py-3 text-sm">
+                            <p class="text-muted">{{ number_format($monthList['total'] - $monthList['shown']) }} more for {{ $month->format('F') }}.</p>
+                            <a href="{{ request()->fullUrlWithQuery(['goals' => 'month', 'shown' => $monthList['shown'] + \App\Http\Controllers\ExclusiveLeadController::MONTH_LIST_STEP]) }}#month-list-title"
+                               class="h-9 rounded-lg bg-brand-600 px-3 text-sm leading-9 font-semibold text-white hover:bg-brand-700">Show {{ number_format(min(\App\Http\Controllers\ExclusiveLeadController::MONTH_LIST_STEP, $monthList['total'] - $monthList['shown'])) }} more</a>
+                        </div>
+                    @endif
+                @endif
+            </section>
 
             <div data-goal-panel="day" @if ($goalView !== 'day') hidden @endif>
             @if ($range)
@@ -211,7 +275,7 @@
                             <span class="ml-1 rounded-full bg-canvas px-2 py-0.5 text-xs font-semibold text-muted">History · leads she already had</span>
                         @endif
                     </h2>
-                    <a href="{{ route('exclusive-leads.index', [...$kept, 'date' => $day->toDateString(), 'view' => 'month']) }}" class="text-sm font-semibold text-gold-text hover:underline">See the whole month's list →</a>
+                    <a href="{{ route('exclusive-leads.index', [...$kept, 'date' => $day->toDateString(), 'goals' => 'month']) }}#month-list-title" class="text-sm font-semibold text-gold-text hover:underline">See the whole month's list →</a>
                 </div>
                 {{-- One row of tiles, as the Segmentation Tracker's: each goal's figure in its chart colour, then the day's mix --}}
                 <div class="grid sm:grid-cols-2 xl:grid-cols-[repeat(4,minmax(0,1fr))_minmax(0,1.6fr)]">

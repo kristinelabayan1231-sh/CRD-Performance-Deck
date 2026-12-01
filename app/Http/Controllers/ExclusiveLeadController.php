@@ -37,6 +37,11 @@ class ExclusiveLeadController extends Controller
     private const FULL_PER_PAGE = 50;
 
     /** Why a lead is on the list, in the words the CRA uses. */
+    /** The Month view's list shows this many of the month's leads at first, then this many more per click. */
+    public const MONTH_LIST_FIRST = 1000;
+
+    public const MONTH_LIST_STEP = 500;
+
     public const SOURCE_LABELS = [
         ExclusiveLeads::LEFTOVER => 'Leftover',
         ExclusiveLeads::TAGGED => 'Tagged',
@@ -72,6 +77,8 @@ class ExclusiveLeadController extends Controller
             'full' => ['nullable', 'boolean'],
             'q' => ['nullable', 'string', 'max:100'],
             'view' => ['nullable', Rule::in(['day', 'month'])],
+            // Month view's list: how many of the month's leads to show (MONTH_LIST_FIRST, then MONTH_LIST_STEP more at a time).
+            'shown' => ['nullable', 'integer', 'min:1', 'max:20000'],
         ]);
         $show = $filters['show'] ?? 'all';
         $search = trim((string) ($filters['q'] ?? '')) ?: null;
@@ -171,6 +178,10 @@ class ExclusiveLeadController extends Controller
             'day' => $day,
             'leadDay' => WorkingDate::lagDays() > 0 ? $leadDay : null,
             'show' => $show,
+            // Month view: the month's whole list under the calendar and goals, the first MONTH_LIST_FIRST at once.
+            'monthList' => $request->query('goals') === 'month' && $search === null
+                ? $this->monthPreview($exclusive, $cra, $month, max(self::MONTH_LIST_FIRST, (int) ($filters['shown'] ?? 0)), $filters)
+                : null,
         ];
 
         if ($full) {
@@ -354,6 +365,43 @@ class ExclusiveLeadController extends Controller
             $this->narrowed(PancakeReservation::query()->where('assigned_to', $cra->id), $filters),
             self::FULL_PER_PAGE,
         );
+    }
+
+    /**
+     * The month's leads for the Month view, in order: those listed so far (by the day first listed), then those held for
+     * the days ahead (Upcoming). Only the first $shown are read in full; Type and Product narrow it as on the list.
+     *
+     * @param  array<string, mixed>  $filters
+     * @return array{total: int, shown: int, rows: list<array{lead: Lead, status: string, source: ?string, listed: ?string, times: int}>}
+     */
+    private function monthPreview(ExclusiveLeads $exclusive, User $cra, CarbonImmutable $month, int $shown, array $filters): array
+    {
+        $details = $exclusive->listDetailsBetween($cra, $month->startOfMonth(), $month->endOfMonth()->startOfDay());
+        $upcoming = $exclusive->upcomingSources($cra, $month);
+        $ids = array_values(array_unique([...array_keys($details['sources']), ...array_keys($upcoming)]));
+
+        // Which of them the Type / Product filter keeps, read light, a thousand at a time.
+        $kept = collect($ids)->chunk(1000)->flatMap(fn ($chunk) => Lead::whereIn('id', $chunk->all())
+            ->when($filters['type'] ?? null, fn ($q, $type) => $q->where('lead_type', $type))
+            ->when($filters['product'] ?? null, fn ($q, $product) => $q->where('product_name', $product))
+            ->pluck('id'))->flip();
+        $ids = array_values(array_filter($ids, fn (int $id) => isset($kept[$id])));
+        $page = array_slice($ids, 0, $shown);
+
+        $leads = Lead::whereIn('id', $page)->get(['id', 'customer_name', 'phone_number', 'product_name', 'qty', 'qty_unknown', 'lead_type',
+            'status', 'contact_date', 'processed_at', 'delivered_date', 'est_out_of_stock_date'])->keyBy('id');
+
+        return [
+            'total' => count($ids),
+            'shown' => count($page),
+            'rows' => collect($page)->filter(fn (int $id) => $leads->has($id))->map(fn (int $id) => [
+                'lead' => $leads[$id],
+                'status' => ! isset($details['days'][$id]) ? 'Upcoming' : ($leads[$id]->isProcessed() ? 'Catered' : 'Pending'),
+                'source' => self::SOURCE_LABELS[$details['sources'][$id] ?? $upcoming[$id] ?? ''] ?? null,
+                'listed' => $details['days'][$id]['last'] ?? null,
+                'times' => $details['days'][$id]['count'] ?? 0,
+            ])->values()->all(),
+        ];
     }
 
     /**
