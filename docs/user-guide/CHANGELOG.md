@@ -7,6 +7,8 @@ never needs to re-read the whole PDF. Newest first.
 
 <!-- Add one line per user-facing change: `- YYYY-MM-DD · <Module> · <what changed> · shots: <screenshot names>` -->
 
+- 2026-12-01 · Presentation Board · Top cards are one connected funnel without group headers: New leads (FSD, first order), Due to reorder FSD / CRD leads, FSD retained / CRD repeat (= due leads with a CRA order within 30 days of running out, % of those leads), Conversion (both ÷ all leads due, every month, no more engagement/broadcast conversion) and Orders split by when each order came against the customer's est. out-of-stock date: Reordered within range (0–30 days after; FSD leads / CRD leads / not a due lead), Reordered early (with average days early), Reordered late (31+ days), Bought before with no supply record, No earlier order on record — each with count and % of orders, adding up to Orders. Side by side, Rates and Month by month follow the same figures in the same order; Month by month has equal-width month columns. "How a customer moves through the numbers" removed; "New customers" renamed "New leads" · shots: none
+
 - 2026-11-27 · Presentation Board + Product Performance · "TSD sold alone" renamed "TSD Product" (Sales breakdown, product lists, Upsell legend) so it reads as the CRA's upsell, not a TSD sale · shots: none
 
 - 2026-11-26 · Presentation Board → Top products by month · By upsell % now switches the month-by-month table too: each month shows the product's upsell % and ₱ upsold, chips in points vs the month before, ★ Best = its highest upsell % month, Overall = the months' upsell %; the top 10 by upsell % · shots: none
