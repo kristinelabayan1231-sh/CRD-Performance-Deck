@@ -21,7 +21,7 @@
             ? $tag($now['ni'] === null ? 'not yet' : 'first month')
             : ['text' => ($niChange > 0 ? '▲ +' : ($niChange < 0 ? '▼ −' : '')).$peso(abs($niChange)), 'style' => $chipBase.($niChange > 0 ? 'background: var(--pb-good-bg); color: var(--pb-good)' : ($niChange < 0 ? 'background: var(--pb-bad-bg); color: var(--pb-bad)' : 'background: var(--pb-chip); color: var(--pb-soft)'))]],
         // Capacity to convert: orders a day she had orders. Its parts (as the CVR Tracker labels them) only for the month shown, whole numbers.
-        ['Capacity to convert a day', ($now['leads_per_day'] ?? null) ? 'of '.$perDay($now['leads_per_day']).' leads a day · '.number_format(($now['convert_per_day'] ?? 0) / $now['leads_per_day'] * 100).'%' : 'customers a day', $perDay($now['convert_per_day'] ?? null), $was ? $perDay($was['convert_per_day'] ?? null) : '—', $plainChip('convert_per_day')],
+        ['Average capacity to convert a day', ($now['leads_per_day'] ?? null) ? 'of an average of '.$perDay($now['leads_per_day']).' leads a day · '.number_format(($now['convert_per_day'] ?? 0) / $now['leads_per_day'] * 100).'%' : 'customers a day', $perDay($now['convert_per_day'] ?? null), $was ? $perDay($was['convert_per_day'] ?? null) : '—', $plainChip('convert_per_day')],
         ...(($now['convert_per_day'] ?? null) === null ? [] : array_values(array_filter([
             ['Segmentation', '', $perDay($now['segmentation_per_day']), '', null, true],
             ['Broadcast', '', $perDay($now['broadcast_per_day']), '', null, true],

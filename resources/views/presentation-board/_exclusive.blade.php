@@ -35,27 +35,29 @@
     ];
     // Her latest month against the team.
     $craRow = collect($craPerformance['rows'] ?? [])->first(fn (array $row) => $row['user']->id === $cra->id);
-    $teamCapacities = collect($craPerformance['rows'] ?? [])->pluck('convert_per_day')->filter(fn ($capacity) => $capacity !== null);
     $latestTeam = collect($months)->firstWhere('key', $latestKey);
     // The Exclusive Lead Tracker's AOV for the month: her exclusive leads' gross ÷ their confirmed orders.
     $herAov = $latest['figures']['actual']['aov'];
     // [label, hers, the team's, format, what the chip compares with, lines under the figure]. Capacity's parts: Segmentation =
     // tracker leads she reached, Broadcast = her Pancake chats.
+    // Her latest figures: [label, hers, the team's, format, what the chip compares with (null: no chip), lines under the
+    // figure, the figure shown (when not hers formatted), a note right under the figure].
     $versusTeam = array_values(array_filter([
         ['Exclusive AOV · '.$latestLabel, $herAov, $latestTeam['aov'] ?? null, $peso, 'team AOV', []],
-        // Capacity to convert: her orders a day she had orders, Segmentation and Broadcast as the CVR Tracker labels them.
-        ['Capacity to convert a day', $craRow['convert_per_day'] ?? null, $teamCapacities->isNotEmpty() ? $teamCapacities->avg() : null, fn ($value) => $value === null ? '—' : number_format($value), 'team average',
+        // Capacity to convert: the customers she converted a day, out of her leads a day (both averages), split as the CVR Tracker labels the orders.
+        ['Average capacity to convert a day', $craRow['convert_per_day'] ?? null, null, fn ($value) => $value === null ? '—' : number_format($value), null,
             ($craRow['convert_per_day'] ?? null) === null ? [] : [
-                ['Leads a day', ($craRow['leads_per_day'] ?? null) ? number_format($craRow['leads_per_day']).' · '.number_format($craRow['convert_per_day'] / $craRow['leads_per_day'] * 100).'% converted' : '—'],
                 ['Segmentation', number_format($craRow['segmentation_per_day'])],
                 ['Broadcast', number_format($craRow['broadcast_per_day'])],
                 ['Pancake engagements', $craRow['engagements_per_day'] === null ? '—' : number_format($craRow['engagements_per_day'])],
-            ]],
+            ],
+            null,
+            ($craRow['leads_per_day'] ?? null) ? ['customers out of an average of', number_format($craRow['leads_per_day']), 'leads a day · '.number_format($craRow['convert_per_day'] / $craRow['leads_per_day'] * 100).'% converted'] : null],
         // Her gross ÷ every CRA's gross in the months picked: her revenue as the figure, the share under it.
-        ['CRA revenue share', $craRow['share'] ?? null, ($craPerformance['rows'] ?? []) ? 1 / count($craPerformance['rows']) : null, $percent, 'an even share',
+        ['CRA revenue share', $craRow['share'] ?? null, null, $percent, null,
             $craRow ? [[$percent($craRow['share']).' of '.$pesoShort($craPerformance['gross']).' CRA revenue', '']] : [],
             $craRow ? $peso($craRow['gross']) : null],
-    ], fn (array $row) => $row[1] !== null && $row[2] !== null));
+    ], fn (array $row) => $row[1] !== null));
     // The latest month's days: leads added to her list so far against the month's target, and buyers on a second scale.
     $days = $latest['figures']['days'];
     $dayCount = count($days);
@@ -94,6 +96,44 @@
             <p style="margin: 0; padding: 8px 12px; border-radius: 8px; background: var(--pb-chip); font-size: 12px; color: var(--pb-soft)">Exclusive leads started in {{ \App\Support\WorkingDate::realDayFor($cra->exclusive_from)->format('F Y') }}. Earlier months in the range show — here.</p>
         @endif
 
+        @php
+            // Her month goals as the Exclusive Lead Tracker shows them: leads, repeat purchases, confirmed orders.
+            $goalTargets = $latest['figures']['targets'];
+            $goalActual = $latest['figures']['actual'];
+            $goals = [
+                ['Leads', $goalActual['unique_leads'], $goalTargets['leads'], $number($latest['figures']['limits']['daily_leads']).' a day', $exclusiveColor],
+                ['Repeat purchases', $goalActual['repeat'] + $goalActual['retained'], $goalTargets['repeat'], $number($goalActual['repeat']).' repeat · '.$number($goalActual['retained']).' retained', $added],
+                ['Confirmed orders', $goalActual['confirmed'], $goalTargets['confirmed_orders'], $number($goalTargets['confirmed_orders_per_day']).' a day × '.$number($goalTargets['working_days']).' working days', 'var(--pb-bc)'],
+            ];
+        @endphp
+        <div class="flex flex-col gap-3" style="{{ $cell }}; padding: 14px">
+            <div class="flex flex-wrap items-baseline justify-between gap-2">
+                <h3 style="margin: 0; font-size: 14px; font-weight: 700">Month goals · {{ $latestLabel }}{{ $latestRunning ? ' so far' : '' }}</h3>
+                <a href="{{ route('exclusive-leads.index', ['cra' => $cra->id, 'view' => 'month', 'month' => $latestKey]) }}" style="font-size: 13px; font-weight: 600; {{ $link }}">Open in the Exclusive Lead Tracker →</a>
+            </div>
+            <div class="grid gap-3" style="grid-template-columns: repeat(auto-fit, minmax(180px, 1fr))">
+                @foreach ($goals as [$goalName, $goalValue, $goalTarget, $goalNote, $goalColor])
+                    @php
+                        $goalShare = $goalTarget > 0 ? min(1, $goalValue / $goalTarget) : 0;
+                    @endphp
+                    <div class="flex items-center gap-3">
+                        <svg viewBox="0 0 42 42" role="img" aria-label="{{ $goalName }}: {{ $number($goalValue) }} of {{ $number($goalTarget) }}" style="display: block; width: 72px; height: 72px; flex: none">
+                            <circle cx="21" cy="21" r="15.9155" style="fill: none; stroke: var(--pb-track); stroke-width: 5"></circle>
+                            @if ($goalShare > 0)
+                                <circle cx="21" cy="21" r="15.9155" style="fill: none; stroke: {{ $goalColor }}; stroke-width: 5; stroke-linecap: round; stroke-dasharray: {{ round($goalShare * 100, 2) }} {{ round(100 - $goalShare * 100, 2) }}; stroke-dashoffset: 25"></circle>
+                            @endif
+                            <text x="21" y="23.5" style="fill: var(--pb-text); font-size: 8px; font-weight: 700; text-anchor: middle">{{ $goalTarget > 0 ? number_format($goalValue / $goalTarget * 100) : 0 }}%</text>
+                        </svg>
+                        <span class="flex min-w-0 flex-col gap-0.5">
+                            <strong style="font-size: 13px">{{ $goalName }}</strong>
+                            <span style="font-size: 13px"><strong>{{ $number($goalValue) }}</strong> <span style="{{ $muted }}">of {{ $number($goalTarget) }}</span></span>
+                            <span style="font-size: 11px; {{ $muted }}">{{ $goalNote }}</span>
+                        </span>
+                    </div>
+                @endforeach
+            </div>
+        </div>
+
         @if ($versusTeam)
             <div class="grid gap-2.5" style="grid-template-columns: repeat(auto-fit, minmax(200px, 1fr))">
                 @foreach ($versusTeam as $versusRow)
@@ -101,17 +141,21 @@
                         [$label, $hers, $team, $format, $teamName, $lines] = $versusRow;
                         // The figure shown, when it isn't the value compared (CRA revenue share shows her revenue).
                         $shown = $versusRow[6] ?? $format($hers);
-                    @endphp
-                    @php
-                        $teamChip = $chip($hers, $team);
+                        $underFigure = $versusRow[7] ?? null;
+                        $teamChip = $teamName !== null && $team !== null ? $chip($hers, $team) : null;
                     @endphp
                     <div class="flex flex-col gap-1.5" style="{{ $cell }}; padding: 12px 14px">
                         <span style="font-size: 12px; font-weight: 700; {{ $muted }}">{{ $label }}</span>
                         <span style="font-size: 22px; font-weight: 700">{{ $shown }}</span>
+                        @if ($underFigure)
+                            <span style="margin-top: -4px; font-size: 12px; {{ $muted }}">{{ $underFigure[0] }} <strong style="color: var(--pb-soft)">{{ $underFigure[1] }}</strong> {{ $underFigure[2] }}</span>
+                        @endif
                         @foreach ($lines as [$lineName, $lineValue])
                             <span class="flex items-baseline justify-between gap-2" style="font-size: 12px; {{ $muted }}"><span>{{ $lineName }}</span><strong style="color: var(--pb-soft)">{{ $lineValue }}</strong></span>
                         @endforeach
-                        <span style="{{ $teamChip['style'] }}">{{ $teamChip['text'] }} vs {{ $teamName }}</span>
+                        @if ($teamChip)
+                            <span style="{{ $teamChip['style'] }}">{{ $teamChip['text'] }} vs {{ $teamName }}</span>
+                        @endif
                     </div>
                 @endforeach
             </div>
