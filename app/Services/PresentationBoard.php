@@ -28,7 +28,7 @@ use Illuminate\Support\Facades\DB;
  * any delivery's (not a due lead, e.g. a page not counted). Else early = a delivery's supply still running on the order
  * day (early_days = days left on it); else late = 31+ days after their last supply ran out; else bought before without a
  * delivery on record; else no earlier order on record (records start mid-2025). Churned and for reactivation are Customer Churn's, by the end of each customer's reorder
- * window; Sales are Conversion Breakdown's gross sales of every CRA who worked that month (one who left still counts for
+ * window; Sales are every order (canceled too, deleted not; tagged or not, as Shecom's Retention sales) of every CRA who worked that month (one who left still counts for
  * the months they sold, as in Shecom), also split Segmentation / Broadcast by tag
  * (untagged = before the tags existed).
  * Top products splits each product's sales into main / reorder and upsell: a product the customer hasn't bought before
@@ -802,7 +802,7 @@ class PresentationBoard
     }
 
     /**
-     * The year's confirmed CRA orders, the same ones the Orders figure counts (Conversion Breakdown's), into each
+     * The year's CRA orders, the same ones the Orders figure counts (every one but deleted, tagged or not), into each
      * customer's batch: ORDER_LINE, customer, day, order id and 1 when they had a confirmed Pancake order on an earlier day.
      *
      * @param  list<resource>  $batches
@@ -816,10 +816,9 @@ class PresentationBoard
             if ($accounts->isEmpty()) {
                 continue;
             }
-            $orders = ConversionBreakdown::taggedOrders($accounts, $start, $end)
+            $orders = ConversionBreakdown::craOrders($accounts, $start, $end)
                 ->select(['pancake_orders.pancake_order_id', 'pancake_orders.phone_key', 'pancake_orders.ordered_on', 'pancake_orders.status'])
-                ->get()
-                ->filter(fn (PancakeOrder $order) => $order->isCounted());
+                ->get();
             $firstOrdered = [];
             foreach ($orders->pluck('phone_key')->filter()->unique()->chunk(1000) as $phones) {
                 PancakeOrder::counted()->whereIn('phone_key', $phones->values()->all())
@@ -929,13 +928,14 @@ class PresentationBoard
             if ($accounts->isEmpty()) {
                 continue;
             }
-            $phones = ConversionBreakdown::taggedOrders($accounts, $start, $end)
+            $phones = ConversionBreakdown::craOrders($accounts, $start, $end)
                 ->select('pancake_orders.phone_key')->distinct()->whereNotNull('pancake_orders.phone_key')->pluck('phone_key');
             $firstBought = $this->firstBought($phones, $end);
 
-            foreach (ConversionBreakdown::taggedOrders($accounts, $start, $end)->cursor() as $order) {
+            foreach (ConversionBreakdown::craOrders($accounts, $start, $end)->cursor() as $order) {
                 $day = $order->ordered_on->toDateString();
-                $counted = $order->isCounted();
+                // Every CRA order but a deleted one counts, canceled too, as in Shecom's Retention sales.
+                $counted = true;
                 $days[$day]['gross'] += $order->sales();
                 $days[$day]['shecom_gross'] += (float) ($order->shecom_sales ?? 0);
                 $days[$day]['orders'] += $counted ? 1 : 0;

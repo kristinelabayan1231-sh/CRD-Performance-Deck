@@ -289,7 +289,8 @@ class PresentationBoardTest extends TestCase
         $this->assertEquals(10, $totals['early_days_average']);
         $this->assertSame(1, $totals['orders_late']);
         $this->assertSame(1, $totals['orders_reorder']);
-        $this->assertSame(2, $totals['orders_new']);
+        // 2104, 2108's first order and the canceled 2105 (canceled orders count, as in Shecom).
+        $this->assertSame(3, $totals['orders_new']);
         $this->assertSame($totals['orders'], array_sum(array_map(fn (string $source) => $totals[$source], array_keys(PresentationBoard::ORDER_SOURCES))));
 
         // The card lists within range once, naming its parts on one line, so its rows add up to the total shown.
@@ -351,12 +352,14 @@ class PresentationBoardTest extends TestCase
         $this->assertSame($churn['all']['reactivation'], $july['all_reactivation']);
     }
 
-    public function test_sales_are_conversion_breakdowns_gross_of_every_cra_split_over_products(): void
+    public function test_sales_are_every_cra_order_but_deleted_canceled_and_untagged_too_as_shecom_counts_them(): void
     {
         $this->sale('2026-08-03', 1000);
         $this->sale('2026-08-04', 400, status: PancakeOrder::CANCELED);
         $this->sale('2026-08-05', 300, status: 7);
         $this->sale('2026-08-06', 900, shecom: 800);
+        // Never tagged, after the tags started: Shecom still counts it as the CRA's sale.
+        $this->sale('2026-08-07', 250)->forceFill(['conversion_type' => null])->save();
         PancakeOrder::create(['pancake_order_id' => 'NOTCRA', 'ordered_on' => '2026-08-03', 'seller_name' => self::FSD_SELLER, 'phone_key' => '09', 'status' => 3, 'total_price' => 5000, 'conversion_type' => PancakeOrder::SEGMENTATION]);
 
         $board = app(PresentationBoard::class);
@@ -365,13 +368,15 @@ class PresentationBoardTest extends TestCase
         $to = CarbonImmutable::parse('2026-08-31');
         $breakdown = ConversionBreakdown::sum(app(ConversionBreakdown::class)->days(LeadGenerator::cras(), $from, $to)[$this->cra->id]);
 
-        $this->assertEquals(2200, $range['totals']['gross']);
-        $this->assertEquals($breakdown['gross'], $range['totals']['gross']);
-        $this->assertSame($breakdown['orders'], $range['totals']['orders']);
+        // Conversion Breakdown keeps tagged orders only and leaves canceled ones out of its order count.
+        $this->assertEquals($breakdown['gross'] + 250, $range['totals']['gross']);
+        $this->assertEquals(2450, $range['totals']['gross']);
+        $this->assertSame(4, $range['totals']['orders']);
+        $this->assertEquals(250, $range['totals']['untagged_gross']);
         $this->assertEquals(800, $range['totals']['shecom_gross']);
         $this->assertSame('Sinuxyl', $range['products'][0]['name']);
-        $this->assertEquals(2200, $range['products'][0]['sales']);
-        $this->assertSame(2, $range['products'][0]['orders']);
+        $this->assertEquals(2450, $range['products'][0]['sales']);
+        $this->assertSame(4, $range['products'][0]['orders']);
     }
 
     public function test_sales_split_into_segmentation_and_broadcast_by_tag_with_the_cvr_trackers_type_winning(): void
@@ -388,9 +393,10 @@ class PresentationBoardTest extends TestCase
 
         $this->assertEquals(1300, $totals['sc_gross']);
         $this->assertSame(2, $totals['sc_orders']);
+        // The canceled Broadcast order counts too, as in Shecom.
         $this->assertEquals(800, $totals['bc_gross']);
-        $this->assertSame(1, $totals['bc_orders']);
-        $this->assertEquals(800, $totals['bc_aov']);
+        $this->assertSame(2, $totals['bc_orders']);
+        $this->assertEquals(400, $totals['bc_aov']);
         $this->assertEquals(500, $totals['untagged_gross']);
         $this->assertEquals($totals['gross'], $totals['sc_gross'] + $totals['bc_gross'] + $totals['untagged_gross']);
         $this->assertEquals(500, $range['months'][0]['untagged_gross']);
@@ -720,8 +726,10 @@ class PresentationBoardTest extends TestCase
 
         $this->assertEquals($board['totals']['gross'], $row['gross']);
         $this->assertEquals(2200, $row['gross']);
-        $this->assertSame(2, $row['orders']);
-        $this->assertEquals(1100, $row['aov']);
+        // The canceled order counts as an order too, as in Shecom.
+        $this->assertSame(3, $row['orders']);
+        $this->assertEqualsWithDelta(2200 / 3, $row['aov'], 0.01);
+        $this->assertSame($board['totals']['orders'], $row['orders']);
         $this->assertEquals(20, $row['capacity']);
         $this->assertSame(2, $row['answered_days']);
         $this->assertEquals(2900, $cras->range($snapshot, '2026-01', '2026-11')['gross']);

@@ -137,11 +137,22 @@ class ConversionBreakdown
      */
     public static function taggedOrders(Collection $accounts, CarbonImmutable $from, CarbonImmutable $to): Builder
     {
-        return PancakeOrder::crdSales()
-            ->leftJoin('cvr_order_entries as cvr', 'cvr.pancake_order_id', '=', 'pancake_orders.pancake_order_id')
+        return self::craOrders($accounts, $from, $to)
             ->where(fn (Builder $q) => $q
                 ->whereIn('pancake_orders.conversion_type', [PancakeOrder::BROADCAST, PancakeOrder::SEGMENTATION])
-                ->orWhere(fn (Builder $q) => $q->whereNull('pancake_orders.conversion_type')->where('pancake_orders.ordered_on', '<', config('segmentation.conversion_tags_from'))))
+                ->orWhere(fn (Builder $q) => $q->whereNull('pancake_orders.conversion_type')->where('pancake_orders.ordered_on', '<', config('segmentation.conversion_tags_from'))));
+    }
+
+    /**
+     * taggedOrders() without the tag rule: every order the CRAs made, tagged or not (counted_type untagged), as Shecom's
+     * Retention sales and the Daily I.S. count them.
+     *
+     * @param  Collection<string, int>  $accounts  Pancake account name => CRA id
+     */
+    public static function craOrders(Collection $accounts, CarbonImmutable $from, CarbonImmutable $to): Builder
+    {
+        return PancakeOrder::crdSales()
+            ->leftJoin('cvr_order_entries as cvr', 'cvr.pancake_order_id', '=', 'pancake_orders.pancake_order_id')
             ->where(fn (Builder $q) => $q->whereNull('pancake_orders.status')->orWhere('pancake_orders.status', '!=', CraPerformance::DELETED))
             ->where('pancake_orders.ordered_on', '>=', $from->toDateString())->where('pancake_orders.ordered_on', '<', $to->addDay()->toDateString())
             ->where(fn (Builder $q) => $q

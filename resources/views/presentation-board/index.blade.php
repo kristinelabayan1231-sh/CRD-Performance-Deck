@@ -385,7 +385,7 @@
                             <span class="flex items-center gap-1.5"><span aria-hidden="true" style="{{ $swatch }}; background: {{ $crd }}"></span>Segmentation</span>
                             <span class="flex items-center gap-1.5"><span aria-hidden="true" style="{{ $swatch }}; background: {{ $broadcast }}"></span>Broadcast</span>
                             @if ($totals['untagged_gross'])
-                                <span class="flex items-center gap-1.5"><span aria-hidden="true" style="{{ $swatch }}; background: {{ $reactivation }}"></span>Before the tags</span>
+                                <span class="flex items-center gap-1.5"><span aria-hidden="true" style="{{ $swatch }}; background: {{ $reactivation }}"></span>Untagged</span>
                             @endif
                         </span>
                     </div>
@@ -886,7 +886,7 @@
                             </div>
                         @endforeach
                         @if ($totals['untagged_gross'])
-                            <p style="{{ $note }}"><span aria-hidden="true" style="display: inline-block; {{ $swatch }}; margin-right: 5px; background: {{ $untaggedColor }}"></span><strong style="color: {{ $text }}">{{ $peso($totals['untagged_gross']) }}</strong> ({{ $number($totals['untagged_orders']) }} {{ Str::plural('order', $totals['untagged_orders']) }}) sold before the tags started on {{ $tagsFrom }}, so not split. Shares are of tagged sales.</p>
+                            <p style="{{ $note }}"><span aria-hidden="true" style="display: inline-block; {{ $swatch }}; margin-right: 5px; background: {{ $untaggedColor }}"></span><strong style="color: {{ $text }}">{{ $peso($totals['untagged_gross']) }}</strong> ({{ $number($totals['untagged_orders']) }} {{ Str::plural('order', $totals['untagged_orders']) }}) without a CRD - SEGMENTATION / BROADCAST tag (every order before the tags started on {{ $tagsFrom }}, and any CRA order still untagged after), so not split. Shares are of tagged sales.</p>
                         @endif
                         <p style="{{ $note }}">By each order's CRD - SEGMENTATION / CRD - BROADCAST tag; the CVR Tracker's Type of Order wins over it. Together they make the total sales above.</p>
                     </div>
@@ -896,7 +896,7 @@
                                 <span class="flex items-center gap-1.5"><span aria-hidden="true" style="{{ $swatch }}; background: {{ $type['color'] }}"></span>{{ $type['name'] }}</span>
                             @endforeach
                             @if ($totals['untagged_gross'])
-                                <span class="flex items-center gap-1.5"><span aria-hidden="true" style="{{ $swatch }}; background: {{ $untaggedColor }}"></span>Before the tags</span>
+                                <span class="flex items-center gap-1.5"><span aria-hidden="true" style="{{ $swatch }}; background: {{ $untaggedColor }}"></span>Untagged</span>
                             @endif
                             <span>Bar = each month's sales, by share</span>
                         </div>
@@ -905,7 +905,7 @@
                                 $monthTagged = $month['sc_gross'] + $month['bc_gross'];
                                 $read = $month['label'].': Segmentation '.$peso($month['sc_gross']).' ('.$number($month['sc_orders']).' orders) · Broadcast '.$peso($month['bc_gross']).' ('.$number($month['bc_orders']).' orders)'
                                     .($monthTagged ? ' · Broadcast '.number_format($month['bc_gross'] / $monthTagged * 100, 1).'%' : '')
-                                    .($month['untagged_gross'] ? ' · before the tags '.$peso($month['untagged_gross']) : '');
+                                    .($month['untagged_gross'] ? ' · untagged '.$peso($month['untagged_gross']) : '');
                                 $monthAll = $monthTagged + $month['untagged_gross'];
                             @endphp
                             <a href="{{ $ordersUrl($month['key']) }}" data-point="split-{{ $month['key'] }}" data-read="{{ $read }}" data-read-target="board-read-split" title="{{ $read }}. Click for the orders." class="grid items-center gap-2.5" style="grid-template-columns: 48px minmax(0, 1fr) 84px; padding: 3px 4px; border-radius: 6px; background: transparent; color: inherit; font-size: 12px">
@@ -1885,8 +1885,8 @@
                         'Conversion' => 'Overall = (FSD retained + CRD repeat + customers not due yet who reordered early) ÷ (all leads due + those customers). Not due yet = a delivery\'s supply was still running when they ordered through a CRA; counted once a month, and not again if they were due that month. Leads due only = retained + repeat ÷ leads due. Leads from the last 30 days can still order, so recent months can go up.',
                         'Side by side' => 'Every month picked as a column, each compared with the month before; ★ Best = the strongest month for that figure. Top products and CRAs also show the month before the range.',
                         'Orders split' => 'Each CRA order once, by when it came against the customer\'s est. out-of-stock date (delivered + qty × consumption days − 1). Within range = 0–30 days after: FSD or CRD leads when it falls in a due lead\'s 30 days, else not a due lead (e.g. a page or product not counted, or an FSD lead already handled by a CRA). Early = a delivery\'s supply still running on the order day; days early = days left on it. Late = 31+ days after their last supply ran out. Then bought before with no supply record, and no earlier order on record (no Pancake order or delivery before it; records start mid-2025, so some are older customers or a different number). They add up to Orders.',
-                        'Sales' => "Every CRA's gross, as Conversion Breakdown. Shecom's amount per order, Pancake's until synced.",
-                        'Segmentation vs Broadcast' => "The same sales split by each order's CRD - SEGMENTATION / CRD - BROADCAST tag (the CVR Tracker's Type of Order wins). Orders before the tags started aren't split. AOV = gross ÷ confirmed orders of that type.",
+                        'Sales' => "Every CRA order but deleted ones, canceled and untagged too, as Shecom's Retention sales count them, by every CRA who worked that month. Shecom's amount per order, Pancake's until synced.",
+                        'Segmentation vs Broadcast' => "The same sales split by each order's CRD - SEGMENTATION / CRD - BROADCAST tag (the CVR Tracker's Type of Order wins). Untagged orders (before the tags started, or never tagged) aren't split. AOV = gross ÷ orders of that type.",
                         'Top products' => "The same orders split by each item's Pancake price × qty (SRP when an item has none). Unlisted items go under Others.",
                         'Upsell' => "A product the customer hasn't bought before (in any earlier Pancake order, canceled left out, named as on the new order's day) on an order with one they have. It's filed under the biggest of those as upsold on its orders, at its Pancake price (Shecom's sales leave TSD add-ons out, so its value can be on top of gross); Upsell % = upsold ÷ the product's sales. Top products has its own dates; they follow the months until you pick some.",
                         'Exclusive leads' => "As the Exclusive Leads Dashboard: the CRA's month list (leads still theirs), its targets, Repeat + Retained bought from it, confirmed orders, and sales split Exclusive (her exclusive leads, assigned or tagged in POS) vs Normal.",

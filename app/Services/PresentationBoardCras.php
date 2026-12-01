@@ -74,11 +74,11 @@ class PresentationBoardCras
             $months[$key] = $cras->mapWithKeys(fn (User $cra) => [$cra->id => ['gross' => 0.0, 'orders' => 0, 'answered' => 0, 'answered_days' => 0, 'ni' => null]])->all();
 
             if ($accounts->isNotEmpty()) {
-                foreach (ConversionBreakdown::taggedOrders($accounts, $start, $end)->cursor() as $order) {
+                foreach (ConversionBreakdown::craOrders($accounts, $start, $end)->cursor() as $order) {
                     $craId = ConversionBreakdown::craFor($order, $accounts);
                     if (isset($months[$key][$craId])) {
                         $months[$key][$craId]['gross'] += $order->sales();
-                        $months[$key][$craId]['orders'] += $order->isCounted() ? 1 : 0;
+                        $months[$key][$craId]['orders']++;
                     }
                 }
             }
