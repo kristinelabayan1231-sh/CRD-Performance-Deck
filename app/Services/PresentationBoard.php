@@ -515,7 +515,7 @@ class PresentationBoard
                 'kind' => 'conversion',
                 'title' => 'Conversion',
                 'value' => $percent($top['conversion_rate']),
-                'line' => 'of leads due in '.$top['label'].' and customers who reordered early ordered through a CRA'.($isLatest ? ', the highest so far.' : '.'),
+                'line' => 'of leads due in '.$top['label'].' plus customers who ordered late or early that month ordered through a CRA'.($isLatest ? ', the highest so far.' : '.'),
                 'change' => $isLatest ? '▲ Best month so far' : null,
             ];
         }
