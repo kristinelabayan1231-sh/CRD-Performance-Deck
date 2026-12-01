@@ -23,6 +23,7 @@ use App\Services\PresentationBoard;
 use App\Services\PresentationBoardCras;
 use App\Support\CustomerPrivacy;
 use App\Support\UpsellBreakdown;
+use App\Support\WorkingDate;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
@@ -709,7 +710,7 @@ class PresentationBoardTest extends TestCase
         $this->assertCount(61, $both['periods']);
     }
 
-    public function test_cra_performance_gross_matches_the_boards_sales_and_capacity_divides_by_days_answered(): void
+    public function test_cra_performance_gross_matches_the_boards_sales_and_engagements_divide_by_days_with_any(): void
     {
         $this->sale('2026-06-03', 700)->forceFill(['conversion_type' => null])->save();
         $this->sale('2026-08-03', 1000);
@@ -730,11 +731,12 @@ class PresentationBoardTest extends TestCase
         $this->assertSame(3, $row['orders']);
         $this->assertEqualsWithDelta(2200 / 3, $row['aov'], 0.01);
         $this->assertSame($board['totals']['orders'], $row['orders']);
-        $this->assertEquals(20, $row['capacity']);
-        // Capacity's parts: no tracker contacts, 40 Pancake chats over the 2 days answered.
-        $this->assertEquals(0, $row['calls_per_day']);
-        $this->assertEquals(20, $row['chats_per_day']);
-        $this->assertSame(2, $row['answered_days']);
+        // Three customers on three days, all Segmentation: one a day; 40 Pancake engagements over the 2 days with any.
+        $this->assertEquals(1, $row['convert_per_day']);
+        $this->assertEquals(1, $row['segmentation_per_day']);
+        $this->assertEquals(0, $row['broadcast_per_day']);
+        $this->assertEquals(20, $row['engagements_per_day']);
+        $this->assertNull($row['leads_per_day']);
         $this->assertEquals(2900, $cras->range($snapshot, '2026-01', '2026-11')['gross']);
     }
 
@@ -765,6 +767,36 @@ class PresentationBoardTest extends TestCase
         $this->assertEquals(2200, $board['totals']['gross']);
         $this->assertEquals($board['totals']['gross'], $performance['gross']);
         $this->assertEquals(['Regina' => 1000, 'Rose' => 1200], collect($performance['rows'])->mapWithKeys(fn (array $row) => [$row['user']->display_name => $row['gross']])->all());
+    }
+
+    public function test_capacity_to_convert_counts_customers_a_day_out_of_the_leads_on_her_list(): void
+    {
+        $day = CarbonImmutable::parse('2026-08-10');
+        $listed = WorkingDate::leadDayFor($day)->toDateString();
+        foreach (['A1', 'A2', 'A3', 'A4'] as $orderId) {
+            Lead::create([
+                'order_id' => $orderId, 'customer_name' => 'Buyer', 'phone_number' => '09'.$orderId, 'product_name' => 'Sinuxyl', 'qty' => 1, 'delivered_date' => '2026-07-01',
+                'consumption_days' => 30, 'est_out_of_stock_date' => $listed, 'listed_on' => $listed, 'lead_type' => Lead::TYPE_CRD, 'assigned_to' => $this->cra->id,
+            ]);
+        }
+        $order = fn (string $phone, string $type) => PancakeOrder::create([
+            'pancake_order_id' => 'K'.++$this->seq, 'ordered_on' => '2026-08-10', 'seller_name' => self::CRD_SELLER, 'phone_key' => $phone,
+            'status' => 3, 'total_price' => 500, 'conversion_type' => $type, 'items' => [['name' => 'Sinuxyl', 'qty' => 1]],
+        ]);
+        // One Segmentation customer (twice in the day: once) and one Broadcast customer.
+        $order('0911', PancakeOrder::SEGMENTATION);
+        $order('0911', PancakeOrder::SEGMENTATION);
+        $order('0922', PancakeOrder::BROADCAST);
+        $this->mock(DailyIncomeStatement::class)->shouldReceive('netIncome')->andReturn([]);
+
+        $cras = app(PresentationBoardCras::class);
+        $row = $cras->range($cras->build(CarbonImmutable::parse('2026-11-06')), '2026-08', '2026-08')['rows'][0];
+
+        $this->assertEquals(2, $row['convert_per_day']);
+        $this->assertEquals(4, $row['leads_per_day']);
+        $this->assertEquals(1, $row['segmentation_per_day']);
+        $this->assertEquals(1, $row['broadcast_per_day']);
+        $this->assertSame(3, $row['orders']);
     }
 
     public function test_cra_performance_ni_shows_only_with_november_in_the_range_and_ranks_by_gross(): void
@@ -822,8 +854,8 @@ class PresentationBoardTest extends TestCase
 
         Cache::forever(PresentationBoardCras::CACHE_KEY, [
             'months' => [
-                '2026-10' => [$this->cra->id => ['gross' => 1000.0, 'orders' => 2, 'answered' => 60, 'answered_days' => 2, 'ni' => null]],
-                '2026-11' => [$this->cra->id => ['gross' => 2000.0, 'orders' => 2, 'answered' => 120, 'answered_days' => 2, 'calls' => 20, 'chats' => 100, 'ni' => -500.0]],
+                '2026-10' => [$this->cra->id => ['gross' => 1000.0, 'orders' => 2, 'converted' => 60, 'converted_days' => 2, 'converted_sc' => 60, 'converted_bc' => 0, 'converted_untagged' => 0, 'leads' => 200, 'lead_days' => 2, 'engagements' => 40, 'engagement_days' => 2, 'ni' => null]],
+                '2026-11' => [$this->cra->id => ['gross' => 2000.0, 'orders' => 2, 'converted' => 120, 'converted_days' => 2, 'converted_sc' => 100, 'converted_bc' => 20, 'converted_untagged' => 0, 'leads' => 200, 'lead_days' => 2, 'engagements' => 50, 'engagement_days' => 1, 'ni' => -500.0]],
             ],
             'high_value' => [$this->cra->id => ['high_aov' => 7, 'vip' => 2]],
         ]);
@@ -837,8 +869,10 @@ class PresentationBoardTest extends TestCase
             ->assertSee('100.0% of team gross')
             // Each month's dot opens its gross, orders and AOV, and its change from the month before.
             ->assertSeeInOrder(['data-cra-dot="1"', 'Nov 1–6 2026', '₱2,000', '2 orders · AOV ₱1,000', 'vs Oct'], false)
-            // The table: the last month vs the first with sales, AOV and capacity a day included.
-            ->assertSeeInOrder(['data-cra-compare="default"', 'Nov 1–6 vs Oct', 'AOV', '₱1,000', '₱500', 'Capacity a day', '60', '30', 'Segmentation calls', '10', 'Pancake chats', '50', 'High AOV', '7'], false)
+                        // High AOV and VIP beside her name.
+            ->assertSeeInOrder(['Regina', 'High AOV', '7', 'VIP', '2'], false)
+            // Capacity to convert: 60 customers a day of 100 leads a day, then its parts for the month shown.
+            ->assertSeeInOrder(['data-cra-compare="default"', 'Nov 1–6 vs Oct', 'AOV', '₱1,000', '₱500', 'Capacity to convert a day', 'of 100 leads a day · 60%', '60', '30', 'Segmentation', '50', 'Broadcast', '10', 'Pancake engagements', '50'], false)
             ->assertDontSee('These figures appear after the next scheduled refresh.');
     }
 
@@ -857,10 +891,11 @@ class PresentationBoardTest extends TestCase
         $board()->assertOk()->assertDontSee('Leads on her list');
 
         app(PresentationBoardCras::class)->refresh();
-        $board()->assertOk()->assertSeeInOrder(['Exclusive leads · Regina', 'Leads on her list', 'Her exclusive vs normal sales']);
+        // The exclusive vs normal sales chart is gone.
+        $board()->assertOk()->assertSeeInOrder(['Exclusive leads · Regina', 'Leads on her list'])->assertDontSee('Her exclusive vs normal sales');
         $board()->assertOk()->assertSee(' quota) · running 0 of ');
         // Her share of every CRA's revenue, with the amounts behind it.
-        $board()->assertOk()->assertSeeInOrder(['CRA revenue share', '100.0%', '₱1,000 of ₱1,000', 'vs an even share'])->assertDontSee('Share of team gross');
+        $board()->assertOk()->assertSeeInOrder(['CRA revenue share', '₱1,000', '100.0% of ₱1,000 CRA revenue', 'vs an even share'])->assertDontSee('Share of team gross');
     }
 
     public function test_the_page_needs_its_permission_and_says_so_until_the_first_snapshot(): void

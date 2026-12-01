@@ -124,8 +124,9 @@
                                     <span class="text-xs text-muted tabular-nums">{{ number_format($cell['new']) }} {{ \Illuminate\Support\Str::plural('lead', $cell['new']) }}</span>
                                     <span class="hidden text-xs text-muted tabular-nums sm:block">{{ number_format($cell['repeat']) }} repeat</span>
                                     <span class="hidden text-xs text-muted tabular-nums sm:block">{{ number_format($cell['retained']) }} retained</span>
-                                    @php($allOrders = $cell['confirmed'] + $cell['outside_orders'])
-                                    <span class="hidden text-xs text-muted tabular-nums sm:block" @if ($cell['outside_orders'] > 0) title="{{ number_format($cell['confirmed']) }} from her exclusive leads · {{ number_format($cell['outside_orders']) }} outside them" @endif>{{ number_format($allOrders) }}{{ $cell['confirmed_goal'] > 0 ? '/'.number_format($cell['confirmed_goal']).' orders' : ' '.\Illuminate\Support\Str::plural('order', $allOrders) }}</span>
+                                    {{-- Confirmed already counts her normal orders on a day that counts them (November 2026); later days count exclusive only. --}}
+                                    @php($allOrders = $cell['confirmed'])
+                                    <span class="hidden text-xs text-muted tabular-nums sm:block" @if ($cell['counts_normal'] && $cell['outside_orders'] > 0) title="{{ number_format($cell['exclusive_orders']) }} from her exclusive leads · {{ number_format($cell['outside_orders']) }} from normal leads" @endif>{{ number_format($allOrders) }}{{ $cell['confirmed_goal'] > 0 ? '/'.number_format($cell['confirmed_goal']).' orders' : ' '.\Illuminate\Support\Str::plural('order', $allOrders) }}</span>
                                     @if ($cell['is_day_off'])
                                         <span class="hidden text-xs font-semibold text-muted sm:block">Day off</span>
                                     @endif

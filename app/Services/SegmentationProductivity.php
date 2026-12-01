@@ -115,6 +115,17 @@ class SegmentationProductivity
     }
 
     /**
+     * Pancake customer engagements of the CRAs' Pancake accounts, per day.
+     *
+     * @param  Collection<int, User>  $cras
+     * @return array<int, array<string, int>> cra id => Y-m-d => engagements
+     */
+    public function chatsPerDay(Collection $cras, CarbonImmutable $from, CarbonImmutable $to): array
+    {
+        return $this->chats(ConversionBreakdown::accounts($cras), $from, $to);
+    }
+
+    /**
      * Tracker leads with that Contact Date.
      *
      * @param  Collection<int, int>  $ids

@@ -6,6 +6,8 @@
     // Counts that build up day by day are compared at the running month's full-month pace, as the board's other chips.
     $flowChip = fn (string $key) => $was && $now[$key] && $was[$key] ? $chip($isOpenMonth ? $paced($now[$key]) : $now[$key], $was[$key]) : null;
     $plainChip = fn (string $key) => $was && $now[$key] !== null && $was[$key] ? $chip($now[$key], $was[$key]) : null;
+    // Counts a day, whole numbers.
+    $perDay = fn (?float $value) => $value === null ? '—' : number_format($value);
     $signedPeso = fn (?float $value) => $value === null ? '—' : ($value < 0 ? '−' : '').$peso(abs($value));
     // NI can be negative, so its change is in pesos, not %.
     $niChange = $was && $now['ni'] !== null && $was['ni'] !== null ? $now['ni'] - $was['ni'] : null;
@@ -18,14 +20,15 @@
         ['NI', 'from Nov', $signedPeso($now['ni']), $was ? $signedPeso($was['ni']) : '—', $niChange === null
             ? $tag($now['ni'] === null ? 'not yet' : 'first month')
             : ['text' => ($niChange > 0 ? '▲ +' : ($niChange < 0 ? '▼ −' : '')).$peso(abs($niChange)), 'style' => $chipBase.($niChange > 0 ? 'background: var(--pb-good-bg); color: var(--pb-good)' : ($niChange < 0 ? 'background: var(--pb-bad-bg); color: var(--pb-bad)' : 'background: var(--pb-chip); color: var(--pb-soft)'))]],
-        ['Capacity a day', 'calls + chats a day', $now['capacity'] === null ? '—' : number_format($now['capacity']), $was && $was['capacity'] !== null ? number_format($was['capacity']) : '—', $plainChip('capacity')],
-        // What capacity is made of: Segmentation calls (tracker contact dates) and Pancake chats, each a day.
-        ...(($now['calls_per_day'] ?? null) === null ? [] : [
-            ['Segmentation calls', '', number_format($now['calls_per_day']), $was && ($was['calls_per_day'] ?? null) !== null ? number_format($was['calls_per_day']) : '—', null, true],
-            ['Pancake chats', '', number_format($now['chats_per_day']), $was && ($was['chats_per_day'] ?? null) !== null ? number_format($was['chats_per_day']) : '—', null, true],
-        ]),
-        ['High AOV', 'assigned now', $number($craRow['high_aov']), '', $tag('now')],
-        ['VIP', 'assigned now', $number($craRow['vip']), '', $tag('now')],
+        // Capacity to convert: orders a day she had orders. Its parts (as the CVR Tracker labels them) only for the month shown, whole numbers.
+        ['Capacity to convert a day', ($now['leads_per_day'] ?? null) ? 'of '.$perDay($now['leads_per_day']).' leads a day · '.number_format(($now['convert_per_day'] ?? 0) / $now['leads_per_day'] * 100).'%' : 'customers a day', $perDay($now['convert_per_day'] ?? null), $was ? $perDay($was['convert_per_day'] ?? null) : '—', $plainChip('convert_per_day')],
+        ...(($now['convert_per_day'] ?? null) === null ? [] : array_values(array_filter([
+            ['Segmentation', '', $perDay($now['segmentation_per_day']), '', null, true],
+            ['Broadcast', '', $perDay($now['broadcast_per_day']), '', null, true],
+            // Only months before the tags started (Jul 9, 2026) have untagged orders.
+            ($now['untagged_per_day'] ?? 0) >= .5 ? ['Not tagged yet', '', $perDay($now['untagged_per_day']), '', null, true] : null,
+            ['Pancake engagements', '', $perDay($now['engagements_per_day']), '', null, true],
+        ]))),
     ];
 @endphp
 <div class="flex flex-col gap-1.5">

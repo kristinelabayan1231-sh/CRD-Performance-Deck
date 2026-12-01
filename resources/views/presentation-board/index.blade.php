@@ -1461,7 +1461,7 @@
                     <div class="grid gap-3" style="grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); padding: 16px">
                         @foreach ($craPerformance['rows'] as $row)
                             @php
-                                $craFigures = array_map(fn (array $month) => $craMonths[$month['key']][$row['user']->id] ?? ['gross' => 0.0, 'orders' => 0, 'aov' => null, 'capacity' => null, 'calls_per_day' => null, 'chats_per_day' => null, 'ni' => null], $months);
+                                $craFigures = array_map(fn (array $month) => $craMonths[$month['key']][$row['user']->id] ?? ['gross' => 0.0, 'orders' => 0, 'aov' => null, 'convert_per_day' => null, 'leads_per_day' => null, 'segmentation_per_day' => null, 'broadcast_per_day' => null, 'untagged_per_day' => null, 'engagements_per_day' => null, 'ni' => null], $months);
                                 $color = $craColor($row['user']);
                                 $craValues = array_column($craFigures, 'gross');
                                 // By default against her first month with sales in the range (a CRA who started later has none before).
@@ -1481,6 +1481,12 @@
                                         @if ($row['user']->isOnExclusiveTracker())
                                             <p style="margin: 2px 0 0; font-size: 12px; {{ $muted }}">Exclusive leads @if ($exclusive) · <a href="#exclusive" style="{{ $link }}">see the section</a>@endif</p>
                                         @endif
+                                    </div>
+                                    {{-- High AOV and VIP customers assigned to her now: beside her name, out of the month table. --}}
+                                    <div class="ml-auto flex flex-col items-end gap-1" style="flex: none; text-align: right">
+                                        @foreach ([['High AOV', $row['high_aov']], ['VIP', $row['vip']]] as [$valueName, $valueCount])
+                                            <span style="padding: 3px 9px; border-radius: 999px; background: var(--pb-chip); font-size: 12px; white-space: nowrap"><span style="{{ $muted }}">{{ $valueName }}</span> <strong>{{ $number($valueCount) }}</strong></span>
+                                        @endforeach
                                     </div>
                                 </div>
 
@@ -1565,8 +1571,8 @@
                     @endif
                     <div class="grid gap-x-6 gap-y-2" style="grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); padding: 14px 16px; border-top: 1px solid var(--pb-line)">
                         <p style="{{ $note }}"><strong style="color: {{ $text }}">NI:</strong> the Daily I.S. CRA card's Net Income. Shows only when November or later is in the months picked.</p>
-                        <p style="{{ $note }}"><strong style="color: {{ $text }}">Capacity a day:</strong> customers answered ÷ days they answered anyone: Segmentation calls (tracker leads with a Contact Date) + chats (Pancake engagements on the CRA's accounts in Settings → Pancake Accounts).</p>
-                        <p style="{{ $note }}"><strong style="color: {{ $text }}">High AOV and VIP:</strong> customers assigned to the CRA now, from all their orders. Doesn't change with the months picked. The trend line is each month's gross.</p>
+                        <p style="{{ $note }}"><strong style="color: {{ $text }}">Capacity to convert a day:</strong> customers she converted a day (each once a day, on days she converted any) out of her leads a day: the leads on her tracker list, or for an exclusive CRA the new leads her lists got. Segmentation and Broadcast as the CVR Tracker labels the orders. Pancake engagements a day = Pancake's Customer engagement report for her accounts, for context.</p>
+                        <p style="{{ $note }}"><strong style="color: {{ $text }}">High AOV and VIP</strong> (beside each name): customers assigned to the CRA now, from all their orders. Don't change with the months picked. The trend line is each month's gross.</p>
                     </div>
                 @endif
             </section>
@@ -1746,12 +1752,9 @@
                                         <thead>
                                             <tr>
                                                 <th scope="col" style="{{ $tableHead }}; text-align: left">{{ $periodName }}</th>
-                                                <th scope="col" style="{{ $tableHead }}">Out of<span style="{{ $headNote }}">customers counted</span></th>
-                                                @if ($team['added'])
-                                                    <th scope="col" style="{{ $tableHead }}">New<span style="{{ $headNote }}">first order ever</span></th>
-                                                @endif
+                                                <th scope="col" style="{{ $tableHead }}">Due to reorder · {{ strtoupper($team['id']) }}<span style="{{ $headNote }}">supply ran out that {{ $period === 'daily' ? 'day' : ($period === 'monthly' ? 'month' : 'week') }}</span></th>
                                                 <th scope="col" style="{{ $tableHead }}">{{ $team['boughtName'] }}<span style="{{ $headNote }}">{{ $team['id'] === 'fsd' ? 'ordered via a CRA' : 'ordered via a CRA again' }}</span></th>
-                                                <th scope="col" style="{{ $tableHead }}">Rate<span style="{{ $headNote }}">{{ strtolower($team['boughtName']) }} ÷ out of</span></th>
+                                                <th scope="col" style="{{ $tableHead }}">Rate<span style="{{ $headNote }}">{{ strtolower($team['boughtName']) }} ÷ due</span></th>
                                             </tr>
                                         </thead>
                                         <tbody>
@@ -1759,9 +1762,6 @@
                                                 <tr style="{{ $rowLine }}">
                                                     <th scope="row" style="{{ $tableCell }}; text-align: left; font-weight: 600">{{ $row['label'] }}</th>
                                                     <td style="{{ $tableCell }}">{{ $number($row[$team['base']]) }}</td>
-                                                    @if ($team['added'])
-                                                        <td style="{{ $tableCell }}">{{ $number($row['added']) }}</td>
-                                                    @endif
                                                     <td style="{{ $tableCell }}">{{ $number($row[$team['bought']]) }}</td>
                                                     <td style="{{ $tableCell }}"><span style="padding: 1px 8px; border-radius: 999px; font-weight: 700; background: {{ $team['tint'] }}">{{ $percent($row[$team['rate']]) }}</span></td>
                                                 </tr>
