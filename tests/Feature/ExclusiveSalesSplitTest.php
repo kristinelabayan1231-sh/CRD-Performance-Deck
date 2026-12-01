@@ -151,6 +151,20 @@ class ExclusiveSalesSplitTest extends TestCase
         $this->assertFalse(ExclusiveListLead::where('lead_id', $after->id)->exists());
     }
 
+    public function test_a_months_split_counts_her_own_pos_sales_from_before_she_caters_pancake_leads_as_exclusive(): void
+    {
+        $sale = $this->posSale('2026-11-10');
+        ExclusiveListLead::create(['user_id' => $this->joanna->id, 'list_date' => '2026-11-10', 'lead_id' => $sale->id, 'source' => ExclusiveLeads::POS]);
+        $key = substr($sale->phone_number, 1);
+        $this->order($this->joanna, PancakeOrder::BROADCAST, 900, $key, ['ordered_on' => '2026-11-12', 'ordered_at' => '2026-11-12 02:00:00']);
+        $this->order($this->joanna, PancakeOrder::BROADCAST, 600, $key);
+
+        $split = app(ExclusiveLeads::class)->salesSplit($this->joanna, CarbonImmutable::parse('2026-11-01'), CarbonImmutable::parse(self::DAY));
+
+        $this->assertEquals(['orders' => 1, 'gross' => 900.0], $split['exclusive']);
+        $this->assertEquals(['orders' => 1, 'gross' => 600.0], $split['normal']);
+    }
+
     private function posSale(string $day): Lead
     {
         $this->seq++;

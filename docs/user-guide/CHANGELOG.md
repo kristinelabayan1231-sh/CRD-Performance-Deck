@@ -7,6 +7,7 @@ never needs to re-read the whole PDF. Newest first.
 
 <!-- Add one line per user-facing change: `- YYYY-MM-DD · <Module> · <what changed> · shots: <screenshot names>` -->
 
+- 2026-12-01 · Presentation Board · Exclusive CRA section: Exclusive sales counts her own POS sales from before Nov 18 as exclusive (matches Confirmed orders); Worked = leads on her list with a status, contact date or processed ÷ leads on her list (each lead once); "Where the leads came from" counts each lead once; Bought (Repeat + Retained) tile removed · shots: presentation-board
 - 2026-12-01 · Exclusive Lead Tracker + Segmentation · Undone: a High AOV / VIP customer stays with the CRA saved from their first qualifying order again (not the CRA with the most orders); customers, leads and POS tags moved by the Dec 1 change go back · shots: none
 
 - 2026-12-01 · Exclusive Lead Tracker · Month view lists the month's leads under the calendar and goals (listed so far, then held as Upcoming): first 1,000, Show 500 more, Copy all numbers and Excel; the hidden Whole month choice in Filters is gone · shots: exclusive-tracker

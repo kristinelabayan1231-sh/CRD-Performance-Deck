@@ -1132,7 +1132,8 @@ class ExclusiveLeads
     /**
      * The exclusive CRA's sales on real days $from–$to, as the dashboard counts them (ConversionBreakdown: gross of every
      * status but deleted, confirmed orders), split by where the customer came from: Exclusive when they are one of her
-     * exclusive leads (exclusiveCustomers(): assigned, or tagged in POS), else Normal (customers she caters on Pancake).
+     * exclusive leads (exclusiveCustomers(): assigned, or tagged in POS), else Normal (customers she caters on Pancake). An order
+     * before pancake_leads_from is also Exclusive when its customer was one of her exclusive leads then (her POS sales were).
      *
      * @return array{exclusive: array{orders: int, gross: float}, normal: array{orders: int, gross: float}, overall: array{orders: int, gross: float}}
      */
@@ -1145,11 +1146,18 @@ class ExclusiveLeads
         }
 
         $customers = $this->exclusiveCustomers($cra, $to);
+        // Orders before pancake_leads_from: her own POS sales were exclusive work then, as salesBetween() counts them.
+        $pancakeLeadsFrom = self::pancakeLeadsFrom();
+        $customersBefore = $from->lessThan($pancakeLeadsFrom) && ! $to->lessThan($pancakeLeadsFrom)
+            ? $this->exclusiveCustomers($cra, $pancakeLeadsFrom->subDay())
+            : $customers;
         $orders = ConversionBreakdown::taggedOrders($accounts, $from, $to)->get()
             ->filter(fn (PancakeOrder $order) => ConversionBreakdown::craFor($order, $accounts) === $cra->id);
 
         foreach ($orders as $order) {
-            foreach ([isset($customers[(string) $order->phone_key]) ? 'exclusive' : 'normal', 'overall'] as $group) {
+            $isExclusive = isset($customers[(string) $order->phone_key])
+                || ($order->ordered_on->lessThan($pancakeLeadsFrom) && isset($customersBefore[(string) $order->phone_key]));
+            foreach ([$isExclusive ? 'exclusive' : 'normal', 'overall'] as $group) {
                 $split[$group]['orders'] += $order->isCounted() ? 1 : 0;
                 $split[$group]['gross'] += $order->sales();
             }
@@ -1223,15 +1231,16 @@ class ExclusiveLeads
      * (salesBetween()): orders from customers who were her exclusive leads by the order day. The repeat purchases
      * goal is met by Repeat + Retained. The confirmed orders target is daily: a day
      * off (DutyGoals) or a day before the transfer has none, and the month's is the sum of its days, the daily target
-     * × working_days. Targets follow the limits set in Settings (ExclusiveLimits). A lead carried over counts on each day's list; unique_leads counts it once. Worked = processed
-     * while on that day's list. $month and the days are real dates, when the CRA did the work; each day's list and quota
+     * × working_days. Targets follow the limits set in Settings (ExclusiveLimits). A lead carried over counts on each day's list; unique_leads counts it once, worked_leads
+     * those of them with a status, contact date or processed, and lead_mix each by its source on its first day in the month.
+     * A day's worked = processed while on that day's list. $month and the days are real dates, when the CRA did the work; each day's list and quota
      * are its paired lead day's (WorkingDate), so November's days hold October's leads while the team is a month behind.
      *
      * @return array{
      *     targets: array{leads: int, repeat: int, repeat_percent: int, confirmed_orders: int, confirmed_orders_per_day: int, working_days: int, high_aov_min: int},
      *     limits: array{daily_leads: int, orders_rate_changed: bool},
      *     planned: array{leads: int, target: int, short_of_target: int},
-     *     actual: array{listed: int, unique_leads: int, repeat: int, retained: int, confirmed: int, gross: float, aov: ?float, mix: array<string, int>},
+     *     actual: array{listed: int, unique_leads: int, repeat: int, retained: int, confirmed: int, gross: float, aov: ?float, mix: array<string, int>, worked_leads: int, lead_mix: array<string, int>},
      *     days: list<array{date: string, lead_date: string, quota: int, is_history: bool, listed: int, worked: int, left: int, pos: int, mix: array<string, int>, repeat: int, retained: int, repeat_goal: int, confirmed: int, confirmed_goal: int, is_day_off: bool, gross: float, aov: ?float}>
      * }
      */
@@ -1274,6 +1283,20 @@ class ExclusiveLeads
                 ->selectRaw("exclusive_list_leads.lead_id, min({$listDay}) as first_day")->groupBy('exclusive_list_leads.lead_id'),
             'firsts'
         )->selectRaw('first_day, count(*) as total')->groupBy('first_day')->pluck('total', 'first_day')->map(fn ($total) => (int) $total);
+        // The month's own leads (each once): those she worked, and where each came from (its source on its first shown day).
+        $ownLeads = fn () => $monthEntries()->join('leads', 'leads.id', '=', 'exclusive_list_leads.lead_id')
+            ->where('leads.assigned_to', $cra->id)->where('exclusive_list_leads.source', '!=', self::POS)
+            ->whereIn(DB::raw($listDay), $shownLeadDays);
+        $workedLeads = $shownLeadDays === [] ? 0 : (int) $ownLeads()
+            ->where(fn ($q) => $q->whereNotNull('leads.status')->orWhereNotNull('leads.contact_date')->orWhereNotNull('leads.processed_at'))
+            ->distinct()->count('exclusive_list_leads.lead_id');
+        $leadMix = $shownLeadDays === [] ? [] : DB::query()
+            ->fromSub($ownLeads()->selectRaw("exclusive_list_leads.lead_id, min({$listDay}) as first_day")->groupBy('exclusive_list_leads.lead_id'), 'firsts')
+            ->join('exclusive_list_leads', fn ($join) => $join->on('exclusive_list_leads.lead_id', '=', 'firsts.lead_id')
+                ->where('exclusive_list_leads.user_id', $cra->id)->whereRaw("{$listDay} = firsts.first_day"))
+            ->where('exclusive_list_leads.source', '!=', self::POS)
+            ->selectRaw('exclusive_list_leads.source, count(distinct firsts.lead_id) as total')->groupBy('exclusive_list_leads.source')
+            ->pluck('total', 'source')->map(fn ($total) => (int) $total)->all();
 
         // Only days that have started: the customers on the day's list who bought or ordered that day.
         $today = WorkingDate::realToday();
@@ -1374,6 +1397,8 @@ class ExclusiveLeads
                 'gross' => $monthSales['gross'],
                 'aov' => $monthSales['orders'] ? $monthSales['gross'] / $monthSales['orders'] : null,
                 'mix' => $mixOf($monthMix),
+                'worked_leads' => $workedLeads,
+                'lead_mix' => $mixOf($leadMix),
             ],
             'days' => $days,
         ];

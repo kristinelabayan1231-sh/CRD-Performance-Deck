@@ -7,8 +7,8 @@
     $per = fn (callable $value) => array_map(fn (array $month) => isset($byMonth[$month['key']]) ? $value($byMonth[$month['key']]) : null, $months);
     $sum = fn (callable $value) => array_sum(array_map($value, $byMonth));
     $bought = fn (array $entry) => $entry['figures']['actual']['repeat'] + $entry['figures']['actual']['retained'];
-    $worked = fn (array $entry) => array_sum(array_column($entry['figures']['days'], 'worked'));
-    $listedDays = fn (array $entry) => array_sum(array_column($entry['figures']['days'], 'listed'));
+    $worked = fn (array $entry) => $entry['figures']['actual']['worked_leads'];
+    $uniqueLeads = fn (array $entry) => $entry['figures']['actual']['unique_leads'];
     $latestKey = array_key_last($byMonth);
     $latest = $byMonth[$latestKey];
     $latestLabel = \Carbon\CarbonImmutable::parse($latestKey.'-01')->format('M');
@@ -24,11 +24,9 @@
     $exTiles = [
         ['Leads on her list', 'Leads still hers on the month\'s lists, each once. Target '.$number($latest['figures']['targets']['leads']).' a month.',
             $per(fn (array $entry) => $entry['figures']['actual']['unique_leads']), $compact, true, false, $number($leadsTotal), 'of '.$number($sum(fn (array $entry) => $entry['figures']['targets']['leads'])).' target'],
-        ['Worked on the day', 'Leads processed while on that day\'s list ÷ leads listed.',
-            $per(fn (array $entry) => $listedDays($entry) ? $worked($entry) / $listedDays($entry) : null), $percent, false, true,
-            $percent($sum($listedDays) ? $sum($worked) / $sum($listedDays) : null), $number($sum($worked)).' of '.$number($sum($listedDays))],
-        ['Bought (Repeat + Retained)', 'Customers on her lists who bought again. Goal '.$number($latest['figures']['targets']['repeat']).' this month ('.$latest['figures']['targets']['repeat_percent'].'%).',
-            $per($bought), $compact, true, false, $number($boughtTotal), 'customers'],
+        ['Worked', 'Leads on her list with a status, contact date or processed ÷ leads on her list.',
+            $per(fn (array $entry) => $uniqueLeads($entry) ? $worked($entry) / $uniqueLeads($entry) : null), $percent, false, true,
+            $percent($leadsTotal ? $sum($worked) / $leadsTotal : null), $number($sum($worked)).' of '.$number($leadsTotal)],
         ['Bought ÷ leads', 'Repeat + Retained ÷ leads on her list.',
             $per(fn (array $entry) => $entry['figures']['actual']['unique_leads'] ? $bought($entry) / $entry['figures']['actual']['unique_leads'] : null), $percent, false, true,
             $percent($leadsTotal ? $boughtTotal / $leadsTotal : null), 'across the range'],
@@ -72,7 +70,7 @@
         $lastDay = $index + 1;
     }
     $ty = fn (float $leads) => round(200 - $leads / ($target * 1.2) * 180, 1);
-    $mixParts = collect($latest['figures']['actual']['mix'])->filter()->map(fn (int $count, string $source) => [$sourceLabels[$source] ?? $source, $count, ['leftover' => 'var(--pb-bc)', 'tagged' => 'var(--pb-excl)', 'high_value' => 'var(--pb-crd)', 'handled' => 'var(--pb-added)', 'fsa' => 'var(--pb-accent)', 'random' => 'var(--pb-fsd)'][$source] ?? 'var(--pb-react)', $number($count)])->values()->all();
+    $mixParts = collect($latest['figures']['actual']['lead_mix'])->filter()->map(fn (int $count, string $source) => [$sourceLabels[$source] ?? $source, $count, ['leftover' => 'var(--pb-bc)', 'tagged' => 'var(--pb-excl)', 'high_value' => 'var(--pb-crd)', 'handled' => 'var(--pb-added)', 'fsa' => 'var(--pb-accent)', 'random' => 'var(--pb-fsd)'][$source] ?? 'var(--pb-react)', $number($count)])->values()->all();
     $splitPeak = max(1, ...array_values(array_map(fn (array $entry) => $entry['sales']['overall']['gross'], $byMonth)));
 @endphp
 
@@ -145,8 +143,8 @@
             <p style="{{ $note }}; font-size: 12px">{{ $number($addedSoFar) }} added by day {{ $lastDay }}{{ $lastDay ? ' ('.$percent($addedSoFar / $target).' of the target)' : '' }} · {{ $number($latest['figures']['planned']['leads']) }} planned for the month{{ $latest['figures']['planned']['short_of_target'] ? ', '.$number($latest['figures']['planned']['short_of_target']).' short of the target' : '' }}. Hover a day for its numbers.</p>
         </div>
 
-        {{-- Six tiles: 3 + 3 on a wide screen rather than 5 and one left over. --}}
-        <div class="grid gap-2.5" style="grid-template-columns: repeat(auto-fit, minmax(max(240px, calc((100% - 20px) / 3)), 1fr))">
+        {{-- Five tiles: 3 then 2 sharing the second row on a wide screen. --}}
+        <div class="flex flex-wrap gap-2.5">
             @foreach ($exTiles as [$label, $about, $values, $format, $flow, $isRate, $total, $totalNote])
                 @php
                     // Only her own months (from her exclusive start): her latest against her first.
@@ -154,7 +152,7 @@
                     $ownCount = count($own);
                     $tileChip = $ownCount > 1 ? $chip($flow && $latestRunning ? $paced($own[$ownCount - 1]) : $own[$ownCount - 1], $own[0], $isRate) : null;
                 @endphp
-                <div class="flex flex-col gap-2" style="{{ $cell }}; padding: 12px 14px">
+                <div class="flex flex-col gap-2" style="{{ $cell }}; padding: 12px 14px; flex: 1 1 calc((100% - 20px) / 3); min-width: 240px">
                     <div class="flex flex-col gap-0.5">
                         <span style="font-size: 13px; font-weight: 700">{{ $label }}</span>
                         <span style="font-size: 12px; line-height: 1.4; {{ $muted }}">{{ $about }}</span>
@@ -176,7 +174,7 @@
                 <div class="flex flex-col gap-2.5" style="{{ $cell }}; padding: 14px">
                     <h3 style="margin: 0; font-size: 14px; font-weight: 700">Where {{ $latestLabel }}'s leads came from</h3>
                     <div class="flex flex-wrap items-center gap-4">
-                        {!! $donut($mixParts, $number(array_sum(array_column($mixParts, 1))), 'leads listed', 'Donut: '.$latestLabel.' list by why each lead is on it') !!}
+                        {!! $donut($mixParts, $number(array_sum(array_column($mixParts, 1))), 'leads on her list', 'Donut: '.$latestLabel.' leads by why each first went on her list') !!}
                         <ul class="flex flex-col gap-1.5" style="flex: 1 1 150px; margin: 0; padding: 0; list-style: none; font-size: 12px">
                             @foreach ($mixParts as [$name, $count, $color])
                                 <li class="flex items-center gap-1.5"><span aria-hidden="true" style="{{ $swatch }}; background: {{ $color }}"></span><span style="flex: 1">{{ $name }}</span><strong>{{ $number($count) }}</strong></li>

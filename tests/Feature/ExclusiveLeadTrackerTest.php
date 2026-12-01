@@ -813,6 +813,13 @@ class ExclusiveLeadTrackerTest extends TestCase
         $this->assertSame(2, $actual['listed']);
         $this->assertSame(1, $actual['unique_leads']);
         $this->assertSame(1, $actual['mix']['leftover']);
+        // Each lead once, by why it first went on her list that month; worked when it has a status.
+        $this->assertSame(1, array_sum($actual['lead_mix']));
+        $this->assertSame(0, $actual['lead_mix']['leftover']);
+        $this->assertSame(0, $actual['worked_leads']);
+
+        Lead::query()->update(['status' => 'pjr_drop_call']);
+        $this->assertSame(1, app(ExclusiveLeads::class)->month($this->joanna->fresh(), CarbonImmutable::parse('2026-11-01'))['actual']['worked_leads']);
     }
 
     public function test_the_transfer_migration_moves_only_a_single_matching_active_cra(): void
