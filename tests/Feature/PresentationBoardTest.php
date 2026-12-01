@@ -1003,6 +1003,18 @@ class PresentationBoardTest extends TestCase
             ->assertSee('of 2');
     }
 
+    public function test_side_by_side_shows_what_each_rate_is_out_of(): void
+    {
+        $this->delivery('1611', '2026-03-05', LogisticsOrder::TEAM_FSD);
+        $this->delivery('1612', '2026-03-06', LogisticsOrder::TEAM_FSD);
+        $this->craOrder('1611', '2026-04-10');
+        app(PresentationBoard::class)->refresh();
+
+        $this->actingAs($this->supervisor)->get(route('presentation-board.index', ['from' => '2026-03', 'to' => '2026-04']))
+            ->assertOk()
+            ->assertSeeInOrder(['Side by side', 'FSD retained %', '50.0%', '1 of 2 FSD leads due', 'Orders', 'Reordered within range', '100.0% of 1 orders']);
+    }
+
     public function test_the_page_filters_by_month_range_and_rejects_a_backwards_one(): void
     {
         $this->sale('2026-02-03', 1000);

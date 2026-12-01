@@ -193,10 +193,19 @@ function initSideBySide(board) {
                 const changeCell = cell('td', '', 'padding: 8px 10px; text-align: right');
                 changeCell.append(cell('span', chip.text, chip.style));
                 row.style.borderBottom = '1px solid var(--pb-row)';
+                // A month's value with what a rate is out of (or a part's share) under it.
+                const valueCell = (month, style) => {
+                    const td = cell('td', month.text ?? (figure.later ? 'Not tracked yet' : '—'), style);
+                    if (month.text !== null && month.detail) {
+                        td.append(cell('span', month.detail, 'display: block; font-size: 11px; font-weight: 400; color: var(--pb-muted)'));
+                    }
+
+                    return td;
+                };
                 row.append(
                     cell('th', figure.label, 'text-align: left; padding: 8px 10px; font-weight: 600'),
-                    cell('td', before.text ?? (figure.later ? 'Not tracked yet' : '—'), 'padding: 8px 10px; text-align: right; color: var(--pb-soft)'),
-                    cell('td', now.text ?? (figure.later ? 'Not tracked yet' : '—'), 'padding: 8px 10px; text-align: right; font-weight: 700'),
+                    valueCell(before, 'padding: 8px 10px; text-align: right; color: var(--pb-soft)'),
+                    valueCell(now, 'padding: 8px 10px; text-align: right; font-weight: 700'),
                     changeCell,
                 );
                 row.firstChild.scope = 'row';

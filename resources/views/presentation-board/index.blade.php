@@ -508,12 +508,16 @@
                         ['label' => 'Due to reorder · FSD', 'about' => 'supply ran out, no CRA yet', 'color' => $fsd, 'value' => fn (array $m) => $m['fsd_leads'], 'format' => $number, 'neutral' => true],
                         ['label' => 'Due to reorder · CRD', 'about' => "a CRA's customer, ran out again", 'color' => $crd, 'value' => fn (array $m) => $m['crd_leads'], 'format' => $number, 'neutral' => true],
                         ['group' => 'Ordered within '.$window.' days', 'color' => $good],
-                        ['label' => 'FSD retained %', 'about' => 'of FSD leads due', 'color' => $fsd, 'value' => fn (array $m) => $m['retained_rate'], 'format' => $percent, 'rate' => true],
-                        ['label' => 'CRD repeat %', 'about' => 'of CRD leads due', 'color' => $crd, 'value' => fn (array $m) => $m['repeat_rate'], 'format' => $percent, 'rate' => true],
-                        ['label' => 'Conversion', 'about' => 'leads due + early reorderers', 'color' => $accent, 'value' => fn (array $m) => $m['conversion_rate'], 'format' => $percent, 'rate' => true],
+                        ['label' => 'FSD retained %', 'about' => 'of FSD leads due', 'color' => $fsd, 'value' => fn (array $m) => $m['retained_rate'], 'format' => $percent, 'rate' => true,
+                            'detail' => fn (array $m) => $number($m['retained']).' of '.$number($m['fsd_leads']).' FSD leads due'],
+                        ['label' => 'CRD repeat %', 'about' => 'of CRD leads due', 'color' => $crd, 'value' => fn (array $m) => $m['repeat_rate'], 'format' => $percent, 'rate' => true,
+                            'detail' => fn (array $m) => $number($m['repeat']).' of '.$number($m['crd_leads']).' CRD leads due'],
+                        ['label' => 'Conversion', 'about' => 'leads due + early reorderers', 'color' => $accent, 'value' => fn (array $m) => $m['conversion_rate'], 'format' => $percent, 'rate' => true,
+                            'detail' => fn (array $m) => $number($m['conversion_customers']).' of '.$number($m['conversion_base']).' ('.$number($m['retained'] + $m['repeat']).' of '.$number($m['fsd_leads'] + $m['crd_leads']).' due + '.$number($m['early_customers']).' early)'],
                         ['group' => 'Sales', 'color' => $sales],
                         ['label' => 'Orders', 'about' => 'every CRA', 'color' => $sales, 'value' => fn (array $m) => $m['orders'], 'format' => $number, 'flow' => true],
-                        ...array_map(fn (array $source) => ['label' => ($source[3] ? 'of which ' : '').$source[1], 'about' => $source[4] ?: 'orders', 'color' => $source[2], 'value' => fn (array $m) => $m[$source[0]], 'format' => $number, 'flow' => true, 'neutral' => true], $orderSources),
+                        ...array_map(fn (array $source) => ['label' => ($source[3] ? 'of which ' : '').$source[1], 'about' => $source[4] ?: 'orders', 'color' => $source[2], 'value' => fn (array $m) => $m[$source[0]], 'format' => $number,
+                            'detail' => fn (array $m) => $percent($m['orders'] ? $m[$source[0]] / $m['orders'] : null).' of '.$number($m['orders']).' orders'.($source[0] === 'orders_early' && $m['orders_early'] ? ' · avg '.$daysEarly($m['early_days_average']).' early' : ''), 'flow' => true, 'neutral' => true], $orderSources),
                         ['label' => 'Total sales', 'about' => 'every CRA', 'color' => $sales, 'value' => fn (array $m) => $m['gross'], 'format' => $pesoShort, 'flow' => true],
                         ['label' => 'AOV', 'about' => 'average order', 'color' => $sales, 'value' => fn (array $m) => $m['aov'], 'format' => $peso],
                         ['group' => 'Lost', 'color' => $lost],
@@ -539,6 +543,8 @@
                             $noChange = $index === 0 ? 'first month' : ($before === null ? 'starts here' : '—');
                             $cells[] = [
                                 'text' => $value === null ? null : ($row['format'])($value),
+                                // What a rate is out of, or a part's share: "142 of 10,029 FSD leads due".
+                                'detail' => $value === null || ! isset($row['detail']) ? null : ($row['detail'])($months[$index]),
                                 'compared' => $compared[$index],
                                 'change' => $change,
                                 'noChange' => $noChange,
@@ -552,7 +558,7 @@
                         'months' => array_map(fn (array $month) => $monthName($month), $months),
                         'figures' => collect($sideFigures)->map(fn (array $row) => isset($row['group'])
                             ? ['group' => $row['group']]
-                            : ['label' => $row['label'], 'later' => $row['later'] ?? false, 'rate' => $row['rate'] ?? false, 'lower' => $row['lower'] ?? false, 'neutral' => $row['neutral'] ?? false, 'cells' => array_map(fn (array $cell) => ['text' => $cell['text'], 'value' => $cell['compared']], $row['cells'])])->values()->all(),
+                            : ['label' => $row['label'], 'later' => $row['later'] ?? false, 'rate' => $row['rate'] ?? false, 'lower' => $row['lower'] ?? false, 'neutral' => $row['neutral'] ?? false, 'cells' => array_map(fn (array $cell) => ['text' => $cell['text'], 'detail' => $cell['detail'], 'value' => $cell['compared']], $row['cells'])])->values()->all(),
                     ];
                     $sideGrid = 'display: grid; grid-template-columns: minmax(190px, 1.2fr) repeat('.$monthCount.', minmax(118px, 1fr)); column-gap: 6px; min-width: '.(200 + $monthCount * 124).'px';
                 @endphp
@@ -613,6 +619,9 @@
                                                 <span style="font-size: 12px; {{ $muted }}">{{ ($sideRow['later'] ?? false) ? 'Not tracked yet' : '—' }}</span>
                                             @else
                                                 <strong style="font-size: 16px">{{ $sideCell['text'] }}</strong>
+                                                @if ($sideCell['detail'])
+                                                    <span style="font-size: 11px; line-height: 1.3; {{ $muted }}">{{ $sideCell['detail'] }}</span>
+                                                @endif
                                                 <span class="flex flex-wrap justify-center gap-1">
                                                     @if ($sideCell['change'])
                                                         <span style="{{ $sideCell['change']['style'] }}; font-size: 11px; padding: 1px 7px">{{ $sideCell['change']['text'] }}</span>
