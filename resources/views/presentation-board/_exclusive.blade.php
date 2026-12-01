@@ -7,7 +7,8 @@
     $per = fn (callable $value) => array_map(fn (array $month) => isset($byMonth[$month['key']]) ? $value($byMonth[$month['key']]) : null, $months);
     $sum = fn (callable $value) => array_sum(array_map($value, $byMonth));
     $bought = fn (array $entry) => $entry['figures']['actual']['repeat'] + $entry['figures']['actual']['retained'];
-    $worked = fn (array $entry) => $entry['figures']['actual']['worked_leads'];
+    // A snapshot saved before worked_leads / lead_mix existed has neither until the next rebuild.
+    $worked = fn (array $entry) => $entry['figures']['actual']['worked_leads'] ?? null;
     $uniqueLeads = fn (array $entry) => $entry['figures']['actual']['unique_leads'];
     $latestKey = array_key_last($byMonth);
     $latest = $byMonth[$latestKey];
@@ -25,8 +26,8 @@
         ['Leads on her list', 'Leads still hers on the month\'s lists, each once. Target '.$number($latest['figures']['targets']['leads']).' a month.',
             $per(fn (array $entry) => $entry['figures']['actual']['unique_leads']), $compact, true, false, $number($leadsTotal), 'of '.$number($sum(fn (array $entry) => $entry['figures']['targets']['leads'])).' target'],
         ['Worked', 'Leads on her list with a status, contact date or processed ÷ leads on her list.',
-            $per(fn (array $entry) => $uniqueLeads($entry) ? $worked($entry) / $uniqueLeads($entry) : null), $percent, false, true,
-            $percent($leadsTotal ? $sum($worked) / $leadsTotal : null), $number($sum($worked)).' of '.$number($leadsTotal)],
+            $per(fn (array $entry) => $uniqueLeads($entry) && $worked($entry) !== null ? $worked($entry) / $uniqueLeads($entry) : null), $percent, false, true,
+            $percent($leadsTotal && $worked($latest) !== null ? $sum($worked) / $leadsTotal : null), $worked($latest) === null ? 'updates after the next rebuild' : $number($sum($worked)).' of '.$number($leadsTotal)],
         ['Bought ÷ leads', 'Repeat + Retained ÷ leads on her list.',
             $per(fn (array $entry) => $entry['figures']['actual']['unique_leads'] ? $bought($entry) / $entry['figures']['actual']['unique_leads'] : null), $percent, false, true,
             $percent($leadsTotal ? $boughtTotal / $leadsTotal : null), 'across the range'],
@@ -70,7 +71,7 @@
         $lastDay = $index + 1;
     }
     $ty = fn (float $leads) => round(200 - $leads / ($target * 1.2) * 180, 1);
-    $mixParts = collect($latest['figures']['actual']['lead_mix'])->filter()->map(fn (int $count, string $source) => [$sourceLabels[$source] ?? $source, $count, ['leftover' => 'var(--pb-bc)', 'tagged' => 'var(--pb-excl)', 'high_value' => 'var(--pb-crd)', 'handled' => 'var(--pb-added)', 'fsa' => 'var(--pb-accent)', 'random' => 'var(--pb-fsd)'][$source] ?? 'var(--pb-react)', $number($count)])->values()->all();
+    $mixParts = collect($latest['figures']['actual']['lead_mix'] ?? $latest['figures']['actual']['mix'])->filter()->map(fn (int $count, string $source) => [$sourceLabels[$source] ?? $source, $count, ['leftover' => 'var(--pb-bc)', 'tagged' => 'var(--pb-excl)', 'high_value' => 'var(--pb-crd)', 'handled' => 'var(--pb-added)', 'fsa' => 'var(--pb-accent)', 'random' => 'var(--pb-fsd)'][$source] ?? 'var(--pb-react)', $number($count)])->values()->all();
     $splitPeak = max(1, ...array_values(array_map(fn (array $entry) => $entry['sales']['overall']['gross'], $byMonth)));
 @endphp
 
