@@ -289,7 +289,13 @@
                         'parts' => [['FSD leads', $fsd, $totals['retained'], $totals['fsd_leads']], ['CRD leads', $crd, $totals['repeat'], $totals['crd_leads']]]],
                     ['label' => 'Orders', 'about' => 'Every CRA · AOV '.$peso($totals['aov']), 'dot' => $sales, 'value' => $number($totals['orders']), 'url' => $ordersUrl(), 'sub' => '',
                         'values' => $col('orders'), 'format' => $compact, 'flow' => true,
-                        'split' => array_map(fn (array $source) => [$source[1], $source[2], $totals[$source[0]], $source[3], $source[0] === 'orders_early' && $totals['orders_early'] ? 'avg '.$daysEarly($totals['early_days_average']).' early' : $source[4]], $orderSources)],
+                        'noChip' => true,
+                        // The parts that add up to Orders; within range names what it holds on its own line, so nothing counts twice.
+                        'split' => array_values(array_map(fn (array $source) => [$source[1], $source[2], $totals[$source[0]], match ($source[0]) {
+                            'orders_early' => $totals['orders_early'] ? 'avg '.$daysEarly($totals['early_days_average']).' early' : $source[4],
+                            'orders_in_range' => $source[4].'. Of which: '.collect($orderSources)->where(3, true)->map(fn (array $inner) => $inner[1].' '.$number($totals[$inner[0]]))->implode(' · '),
+                            default => $source[4],
+                        }], array_filter($orderSources, fn (array $source) => ! $source[3])))],
                 ];
                 $rateCards = [
                     ['label' => 'Conversion', 'color' => $accent, 'value' => $totals['conversion_rate'], 'key' => 'conversion_rate', 'sub' => $number($totals['conversion_customers']).' of '.$number($totals['conversion_base']).' leads due ordered through a CRA'],
@@ -444,18 +450,23 @@
                                 <span style="font-size: 12px; {{ $muted }}">{{ $number($partCount) }} of {{ $number($partBase) }}</span>
                             </span>
                         @endforeach
-                        @foreach ($tile['split'] ?? [] as [$partName, $partColor, $partCount, $partInner, $partNote])
-                            <span class="flex items-baseline justify-between gap-2" style="font-size: {{ $partInner ? 12 : 13 }}px; {{ $partInner ? 'padding-left: 14px' : '' }}">
-                                <span class="flex flex-col" style="{{ $partInner ? $muted : 'color: var(--pb-text)' }}"><span class="flex items-center gap-1.5"><span aria-hidden="true" style="width: 7px; height: 7px; flex: none; border-radius: 50%; background: {{ $partColor }}"></span>{{ $partName }}</span>@if ($partNote)<span style="padding-left: 13px; font-size: 11px; {{ $muted }}">{{ $partNote }}</span>@endif</span>
+                        @foreach ($tile['split'] ?? [] as [$partName, $partColor, $partCount, $partNote])
+                            <span class="flex items-baseline justify-between gap-2" style="font-size: 13px">
+                                <span class="flex flex-col" style="color: var(--pb-text)"><span class="flex items-center gap-1.5"><span aria-hidden="true" style="width: 7px; height: 7px; flex: none; border-radius: 50%; background: {{ $partColor }}"></span>{{ $partName }}</span>@if ($partNote)<span style="padding-left: 13px; font-size: 11px; {{ $muted }}">{{ $partNote }}</span>@endif</span>
                                 <span style="flex: none; white-space: nowrap; text-align: right"><strong>{{ $number($partCount) }}</strong> <span style="font-size: 12px; {{ $muted }}">{{ $percent($totals['orders'] ? $partCount / $totals['orders'] : null) }}</span></span>
                             </span>
                         @endforeach
+                        @if ($tile['split'] ?? null)
+                            <span class="flex items-baseline justify-between gap-2" style="padding-top: 4px; border-top: 1px solid var(--pb-line2); font-size: 13px; font-weight: 700"><span>Total orders</span><span>{{ $number(array_sum(array_column($tile['split'], 2))) }} <span style="font-size: 12px; font-weight: 400; {{ $muted }}">100%</span></span></span>
+                        @endif
                         @if ($tile['sub'] !== '')
                             <span style="font-size: 13px; {{ $muted }}">{{ $tile['sub'] }}</span>
                         @endif
                         {!! $sparkline($values, $tile['dot'], $isRunning && ($tile['flow'] ?? false)) !!}
                         {!! $valueRow($values, $tile['format']) !!}
-                        <span style="{{ $tileChip['style'] ?? 'font-size: 12px; '.$muted }}">{{ $tileChip['text'] ?? $noChange }}</span>
+                        @unless ($tile['noChip'] ?? false)
+                            <span style="{{ $tileChip['style'] ?? 'font-size: 12px; '.$muted }}">{{ $tileChip['text'] ?? $noChange }}</span>
+                        @endunless
                     </div>
                 @endforeach
             </section>
@@ -474,7 +485,7 @@
                         ['label' => 'Conversion', 'about' => 'of all leads due', 'color' => $accent, 'value' => fn (array $m) => $m['conversion_rate'], 'format' => $percent, 'rate' => true],
                         ['group' => 'Sales', 'color' => $sales],
                         ['label' => 'Orders', 'about' => 'every CRA', 'color' => $sales, 'value' => fn (array $m) => $m['orders'], 'format' => $number, 'flow' => true],
-                        ...array_map(fn (array $source) => ['label' => ($source[3] ? 'Within range · ' : '').$source[1], 'about' => $source[4] ?: 'orders', 'color' => $source[2], 'value' => fn (array $m) => $m[$source[0]], 'format' => $number, 'flow' => true, 'neutral' => true], $orderSources),
+                        ...array_map(fn (array $source) => ['label' => ($source[3] ? 'of which ' : '').$source[1], 'about' => $source[4] ?: 'orders', 'color' => $source[2], 'value' => fn (array $m) => $m[$source[0]], 'format' => $number, 'flow' => true, 'neutral' => true], $orderSources),
                         ['label' => 'Total sales', 'about' => 'every CRA', 'color' => $sales, 'value' => fn (array $m) => $m['gross'], 'format' => $pesoShort, 'flow' => true],
                         ['label' => 'AOV', 'about' => 'average order', 'color' => $sales, 'value' => fn (array $m) => $m['aov'], 'format' => $peso],
                         ['group' => 'Lost', 'color' => $lost],
@@ -697,7 +708,7 @@
                     $waiting = fn (int|float $count, ?string $url = null) => $count ? ($url ? '<a href="'.e($url).'" style="'.$small.'; '.$link.'">+'.e($number($count)).'</a>' : '<span style="'.$small.'">+'.e($number($count)).'</span>') : '';
                     $ofDue = fn (?float $rate, int|float $base) => e($percent($rate)).'<span style="'.$small.'">of '.e($number($base)).'</span>';
                     // A row per part of Orders, with its share of orders; the average days early goes under Reordered early.
-                    $splitRow = fn (array $source) => [($source[3] ? '· · ' : '· ').$source[1], $source[2], fn (array $m) => e($number($m[$source[0]])).'<span style="'.$small.'">'.e($percent($m['orders'] ? $m[$source[0]] / $m['orders'] : null)).' of orders</span>', e($number($totals[$source[0]])).'<span style="'.$small.'">'.e($percent($totals['orders'] ? $totals[$source[0]] / $totals['orders'] : null)).' of orders</span>', [$source[0], false, true, false, true]];
+                    $splitRow = fn (array $source) => [($source[3] ? '· · of which ' : '· ').$source[1], $source[2], fn (array $m) => e($number($m[$source[0]])).'<span style="'.$small.'">'.e($percent($m['orders'] ? $m[$source[0]] / $m['orders'] : null)).' of orders</span>', e($number($totals[$source[0]])).'<span style="'.$small.'">'.e($percent($totals['orders'] ? $totals[$source[0]] / $totals['orders'] : null)).' of orders</span>', [$source[0], false, true, false, true]];
                     $daysEarlyRow = ['· · Days early (average)', $exclusiveColor, fn (array $m) => e($daysEarly($m['early_days_average'])), e($daysEarly($totals['early_days_average'])), ['early_days_average', false, false, false, true]];
                     $ledgerRows = [
                         ['group' => 'Leads', 'color' => $added],

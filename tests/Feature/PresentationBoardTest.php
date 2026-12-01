@@ -290,6 +290,11 @@ class PresentationBoardTest extends TestCase
         $this->assertSame(1, $totals['orders_reorder']);
         $this->assertSame(2, $totals['orders_new']);
         $this->assertSame($totals['orders'], array_sum(array_map(fn (string $source) => $totals[$source], array_keys(PresentationBoard::ORDER_SOURCES))));
+
+        // The card lists within range once, naming its parts on one line, so its rows add up to the total shown.
+        app(PresentationBoard::class)->refresh();
+        $this->actingAs($this->supervisor)->get(route('presentation-board.index', ['from' => '2026-01', 'to' => '2026-04']))->assertOk()
+            ->assertSeeInOrder(['Reordered within range', 'Of which: FSD leads 2 · CRD leads 0 · Not a due lead 1', 'Reordered early', 'Total orders', $totals['orders']]);
     }
 
     public function test_a_lead_still_within_its_30_days_is_counted_as_open(): void
