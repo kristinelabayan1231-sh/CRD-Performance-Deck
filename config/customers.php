@@ -79,11 +79,6 @@ return [
 
     'high_aov_min' => 999,
 
-    // Since 2026-12-01: a High AOV / VIP customer's CRA follows their own CRA by orders (most orders, the last CRA when
-    // level; a claim wins) instead of the CRA saved from their first qualifying order, unless set by hand. Off = the
-    // saved CRA, as before (then run customers:restore-high-value-cras to put the saved CRAs back).
-    'high_value_follows_owner' => (bool) env('HIGH_VALUE_FOLLOWS_OWNER', true),
-
     /*
     | Orders of at least this amount are highlighted and bold in a customer's
     | order list (the customer pop-up and the Churn order history).

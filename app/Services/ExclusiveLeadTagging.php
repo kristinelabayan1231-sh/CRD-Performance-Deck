@@ -350,6 +350,21 @@ class ExclusiveLeadTagging
     }
 
     /**
+     * Swap one CRA's tag on a POS order for another's (each write read back to confirm), and save the order's tags.
+     *
+     * @throws RuntimeException when Pancake refuses either write
+     */
+    public function swapTag(string $orderNumber, int $fromTagId, int $toTagId): void
+    {
+        $removed = $this->pancake->removeOrderTag($orderNumber, $fromTagId);
+        $added = in_array($toTagId, $removed['after'], true) ? $removed : $this->pancake->addOrderTag($orderNumber, $toTagId);
+
+        Log::info('Exclusive tag swapped back', ['order' => $orderNumber, 'from_tag' => $fromTagId, 'to_tag' => $toTagId, 'tags_after' => $added['after']]);
+        $this->saveTags($orderNumber, $added['after']);
+        $this->forgetOldTags([$orderNumber]);
+    }
+
+    /**
      * Take the tag off these leads' orders in Pancake, one at a time (each read back to confirm).
      *
      * @param  Collection<int, Lead>  $leads
@@ -376,65 +391,6 @@ class ExclusiveLeadTagging
             $this->forgetOldTags([$orderNumber]);
             ExclusiveLeadTag::where('lead_id', $lead->id)->delete();
             $done['untagged']++;
-        }
-
-        return $done;
-    }
-
-    /**
-     * Orders carrying the CRA's tag whose customer is another exclusive CRA's (their own CRA by orders or High AOV / VIP,
-     * else their FSA's CRA): the tag is swapped for that CRA's own tag, up to $limit orders (two Pancake writes each). An
-     * order whose lead is the CRA's (assigned or held, e.g. one she already worked) keeps her tag. $since: only orders the
-     * sync saved since then (each run); null checks every order with her tag (the one-off clean-up).
-     *
-     * @param  Collection<int, User>  $cras  the exclusive CRAs with a tag (taggedCras())
-     * @return array{swapped: int, failed: int, found: int}
-     */
-    public function swapOthersTags(User $cra, Collection $cras, int $limit, ?\DateTimeInterface $since = null, bool $apply = true): array
-    {
-        $done = ['swapped' => 0, 'failed' => 0, 'found' => 0];
-        $tagId = self::tagIdFor($cra);
-        $tagOf = $cras->filter(fn (User $other) => $other->id !== $cra->id)->mapWithKeys(fn (User $other) => [$other->id => self::tagIdFor($other)])->filter();
-        if ($tagId === 0 || $tagOf->isEmpty()) {
-            return $done;
-        }
-
-        $orders = PancakeOrder::whereJsonContains('tags', $tagId)->whereNotNull('phone_key')
-            ->when($since, fn (Builder $q) => $q->where('updated_at', '>=', $since))
-            ->whereNotIn('pancake_order_id', $this->hers($cra, Lead::query())->select('order_id'))
-            ->orderByDesc('id')->get(['id', 'pancake_order_id', 'phone_key', 'tags']);
-
-        foreach ($orders->chunk(self::CHUNK) as $chunk) {
-            $phones = $chunk->pluck('phone_key')->map(fn ($key) => (string) $key)->unique()->values()->all();
-            $owners = app(LeadGenerator::class)->ownersFor($phones);
-
-            foreach ($chunk as $order) {
-                $phone = (string) $order->phone_key;
-                $owner = $owners['high_value'][$phone] ?? $owners['handled'][$phone] ?? $owners['fsa'][$phone] ?? null;
-                if ($owner === null || $owner === $cra->id || ! $tagOf->has($owner)) {
-                    continue;
-                }
-                $done['found']++;
-                if (! $apply || $limit <= $done['swapped'] + $done['failed']) {
-                    continue;
-                }
-
-                $number = (string) $order->pancake_order_id;
-                try {
-                    $removed = $this->pancake->removeOrderTag($number, $tagId);
-                    $added = in_array($tagOf[$owner], $removed['after'], true) ? $removed : $this->pancake->addOrderTag($number, $tagOf[$owner]);
-                } catch (RuntimeException $e) {
-                    Log::warning('Exclusive tag not swapped', ['order' => $number, 'from_user_id' => $cra->id, 'to_user_id' => $owner, 'message' => $e->getMessage()]);
-                    $done['failed']++;
-
-                    continue;
-                }
-
-                Log::info('Exclusive tag swapped to the customer\'s own CRA', ['order' => $number, 'from_user_id' => $cra->id, 'to_user_id' => $owner, 'tags_after' => $added['after']]);
-                $this->saveTags($number, $added['after']);
-                $this->forgetOldTags([$number]);
-                $done['swapped']++;
-            }
         }
 
         return $done;

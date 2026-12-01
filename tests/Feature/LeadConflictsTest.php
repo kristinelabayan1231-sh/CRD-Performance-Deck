@@ -28,9 +28,6 @@ class LeadConflictsTest extends TestCase
     {
         parent::setUp();
 
-        // The saved High AOV / VIP CRA rule (customers.high_value_follows_owner off); the owner-by-orders rule is ExclusiveOwnerRuleTest.
-        config(['customers.high_value_follows_owner' => false]);
-
         $this->travelTo(CarbonImmutable::parse('2026-11-12 09:00', 'Asia/Manila'));
         $this->regina = $this->cra('Regina', 'CRD REJ VERGARA');
         $this->july = $this->cra('July Ann', 'CRD JULY ANN');

@@ -533,26 +533,8 @@ class ExclusiveLeads
     }
 
     /**
-     * Today's list leads nobody has touched that the rules don't make the CRA's (a customer another CRA owns, a CRD lead
-     * with no reason to be hers), with where each goes: its owner, or the pool. Leads given by a POS tag are checked too,
-     * as a wrong tag must not keep a lead. For rebuilding a day after a rule changed (leads:rebuild-exclusive-day).
-     *
-     * @return Collection<int, array{lead: Lead, to: ?int}>
-     */
-    public function notTheirs(User $cra, CarbonImmutable $day): Collection
-    {
-        $leads = Lead::where('assigned_to', $cra->id)->untouched()->withoutPosSales()
-            ->whereIn('id', ExclusiveListLead::where('user_id', $cra->id)->whereDate('list_date', $day)->where('source', '!=', self::POS)->select('lead_id'))
-            ->whereNotIn('id', $this->keptFromBefore($cra))
-            ->get(['id', 'assigned_to', 'phone_number', 'product_name', 'listed_on', 'est_out_of_stock_date', 'lead_type', 'order_id']);
-        $classify = $this->classifier($cra, $day, $leads);
-
-        return $leads->map(fn (Lead $lead) => $this->notHers($classify($lead), $lead))->filter()->values();
-    }
-
-    /**
      * Leads the CRA already had on their list before exclusive_leads.keep_listed_before (a real day): they stay with
-     * them whatever the rules say now (the rules then put them there), so leftovers and rebuilds never move them.
+     * them whatever the rules say now (the rules then put them there), so leftover release never moves them.
      *
      * @return Builder<ExclusiveListLead>
      */
@@ -581,16 +563,6 @@ class ExclusiveLeads
                     'source' => self::LEFTOVER, 'created_at' => $now, 'updated_at' => $now]);
             }
         });
-    }
-
-    /**
-     * Move these leads off the CRA's day (to their owner, or the pool), as the rules do for leftovers.
-     *
-     * @param  Collection<int, array{lead: Lead, to: ?int}>  $moves
-     */
-    public function moveOff(User $cra, CarbonImmutable $day, Collection $moves): void
-    {
-        Cache::lock("exclusive-leads-{$cra->id}", 300)->block(60, fn () => DB::transaction(fn () => $this->release($cra, $day, $moves)));
     }
 
     /**
