@@ -74,8 +74,8 @@ class PresentationBoard
         'crd_waiting' => ['CRD leads waiting for page check', 'Est. out of stock'],
         'added' => ['Acquired leads from FSD', 'First delivery'],
         'added_waiting' => ['Acquired leads waiting for page check', 'First delivery'],
-        'retained' => ['FSD leads who ordered through a CRA', 'Est. out of stock'],
-        'repeat' => ['CRD leads who ordered through a CRA again', 'Est. out of stock'],
+        'retained' => ['FSD leads who ordered through a CRA', 'CRA order'],
+        'repeat' => ['CRD leads who ordered through a CRA again', 'CRA order'],
     ];
 
     /** @var array<string, array<string, list<string>>> metric => Y-m => "customer|order id|day", as strings because a year has about 200,000 of them */
@@ -86,7 +86,7 @@ class PresentationBoard
     private const SUMMED = [
         'fsd_leads', 'crd_leads', 'fsd_waiting', 'crd_waiting', 'added', 'added_waiting',
         'fsd_due', 'fsd_lost', 'fsd_reactivation', 'crd_due', 'crd_lost', 'crd_reactivation', 'all_due', 'all_lost', 'all_reactivation',
-        'retained', 'repeat', 'fsd_open', 'crd_open', 'fsd_late', 'crd_late', 'fsd_early', 'crd_early', 'orders_fsd', 'orders_crd', 'orders_within', 'orders_early', 'early_days', 'early_customers', 'orders_late', 'orders_late_fsd', 'orders_late_crd', 'orders_reorder', 'orders_new', 'gross', 'shecom_gross', 'orders', 'upsell_value', 'upsell_orders',
+        'retained', 'repeat', 'fsd_open', 'crd_open', 'fsd_late', 'crd_late', 'fsd_early', 'crd_early', 'converted', 'converted_not_due', 'orders_fsd', 'orders_crd', 'orders_within', 'orders_early', 'early_days', 'early_customers', 'orders_late', 'orders_late_fsd', 'orders_late_crd', 'orders_reorder', 'orders_new', 'gross', 'shecom_gross', 'orders', 'upsell_value', 'upsell_orders',
         'sc_gross', 'sc_orders', 'bc_gross', 'bc_orders', 'untagged_gross', 'untagged_orders',
     ];
 
@@ -366,9 +366,9 @@ class PresentationBoard
             'due_conversion_rate' => self::rate($sums['retained'] + $sums['repeat'], $sums['fsd_leads'] + $sums['crd_leads']),
             'late_customers' => $lateCustomers = $sums['fsd_late'] + $sums['crd_late'],
             'early_total' => $earlyCustomers = $sums['fsd_early'] + $sums['crd_early'],
-            'conversion_customers' => $sums['retained'] + $sums['repeat'] + $lateCustomers + $earlyCustomers,
-            'conversion_base' => $sums['fsd_leads'] + $sums['crd_leads'] + $lateCustomers + $earlyCustomers,
-            'conversion_rate' => self::rate($sums['retained'] + $sums['repeat'] + $lateCustomers + $earlyCustomers, $sums['fsd_leads'] + $sums['crd_leads'] + $lateCustomers + $earlyCustomers),
+            'conversion_customers' => $sums['converted'],
+            'conversion_base' => $sums['fsd_leads'] + $sums['crd_leads'] + $sums['converted_not_due'],
+            'conversion_rate' => self::rate($sums['converted'], $sums['fsd_leads'] + $sums['crd_leads'] + $sums['converted_not_due']),
             'aov' => $sums['orders'] ? $sums['gross'] / $sums['orders'] : null,
             'early_days_average' => $sums['orders_early'] ? $sums['early_days'] / $sums['orders_early'] : null,
             'orders_in_range' => $sums['orders_fsd'] + $sums['orders_crd'] + $sums['orders_within'],
@@ -616,6 +616,8 @@ class PresentationBoard
             // The leads an order can belong to: listed FSD and CRD leads, including those that ran out in the 30 days
             // before the year (not counted themselves). customer => list of [out-of-stock day, team, order id].
             $listedLeads = [];
+            // Customers due that month (a listed lead counted on the board): Conversion's base has them once.
+            $dueIn = [];
             foreach ($leads as $month => $customers) {
                 foreach ($customers as $customer => $slots) {
                     // One customer, one lead per month: confirmed pages first, then CRD over FSD.
@@ -628,6 +630,9 @@ class PresentationBoard
                             }
                             if ($slot === 'crd_listed' || $slot === 'fsd_listed') {
                                 $listedLeads[$customer][] = [$ranOut, substr($slot, 0, 3), $orderId];
+                                if (isset($days[$ranOut])) {
+                                    $dueIn[$customer][$month] = true;
+                                }
                             }
                             break;
                         }
@@ -638,11 +643,11 @@ class PresentationBoard
 
             // Each CRA order goes to one place: the latest lead whose 30 days it falls in, which then counts as ordered.
             $ordered = [];
-            // Customers who ordered only after their 30 days: still retained / repeat, but late, once a month on the order's month.
-            $lateByTeam = [];
-            // Early reorderers join Conversion once per customer per month, unless they are on that month's due list already.
+            // How each customer bought on each order month, per team: customer => month => team => kind => [day, order id].
+            // Within 30 days of running out, late (after them) or early (supply still running); counted once a month below.
+            $bought = [];
+            // Early reorderers not due that month (early_customers), once per customer per month.
             $earlyCounted = [];
-            $earlyByTeam = [];
             foreach ($orders as $customer => $customerOrders) {
                 foreach ($customerOrders as [$day, $orderId, $boughtBefore]) {
                     $match = null;
@@ -655,6 +660,7 @@ class PresentationBoard
                     if ($match !== null) {
                         $ordered[$customer][$match] = true;
                         $source = 'orders_'.$listedLeads[$customer][$match][1];
+                        $bought[$customer][substr($day, 0, 7)][$listedLeads[$customer][$match][1]]['within'] ??= [$day, $listedLeads[$customer][$match][2]];
                     } else {
                         // The last supply that ran out before the order day, and the latest-ending one still running.
                         $runsOutOn = null;
@@ -682,11 +688,8 @@ class PresentationBoard
                                 $earlyCounted[$customer][$month] = true;
                                 $days[$day]['early_customers']++;
                             }
-                            // Early customers by the team of the supply they were still using, once a month.
-                            if (! isset($earlyByTeam[$customer][$month])) {
-                                $earlyByTeam[$customer][$month] = true;
-                                $days[$day][$runningTeam.'_early']++;
-                            }
+                            // Early customers go by the team of the supply they were still using.
+                            $bought[$customer][$month][$runningTeam]['early'] ??= [$day, $orderId];
                         } elseif ($ranOutOn !== null) {
                             $source = 'orders_late';
                             // Late, but still the FSD or CRD lead it was: the latest time they were due before the order.
@@ -699,11 +702,7 @@ class PresentationBoard
                             if ($lateLead !== null) {
                                 $lateTeam = $listedLeads[$customer][$lateLead][1];
                                 $days[$day]['orders_late_'.$lateTeam]++;
-                                $month = substr($day, 0, 7);
-                                if (! isset($lateByTeam[$customer][$month])) {
-                                    $lateByTeam[$customer][$month] = true;
-                                    $days[$day][$lateTeam.'_late']++;
-                                }
+                                $bought[$customer][substr($day, 0, 7)][$lateTeam]['late'] ??= [$day, $orderId];
                             }
                         } else {
                             $source = $boughtBefore || (isset($firstDelivery[$customer]) && $firstDelivery[$customer][0] < $day) ? 'orders_reorder' : 'orders_new';
@@ -718,15 +717,40 @@ class PresentationBoard
                     if (! isset($days[$ranOut])) {
                         continue;
                     }
-                    if (isset($ordered[$customer][$index])) {
-                        $metric = $team === 'fsd' ? 'retained' : 'repeat';
-                        $days[$ranOut][$metric]++;
-                        $this->lists[$metric][substr($ranOut, 0, 7)][] = "{$customer}|{$orderId}|{$ranOut}";
-                    } elseif ($until($ranOut) > $last) {
+                    if (! isset($ordered[$customer][$index]) && $until($ranOut) > $last) {
                         $days[$ranOut][$team.'_open']++;
                     }
                 }
             }
+
+            // FSD retained / CRD repeat count on the month the customer ordered, each customer once a month per team: within
+            // 30 days of running out first, then late, then early. Conversion has each customer once a month across both
+            // teams, and its base adds those who weren't due that month.
+            foreach ($bought as $customer => $byMonth) {
+                foreach ($byMonth as $month => $byTeam) {
+                    $firstDay = null;
+                    foreach ($byTeam as $team => $kinds) {
+                        $kind = isset($kinds['within']) ? 'within' : (isset($kinds['late']) ? 'late' : 'early');
+                        [$day, $orderId] = $kinds[$kind];
+                        if (! isset($days[$day])) {
+                            continue;
+                        }
+                        $metric = $kind === 'within' ? ($team === 'fsd' ? 'retained' : 'repeat') : $team.'_'.$kind;
+                        $days[$day][$metric]++;
+                        if ($kind === 'within') {
+                            $this->lists[$metric][$month][] = "{$customer}|{$orderId}|{$day}";
+                        }
+                        $firstDay = $firstDay === null ? $day : min($firstDay, $day);
+                    }
+                    if ($firstDay !== null) {
+                        $days[$firstDay]['converted']++;
+                        if (! isset($dueIn[$customer][$month])) {
+                            $days[$firstDay]['converted_not_due']++;
+                        }
+                    }
+                }
+            }
+            unset($bought, $dueIn);
 
             foreach ($firstDelivery as $customer => [$delivered, $team, $page, $orderId]) {
                 if ($team === LogisticsOrder::TEAM_FSD && isset($days[$delivered]) && $page !== 'other') {
