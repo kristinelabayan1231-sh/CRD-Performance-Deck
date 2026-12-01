@@ -293,6 +293,9 @@ class PresentationBoardTest extends TestCase
         $this->assertSame(1, $totals['orders_late_fsd']);
         $this->assertSame(0, $totals['orders_late_other']);
         $this->assertSame(1, $totals['fsd_late']);
+        // Late counts on the month of the late order (2107 was due in March, ordered in April).
+        $this->assertSame(1, $range['months'][3]['fsd_late']);
+        $this->assertSame(0, $range['months'][2]['fsd_late']);
         $this->assertSame(1, $totals['fsd_early']);
         $this->assertSame(0, $totals['crd_early']);
         // Every FSD retained customer: 2101 within 30 days, 2107 late, 2102 early.
@@ -312,7 +315,7 @@ class PresentationBoardTest extends TestCase
             ->assertSeeInOrder(['Reordered within range', 'Of which: FSD leads 2 · CRD leads 0 · Not a due lead 1', 'Reordered early', 'Total orders', $totals['orders']]);
     }
 
-    public function test_conversion_adds_customers_not_due_yet_who_reordered_early_once_a_month(): void
+    public function test_conversion_adds_late_and_early_customers_once_a_month(): void
     {
         // Due Mar 2 (CRD lead), orders Mar 20: converted.
         $this->delivery('2401', '2026-02-01', LogisticsOrder::TEAM_CRD);
@@ -332,9 +335,12 @@ class PresentationBoardTest extends TestCase
         $this->assertSame(2, $march['crd_leads']);
         $this->assertSame(1, $march['repeat']);
         $this->assertSame(0.5, $march['due_conversion_rate']);
-        $this->assertSame(2, $march['conversion_customers']);
-        $this->assertSame(3, $march['conversion_base']);
-        $this->assertEqualsWithDelta(2 / 3, $march['conversion_rate'], 1e-9);
+        // Conversion uses the cards' totals: 2401 repeat plus both early customers (2402, 2403), once each.
+        $this->assertSame(2, $march['crd_early']);
+        $this->assertSame(3, $march['repeat_total']);
+        $this->assertSame(3, $march['conversion_customers']);
+        $this->assertSame(4, $march['conversion_base']);
+        $this->assertEqualsWithDelta(3 / 4, $march['conversion_rate'], 1e-9);
     }
 
     public function test_a_lead_still_within_its_30_days_is_counted_as_open(): void
