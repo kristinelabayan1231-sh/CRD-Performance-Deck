@@ -302,4 +302,43 @@ class ExclusiveLeadTaggingTest extends TestCase
         $this->assertSame($this->regina->id, $tagged->fresh()->assigned_to);
         $this->assertSame(0, ExclusiveLeadTag::count());
     }
+
+    public function test_a_lead_that_left_her_has_the_tag_taken_off_even_when_putting_it_on_was_wrongly_marked_failed(): void
+    {
+        $left = $this->lead($this->regina, [self::TAG]);
+        ExclusiveLeadTag::create(['user_id' => $this->joanna->id, 'lead_id' => $left->id, 'failed_at' => now()->subDays(2), 'last_error' => 'Tags changed.']);
+
+        $this->pancake()->shouldReceive('removeOrderTag')->once()->with($left->order_id, self::TAG)->andReturn(['before' => [self::TAG], 'after' => []]);
+
+        $this->artisan('leads:sync-exclusive-tags')->assertSuccessful();
+
+        $this->assertFalse(ExclusiveLeadTag::where('lead_id', $left->id)->exists());
+        $this->assertSame([], PancakeOrder::firstWhere('pancake_order_id', $left->order_id)->tags);
+    }
+
+    public function test_the_repair_records_the_tags_pancake_really_has_on_orders_marked_failed(): void
+    {
+        $applied = $this->listed($this->lead(null, [299]));
+        $missing = $this->listed($this->lead());
+        foreach ([$applied, $missing] as $lead) {
+            ExclusiveLeadTag::create(['user_id' => $this->joanna->id, 'lead_id' => $lead->id, 'failed_at' => now(), 'last_error' => 'Tags changed.']);
+        }
+
+        $this->pancake()->shouldReceive('ordersByNumber')->twice()->andReturn([
+            ['display_id' => $applied->order_id, 'tags' => [['id' => self::TAG, 'name' => 'CRD - ANNA (EXCLUSIVE LEADS)']]],
+            ['display_id' => $missing->order_id, 'tags' => []],
+        ]);
+
+        $this->artisan('leads:repair-exclusive-tags')->assertSuccessful();
+        $this->assertNull(ExclusiveLeadTag::firstWhere('lead_id', $applied->id)->tagged_at);
+        $this->assertSame([299], PancakeOrder::firstWhere('pancake_order_id', $applied->order_id)->tags);
+
+        $this->artisan('leads:repair-exclusive-tags', ['--apply' => true])->assertSuccessful();
+
+        $fixed = ExclusiveLeadTag::firstWhere('lead_id', $applied->id);
+        $this->assertNotNull($fixed->tagged_at);
+        $this->assertNull($fixed->failed_at);
+        $this->assertSame([self::TAG], PancakeOrder::firstWhere('pancake_order_id', $applied->order_id)->tags);
+        $this->assertNotNull(ExclusiveLeadTag::firstWhere('lead_id', $missing->id)->failed_at);
+    }
 }

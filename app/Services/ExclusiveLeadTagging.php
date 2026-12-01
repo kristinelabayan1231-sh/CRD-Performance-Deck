@@ -275,7 +275,8 @@ class ExclusiveLeadTagging
 
         foreach ($rows as $row) {
             $orderNumber = $row->lead ? self::orderNumber($row->lead) : null;
-            $hasTag = $orderNumber !== null && $row->tagged_at !== null
+            // The order carries her tag, whether the website saw it go on (tagged_at) or a write was wrongly marked failed.
+            $hasTag = $orderNumber !== null
                 && $tagId > 0 && PancakeOrder::where('pancake_order_id', $orderNumber)->whereJsonContains('tags', $tagId)->exists();
 
             if (! $hasTag) {
