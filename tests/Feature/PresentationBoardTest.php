@@ -289,6 +289,18 @@ class PresentationBoardTest extends TestCase
         $this->assertSame(1, $totals['orders_early']);
         $this->assertEquals(10, $totals['early_days_average']);
         $this->assertSame(1, $totals['orders_late']);
+        // Late, but still the FSD lead they were due as (2107); 2102 ordered early on an FSD supply.
+        $this->assertSame(1, $totals['orders_late_fsd']);
+        $this->assertSame(0, $totals['orders_late_other']);
+        $this->assertSame(1, $totals['fsd_late']);
+        $this->assertSame(1, $totals['fsd_early']);
+        $this->assertSame(0, $totals['crd_early']);
+        // Every FSD retained customer: 2101 within 30 days, 2107 late, 2102 early.
+        $this->assertSame([1, 3], [$totals['retained'], $totals['retained_total']]);
+        $wins = collect(app(PresentationBoard::class)->wins($range['months'], $totals, CarbonImmutable::parse('2026-11-06')))->keyBy('kind');
+        $this->assertSame('3 customers', $wins['fsd']['value']);
+        $this->assertStringContainsString('1 within 30 days of running out', $wins['fsd']['line']);
+        $this->assertStringContainsString('+ 1 late + 1 early', $wins['fsd']['line']);
         $this->assertSame(1, $totals['orders_reorder']);
         // 2104, 2108's first order and the canceled 2105 (canceled orders count, as in Shecom).
         $this->assertSame(3, $totals['orders_new']);
@@ -872,7 +884,7 @@ class PresentationBoardTest extends TestCase
                         // High AOV and VIP beside her name.
             ->assertSeeInOrder(['Regina', 'High AOV', '7', 'VIP', '2'], false)
             // Capacity to convert: 60 customers a day of 100 leads a day, then its parts for the month shown.
-            ->assertSeeInOrder(['data-cra-compare="default"', 'Nov 1–6 vs Oct', 'AOV', '₱1,000', '₱500', 'Capacity to convert a day', 'of 100 leads a day · 60%', '60', '30', 'Segmentation', '50', 'Broadcast', '10', 'Pancake engagements', '50'], false)
+            ->assertSeeInOrder(['data-cra-compare="default"', 'Nov 1–6 vs Oct', 'AOV', '₱1,000', '₱500', 'Average capacity to convert a day', 'of an average of 100 leads a day · 60%', '60', '30', 'Segmentation', '50', 'Broadcast', '10', 'Pancake engagements', '50'], false)
             ->assertDontSee('These figures appear after the next scheduled refresh.');
     }
 
@@ -895,7 +907,9 @@ class PresentationBoardTest extends TestCase
         $board()->assertOk()->assertSeeInOrder(['Exclusive leads · Regina', 'Leads on her list'])->assertDontSee('Her exclusive vs normal sales');
         $board()->assertOk()->assertSee(' quota) · running 0 of ');
         // Her share of every CRA's revenue, with the amounts behind it.
-        $board()->assertOk()->assertSeeInOrder(['CRA revenue share', '₱1,000', '100.0% of ₱1,000 CRA revenue', 'vs an even share'])->assertDontSee('Share of team gross');
+        $board()->assertOk()->assertSeeInOrder(['CRA revenue share', '₱1,000', '100.0% of ₱1,000 CRA revenue'])->assertDontSee('Share of team gross')->assertDontSee('vs an even share');
+        // Her month goals as the Exclusive Lead Tracker shows them, with a link to it.
+        $board()->assertOk()->assertSeeInOrder(['Month goals', 'Open in the Exclusive Lead Tracker', 'Leads', 'Repeat purchases', 'Confirmed orders']);
     }
 
     public function test_the_page_needs_its_permission_and_says_so_until_the_first_snapshot(): void

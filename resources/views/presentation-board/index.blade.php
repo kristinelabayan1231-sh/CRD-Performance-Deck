@@ -258,20 +258,28 @@
                     return '<div style="display: grid; grid-template-columns: repeat('.$count.', minmax(0, 1fr)); gap: 4px; padding-top: 3px; border-top: 1px solid var(--pb-line2)">'.$cells.'</div>';
                 };
                 $window = \App\Services\PresentationBoard::ORDER_WINDOW_DAYS;
-                $openNote = fn (int $open) => $open ? ' · '.$number($open).' still within '.$window.' days' : '';
+                // Under retained / repeat: the leads that ordered after their 30 days (still retained / repeat, late), and the
+                // customers of that team who ordered while their supply was still running (early, once a month).
+                $lateNote = fn (int $late, int $early, int $total) => ' + '.$number($late).' more ordered late (after '.$window.' days) · '.$number($early).' ordered early (before running out) · '.$number($total).' in all';
                 // Where the orders came from: they add up to Orders.
                 // Every CRA order by when it came against the customer's est. out-of-stock date; they add up to Orders.
-                // [figure, name, colour, part of "within range"]
+                // [figure, name, colour, the part it belongs to (null: a part of Orders itself), note]
                 $orderSources = [
-                    ['orders_in_range', 'Reordered within range', $good, false, '0–30 days after running out'],
-                    ['orders_fsd', 'FSD leads', $fsd, true, ''],
-                    ['orders_crd', 'CRD leads', $crd, true, ''],
-                    ['orders_within', 'Not a due lead', 'var(--pb-soft)', true, ''],
-                    ['orders_early', 'Reordered early', $exclusiveColor, false, 'supply still running'],
-                    ['orders_late', 'Reordered late', $lost, false, '31+ days after running out'],
-                    ['orders_reorder', 'Bought before, no supply record', $reactivation, false, ''],
-                    ['orders_new', 'No earlier order on record', $broadcast, false, 'records start mid-2025'],
+                    ['orders_in_range', 'Reordered within range', $good, null, '0–30 days after running out'],
+                    ['orders_fsd', 'FSD leads', $fsd, 'orders_in_range', ''],
+                    ['orders_crd', 'CRD leads', $crd, 'orders_in_range', ''],
+                    ['orders_within', 'Not a due lead', 'var(--pb-soft)', 'orders_in_range', ''],
+                    ['orders_early', 'Reordered early', $exclusiveColor, null, 'supply still running'],
+                    ['orders_late', 'Reordered late', $lost, null, '31+ days after running out'],
+                    // Late, still FSD retained / CRD repeat customers: the lead they were due as.
+                    ['orders_late_fsd', 'FSD leads', $fsd, 'orders_late', ''],
+                    ['orders_late_crd', 'CRD leads', $crd, 'orders_late', ''],
+                    ['orders_late_other', 'Not a due lead', 'var(--pb-soft)', 'orders_late', ''],
+                    ['orders_reorder', 'Bought before, no supply record', $reactivation, null, ''],
+                    ['orders_new', 'No earlier order on record', $broadcast, null, 'records start mid-2025'],
                 ];
+                // A part's note names what it holds: "Of which: FSD leads 123 · CRD leads 129 · Not a due lead 32".
+                $ofWhich = fn (string $parent, array $figures) => collect($orderSources)->where(3, $parent)->map(fn (array $inner) => $inner[1].' '.$number($figures[$inner[0]] ?? 0))->implode(' · ');
                 $daysEarly = fn (?float $average) => $average === null ? '—' : number_format($average).' '.Str::plural('day', (int) round($average));
                 $tiles = [
                     ['label' => 'New leads', 'about' => 'FSD, first order', 'dot' => $added, 'value' => $number($totals['added']), 'url' => $listUrl('added'), 'sub' => "Customer's first delivery on record, from FSD",
@@ -280,9 +288,9 @@
                         'values' => $col('fsd_leads'), 'format' => $compact, 'neutral' => true],
                     ['label' => 'Due to reorder · CRD leads', 'about' => "A CRA's customer, ran out again", 'dot' => $crd, 'value' => $number($totals['crd_leads']), 'url' => $listUrl('crd_leads'), 'sub' => 'By est. out-of-stock date',
                         'values' => $col('crd_leads'), 'format' => $compact, 'neutral' => true],
-                    ['label' => 'FSD retained', 'about' => $percent($totals['retained_rate']).' of '.$number($totals['fsd_leads']).' FSD leads due', 'dot' => $fsd, 'value' => $number($totals['retained']), 'url' => $listUrl('retained'), 'sub' => 'First CRA order within '.$window.' days of running out'.$openNote($totals['fsd_open']),
+                    ['label' => 'FSD retained', 'about' => $percent($totals['retained_rate']).' of '.$number($totals['fsd_leads']).' FSD leads due', 'dot' => $fsd, 'value' => $number($totals['retained']), 'url' => $listUrl('retained'), 'sub' => 'First CRA order within '.$window.' days of running out.'.$lateNote($totals['fsd_late'], $totals['fsd_early'], $totals['retained_total']),
                         'values' => $col('retained_rate'), 'format' => $percent, 'rate' => true],
-                    ['label' => 'CRD repeat', 'about' => $percent($totals['repeat_rate']).' of '.$number($totals['crd_leads']).' CRD leads due', 'dot' => $crd, 'value' => $number($totals['repeat']), 'url' => $listUrl('repeat'), 'sub' => 'CRA order within '.$window.' days of running out'.$openNote($totals['crd_open']),
+                    ['label' => 'CRD repeat', 'about' => $percent($totals['repeat_rate']).' of '.$number($totals['crd_leads']).' CRD leads due', 'dot' => $crd, 'value' => $number($totals['repeat']), 'url' => $listUrl('repeat'), 'sub' => 'CRA order within '.$window.' days of running out.'.$lateNote($totals['crd_late'], $totals['crd_early'], $totals['repeat_total']),
                         'values' => $col('repeat_rate'), 'format' => $percent, 'rate' => true],
                     ['label' => 'Conversion', 'span' => 2, 'newRow' => true, 'dot' => $accent, 'value' => $percent($totals['conversion_rate']), 'valueNote' => 'overall',
                         'about' => $number($totals['conversion_customers']).' of '.$number($totals['conversion_base']).' ordered through a CRA: leads due plus customers not due yet who reordered early',
@@ -299,9 +307,9 @@
                         // The parts that add up to Orders; within range names what it holds on its own line, so nothing counts twice.
                         'split' => array_values(array_map(fn (array $source) => [$source[1], $source[2], $totals[$source[0]], match ($source[0]) {
                             'orders_early' => $totals['orders_early'] ? 'avg '.$daysEarly($totals['early_days_average']).' early' : $source[4],
-                            'orders_in_range' => $source[4].'. Of which: '.collect($orderSources)->where(3, true)->map(fn (array $inner) => $inner[1].' '.$number($totals[$inner[0]]))->implode(' · '),
+                            'orders_in_range', 'orders_late' => $source[4].'. Of which: '.$ofWhich($source[0], $totals),
                             default => $source[4],
-                        }], array_filter($orderSources, fn (array $source) => ! $source[3])))],
+                        }], array_filter($orderSources, fn (array $source) => $source[3] === null)))],
                 ];
                 $rateCards = [
                     ['label' => 'Conversion', 'color' => $accent, 'value' => $totals['conversion_rate'], 'key' => 'conversion_rate', 'sub' => $number($totals['conversion_customers']).' of '.$number($totals['conversion_base']).' leads due and early reorderers ordered through a CRA · leads due only '.$percent($totals['due_conversion_rate'])],
@@ -842,7 +850,7 @@
                     @if ($firstMonth)
                         <p style="{{ $note }}"><strong style="color: {{ $text }}">{{ $monthName($lastMonth) }} vs {{ $firstMonth['label'] }}</strong>: the last month picked against the first, as the chips above; a figure that starts later (churn) against its first month, named under the change. Counts in %, rates in points (pts).@if ($isRunning) Counts that build up day by day (new leads, orders, sales, retained, repeat) use {{ $lastMonth['label'] }}'s full-month pace.@endif</p>
                     @endif
-                    <p style="{{ $note }}"><strong style="color: {{ $text }}">New leads</strong>: a customer's first delivery on record, from FSD. <strong style="color: {{ $text }}">Retained / Repeat</strong>: leads due that month with a CRA order within {{ $window }} days of running out; <strong style="color: {{ $text }}">Conversion</strong> overall = those plus customers not due yet who reordered early, ÷ the leads due plus those customers (each once a month); leads due only leaves them out. <strong style="color: {{ $text }}">Orders</strong> split by where each came from and add up to the total: by when each came against the customer's est. out-of-stock date: <strong style="color: {{ $text }}">within range</strong> = 0–30 days after (FSD leads, CRD leads, or not a due lead); <strong style="color: {{ $text }}">early</strong> = supply still running, with the average days left; <strong style="color: {{ $text }}">late</strong> = 31+ days after; then bought before with no supply record, and no earlier order on record (records start mid-2025, so some are older customers or used another number). <strong style="color: {{ $text }}">Net</strong>: new leads minus churned. <strong style="color: {{ $text }}">Churn</strong>: churned customers, with the rate of those due.</p>
+                    <p style="{{ $note }}"><strong style="color: {{ $text }}">New leads</strong>: a customer's first delivery on record, from FSD. <strong style="color: {{ $text }}">Retained / Repeat</strong>: leads due that month with a CRA order within {{ $window }} days of running out; <strong style="color: {{ $text }}">Conversion</strong> overall = those plus customers not due yet who reordered early, ÷ the leads due plus those customers (each once a month); leads due only leaves them out. <strong style="color: {{ $text }}">Orders</strong> split by where each came from and add up to the total: by when each came against the customer's est. out-of-stock date: <strong style="color: {{ $text }}">within range</strong> = 0–30 days after (FSD leads, CRD leads, or not a due lead); <strong style="color: {{ $text }}">early</strong> = supply still running, with the average days left; <strong style="color: {{ $text }}">late</strong> = 31+ days after (FSD leads, CRD leads, or not a due lead); then bought before with no supply record, and no earlier order on record (records start mid-2025, so some are older customers or used another number). <strong style="color: {{ $text }}">Net</strong>: new leads minus churned. <strong style="color: {{ $text }}">Churn</strong>: churned customers, with the rate of those due.</p>
                     @if ($hasPartial)
                         <p style="{{ $note }}">* Churn is partial before July: tracker leads start in June. The total's rate uses {{ $totals['churn_label'] }} only.</p>
                     @endif
@@ -1571,7 +1579,7 @@
                     @endif
                     <div class="grid gap-x-6 gap-y-2" style="grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); padding: 14px 16px; border-top: 1px solid var(--pb-line)">
                         <p style="{{ $note }}"><strong style="color: {{ $text }}">NI:</strong> the Daily I.S. CRA card's Net Income. Shows only when November or later is in the months picked.</p>
-                        <p style="{{ $note }}"><strong style="color: {{ $text }}">Capacity to convert a day:</strong> customers she converted a day (each once a day, on days she converted any) out of her leads a day: the leads on her tracker list, or for an exclusive CRA the new leads her lists got. Segmentation and Broadcast as the CVR Tracker labels the orders. Pancake engagements a day = Pancake's Customer engagement report for her accounts, for context.</p>
+                        <p style="{{ $note }}"><strong style="color: {{ $text }}">Average capacity to convert a day:</strong> the average customers she converted a day (each once a day, on days she converted any) out of her leads a day: the leads on her tracker list, or for an exclusive CRA the new leads her lists got. Segmentation and Broadcast as the CVR Tracker labels the orders. Pancake engagements a day = Pancake's Customer engagement report for her accounts, for context.</p>
                         <p style="{{ $note }}"><strong style="color: {{ $text }}">High AOV and VIP</strong> (beside each name): customers assigned to the CRA now, from all their orders. Don't change with the months picked. The trend line is each month's gross.</p>
                     </div>
                 @endif
@@ -1898,7 +1906,7 @@
                         'CRD repeat' => 'A CRD lead due that month with a CRA order within 30 days of running out. Repeat % is out of the CRD leads due.',
                         'Conversion' => 'Overall = (FSD retained + CRD repeat + customers not due yet who reordered early) ÷ (all leads due + those customers). Not due yet = a delivery\'s supply was still running when they ordered through a CRA; counted once a month, and not again if they were due that month. Leads due only = retained + repeat ÷ leads due. Leads from the last 30 days can still order, so recent months can go up.',
                         'Side by side' => 'Every month picked as a column, each compared with the month before; ★ Best = the strongest month for that figure. Top products and CRAs also show the month before the range.',
-                        'Orders split' => 'Each CRA order once, by when it came against the customer\'s est. out-of-stock date (delivered + qty × consumption days − 1). Within range = 0–30 days after: FSD or CRD leads when it falls in a due lead\'s 30 days, else not a due lead (e.g. a page or product not counted, or an FSD lead already handled by a CRA). Early = a delivery\'s supply still running on the order day; days early = days left on it. Late = 31+ days after their last supply ran out. Then bought before with no supply record, and no earlier order on record (no Pancake order or delivery before it; records start mid-2025, so some are older customers or a different number). They add up to Orders.',
+                        'Orders split' => 'Each CRA order once, by when it came against the customer\'s est. out-of-stock date (delivered + qty × consumption days − 1). Within range = 0–30 days after: FSD or CRD leads when it falls in a due lead\'s 30 days, else not a due lead (e.g. a page or product not counted, or an FSD lead already handled by a CRA). Early = a delivery\'s supply still running on the order day; days early = days left on it. Late = 31+ days after their last supply ran out, still shown as the FSD or CRD lead they were last due as (retained / repeat, late), or not a due lead. Then bought before with no supply record, and no earlier order on record (no Pancake order or delivery before it; records start mid-2025, so some are older customers or a different number). They add up to Orders.',
                         'Sales' => "Every CRA order but deleted ones, canceled and untagged too, as Shecom's Retention sales count them, by every CRA who worked that month. Shecom's amount per order, Pancake's until synced.",
                         'Segmentation vs Broadcast' => "The same sales split by each order's CRD - SEGMENTATION / CRD - BROADCAST tag (the CVR Tracker's Type of Order wins). Untagged orders (before the tags started, or never tagged) aren't split. AOV = gross ÷ orders of that type.",
                         'Top products' => "The same orders split by each item's Pancake price × qty (SRP when an item has none). Unlisted items go under Others.",
