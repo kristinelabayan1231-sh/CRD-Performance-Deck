@@ -42,10 +42,14 @@
     $teamCapacities = collect($craPerformance['rows'] ?? [])->pluck('capacity')->filter(fn ($capacity) => $capacity !== null);
     $latestTeam = collect($months)->firstWhere('key', $latestKey);
     $herAov = $latest['sales']['exclusive']['orders'] ? $latest['sales']['exclusive']['gross'] / $latest['sales']['exclusive']['orders'] : null;
+    // [label, hers, the team's, format, what the chip compares with, lines under the figure]
     $versusTeam = array_values(array_filter([
-        ['Exclusive AOV · '.$latestLabel, $herAov, $latestTeam['aov'] ?? null, $peso, 'team AOV'],
-        ['Capacity a day', $craRow['capacity'] ?? null, $teamCapacities->isNotEmpty() ? $teamCapacities->avg() : null, fn ($value) => $value === null ? '—' : number_format($value), 'team average'],
-        ['Share of team gross', $craRow['share'] ?? null, ($craPerformance['rows'] ?? []) ? 1 / count($craPerformance['rows']) : null, $percent, 'an even share'],
+        ['Exclusive AOV · '.$latestLabel, $herAov, $latestTeam['aov'] ?? null, $peso, 'team AOV', []],
+        ['Capacity a day', $craRow['capacity'] ?? null, $teamCapacities->isNotEmpty() ? $teamCapacities->avg() : null, fn ($value) => $value === null ? '—' : number_format($value), 'team average',
+            ($craRow['calls_per_day'] ?? null) === null ? [] : [['Segmentation calls', number_format($craRow['calls_per_day'])], ['Pancake chats', number_format($craRow['chats_per_day'])]]],
+        // Her gross ÷ every CRA's gross in the months picked.
+        ['CRA revenue share', $craRow['share'] ?? null, ($craPerformance['rows'] ?? []) ? 1 / count($craPerformance['rows']) : null, $percent, 'an even share',
+            $craRow ? [['Her gross', $pesoShort($craRow['gross']).' of '.$pesoShort($craPerformance['gross'])]] : []],
     ], fn (array $row) => $row[1] !== null && $row[2] !== null));
     // The latest month's days: leads added to her list so far against the month's target, and buyers on a second scale.
     $days = $latest['figures']['days'];
@@ -88,14 +92,17 @@
 
         @if ($versusTeam)
             <div class="grid gap-2.5" style="grid-template-columns: repeat(auto-fit, minmax(200px, 1fr))">
-                @foreach ($versusTeam as [$label, $hers, $team, $format, $teamName])
+                @foreach ($versusTeam as [$label, $hers, $team, $format, $teamName, $lines])
                     @php
                         $scale = max($hers, $team) ?: 1;
                         $teamChip = $chip($hers, $team);
                     @endphp
                     <div class="flex flex-col gap-1.5" style="{{ $cell }}; padding: 12px 14px">
                         <span style="font-size: 12px; font-weight: 700; {{ $muted }}">{{ $label }}</span>
-                        <span class="flex items-baseline gap-2"><span style="font-size: 22px; font-weight: 700">{{ $format($hers) }}</span><span style="font-size: 12px; {{ $muted }}">vs {{ $teamName }} {{ $format($team) }}</span></span>
+                        <span style="font-size: 22px; font-weight: 700">{{ $format($hers) }}</span>
+                        @foreach ($lines as [$lineName, $lineValue])
+                            <span class="flex items-baseline justify-between gap-2" style="font-size: 12px; {{ $muted }}"><span>{{ $lineName }}</span><strong style="color: var(--pb-soft)">{{ $lineValue }}</strong></span>
+                        @endforeach
                         <span aria-hidden="true" class="flex flex-col gap-1">
                             <span style="display: block; height: 7px; border-radius: 999px; width: {{ round($hers / $scale * 100, 1) }}%; background: {{ $exclusiveColor }}"></span>
                             <span style="display: block; height: 7px; border-radius: 999px; width: {{ round($team / $scale * 100, 1) }}%; background: var(--pb-react)"></span>

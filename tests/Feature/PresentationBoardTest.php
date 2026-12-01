@@ -859,6 +859,8 @@ class PresentationBoardTest extends TestCase
         app(PresentationBoardCras::class)->refresh();
         $board()->assertOk()->assertSeeInOrder(['Exclusive leads · Regina', 'Leads on her list', 'Her exclusive vs normal sales']);
         $board()->assertOk()->assertSee(' quota) · running 0 of ');
+        // Her share of every CRA's revenue, with the amounts behind it.
+        $board()->assertOk()->assertSeeInOrder(['CRA revenue share', '100.0%', '₱1,000 of ₱1,000', 'vs an even share'])->assertDontSee('Share of team gross');
     }
 
     public function test_the_page_needs_its_permission_and_says_so_until_the_first_snapshot(): void

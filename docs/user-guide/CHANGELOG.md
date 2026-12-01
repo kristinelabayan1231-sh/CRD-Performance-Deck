@@ -7,6 +7,7 @@ never needs to re-read the whole PDF. Newest first.
 
 <!-- Add one line per user-facing change: `- YYYY-MM-DD · <Module> · <what changed> · shots: <screenshot names>` -->
 
+- 2026-12-02 · Presentation Board → Exclusive leads · The three cards drop the "vs team …" text beside the figure (the chip keeps the comparison); Capacity a day shows Segmentation calls and Pancake chats a day; "Share of team gross" is now "CRA revenue share": her gross ÷ every CRA's gross, with both amounts · shots: none
 - 2026-12-02 · Presentation Board → CRA performance · Each CRA has their own colour (donut, ranked bars, card avatar ring, name, share bar, trend line, by-month grid), kept whatever months are picked; Capacity a day shows its parts under it: Segmentation calls (tracker contacts) and Pancake chats a day · shots: none
 - 2026-12-02 · Presentation Board · Sales and Orders follow Shecom's Retention sales: every CRA order but deleted ones, canceled and untagged too (untagged shown as its own slice); Orders now include canceled orders · shots: none
 - 2026-12-02 · Presentation Board · Sales, orders and CRA Performance count every CRA who worked in each month: a CRA who left (e.g. Rose-An, Aug–Nov) keeps her sales for the months she sold, as Shecom does · shots: none
