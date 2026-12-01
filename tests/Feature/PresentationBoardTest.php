@@ -1012,7 +1012,7 @@ class PresentationBoardTest extends TestCase
 
         $this->actingAs($this->supervisor)->get(route('presentation-board.index', ['from' => '2026-03', 'to' => '2026-04']))
             ->assertOk()
-            ->assertSeeInOrder(['Side by side', 'FSD retained %', '50.0%', '1 of 2 FSD leads due', 'Orders', 'Reordered within range', '100.0% of 1 orders']);
+            ->assertSeeInOrder(['Side by side', 'FSD retained %', '50.0%', '1 of 2 FSD leads', 'Orders', 'Reordered within range', '100.0% of 1 orders']);
     }
 
     public function test_the_page_filters_by_month_range_and_rejects_a_backwards_one(): void
