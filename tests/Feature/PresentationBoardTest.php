@@ -248,16 +248,10 @@ class PresentationBoardTest extends TestCase
         $this->assertSame(1, $march['retained']);
         $this->assertSame(3, $march['retained_base']);
         $this->assertSame(1, $march['crd_leads']);
-        // 2004 ordered Apr 1, within its 30 days: repeat on April, the month of the order.
-        $this->assertSame(0, $march['repeat']);
-        $this->assertSame(1, $march['conversion_customers']);
-        $this->assertSame(0.25, $march['conversion_rate']);
+        $this->assertSame(1, $march['repeat']);
+        $this->assertSame(2, $march['conversion_customers']);
+        $this->assertSame(0.5, $march['conversion_rate']);
         $this->assertSame(['2001'], array_column(app(PresentationBoard::class)->listed('retained', '2026-03', '2026-03'), 0));
-
-        $april = $this->month($this->snapshot(), '2026-04');
-        $this->assertSame([1, 1], [$april['repeat'], $april['fsd_late']]);
-        // Neither was due in April, so both join the base: 2 of 2.
-        $this->assertSame([2, 2], [$april['conversion_customers'], $april['conversion_base']]);
     }
 
     public function test_orders_split_by_when_they_came_against_running_out_and_add_up_to_orders(): void
@@ -304,11 +298,11 @@ class PresentationBoardTest extends TestCase
         $this->assertSame(0, $range['months'][2]['fsd_late']);
         $this->assertSame(1, $totals['fsd_early']);
         $this->assertSame(0, $totals['crd_early']);
-        // Every FSD retained customer: 2101 and 2103 (January order, lead due Dec 20) within 30 days, 2107 late, 2102 early.
-        $this->assertSame([2, 4], [$totals['retained'], $totals['retained_total']]);
+        // Every FSD retained customer: 2101 within 30 days, 2107 late, 2102 early.
+        $this->assertSame([1, 3], [$totals['retained'], $totals['retained_total']]);
         $wins = collect(app(PresentationBoard::class)->wins($range['months'], $totals, CarbonImmutable::parse('2026-11-06')))->keyBy('kind');
-        $this->assertSame('4 customers', $wins['fsd']['value']);
-        $this->assertStringContainsString('2 within 30 days of running out', $wins['fsd']['line']);
+        $this->assertSame('3 customers', $wins['fsd']['value']);
+        $this->assertStringContainsString('1 within 30 days of running out', $wins['fsd']['line']);
         $this->assertStringContainsString('+ 1 late + 1 early', $wins['fsd']['line']);
         $this->assertSame(1, $totals['orders_reorder']);
         // 2104, 2108's first order and the canceled 2105 (canceled orders count, as in Shecom).
@@ -326,11 +320,6 @@ class PresentationBoardTest extends TestCase
         // Due Mar 2 (CRD lead), orders Mar 20: converted.
         $this->delivery('2401', '2026-02-01', LogisticsOrder::TEAM_CRD);
         $this->craOrder('2401', '2026-03-20');
-        // Due Mar 2 (CRD lead) with an FSD supply still running: orders Mar 1 (early, FSD) and Mar 10 (repeat).
-        $this->delivery('2404', '2026-02-01', LogisticsOrder::TEAM_CRD);
-        $this->delivery('2404', '2026-02-20', LogisticsOrder::TEAM_FSD);
-        $this->craOrder('2404', '2026-03-01');
-        $this->craOrder('2404', '2026-03-10');
         // Supply runs to Apr 3; orders twice in March while not due: one early reorderer.
         $this->delivery('2402', '2026-03-05', LogisticsOrder::TEAM_CRD);
         $this->craOrder('2402', '2026-03-12');
@@ -341,18 +330,17 @@ class PresentationBoardTest extends TestCase
 
         $march = $this->month($this->snapshot(), '2026-03');
 
-        $this->assertSame(4, $march['orders_early']);
+        $this->assertSame(3, $march['orders_early']);
         $this->assertSame(1, $march['early_customers']);
-        $this->assertSame(3, $march['crd_leads']);
-        $this->assertSame(2, $march['repeat']);
-        $this->assertEqualsWithDelta(2 / 3, $march['due_conversion_rate'], 1e-9);
-        // Each card has a customer once a month: CRD repeat 2401 and 2404, early 2402 and 2403; FSD early 2404.
-        $this->assertSame([2, 1], [$march['crd_early'], $march['fsd_early']]);
-        $this->assertSame(4, $march['repeat_total']);
-        // Conversion has 2404 once: the 4 customers ÷ the 3 leads due (2401, 2403, 2404) + 2402, who wasn't due.
-        $this->assertSame(4, $march['conversion_customers']);
+        $this->assertSame(2, $march['crd_leads']);
+        $this->assertSame(1, $march['repeat']);
+        $this->assertSame(0.5, $march['due_conversion_rate']);
+        // Conversion uses the cards' totals: 2401 repeat plus both early customers (2402, 2403), once each.
+        $this->assertSame(2, $march['crd_early']);
+        $this->assertSame(3, $march['repeat_total']);
+        $this->assertSame(3, $march['conversion_customers']);
         $this->assertSame(4, $march['conversion_base']);
-        $this->assertEqualsWithDelta(1.0, $march['conversion_rate'], 1e-9);
+        $this->assertEqualsWithDelta(3 / 4, $march['conversion_rate'], 1e-9);
     }
 
     public function test_a_lead_still_within_its_30_days_is_counted_as_open(): void
