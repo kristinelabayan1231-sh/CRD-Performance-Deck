@@ -284,15 +284,27 @@
                         'values' => $col('retained_rate'), 'format' => $percent, 'rate' => true],
                     ['label' => 'CRD repeat', 'about' => $percent($totals['repeat_rate']).' of '.$number($totals['crd_leads']).' CRD leads due', 'dot' => $crd, 'value' => $number($totals['repeat']), 'url' => $listUrl('repeat'), 'sub' => 'CRA order within '.$window.' days of running out'.$openNote($totals['crd_open']),
                         'values' => $col('repeat_rate'), 'format' => $percent, 'rate' => true],
-                    ['label' => 'Conversion', 'dot' => $accent, 'value' => $percent($totals['conversion_rate']), 'sub' => $number($totals['conversion_customers']).' of '.$number($totals['conversion_base']).' leads due ordered through a CRA',
+                    ['label' => 'Conversion', 'span' => 2, 'newRow' => true, 'dot' => $accent, 'value' => $percent($totals['conversion_rate']), 'valueNote' => 'overall',
+                        'about' => $number($totals['conversion_customers']).' of '.$number($totals['conversion_base']).' ordered through a CRA: leads due plus customers not due yet who reordered early',
+                        'sub' => 'Leads due only: '.$percent($totals['due_conversion_rate']).' ('.$number($totals['due_conversion_customers']).' of '.$number($totals['due_conversion_base']).')',
                         'values' => $col('conversion_rate'), 'format' => $percent, 'rate' => true,
-                        'parts' => [['FSD leads', $fsd, $totals['retained'], $totals['fsd_leads']], ['CRD leads', $crd, $totals['repeat'], $totals['crd_leads']]]],
-                    ['label' => 'Orders', 'about' => 'Every CRA · AOV '.$peso($totals['aov']), 'dot' => $sales, 'value' => $number($totals['orders']), 'url' => $ordersUrl(), 'sub' => '',
+                        'parts' => [
+                            ['FSD leads due', $fsd, $totals['retained'], $totals['fsd_leads']],
+                            ['CRD leads due', $crd, $totals['repeat'], $totals['crd_leads']],
+                            ['Not due yet, reordered early', $exclusiveColor, $totals['early_customers'], null],
+                        ]],
+                    ['label' => 'Orders', 'span' => 3, 'about' => 'Every CRA · AOV '.$peso($totals['aov']), 'dot' => $sales, 'value' => $number($totals['orders']), 'url' => $ordersUrl(), 'sub' => '',
                         'values' => $col('orders'), 'format' => $compact, 'flow' => true,
-                        'split' => array_map(fn (array $source) => [$source[1], $source[2], $totals[$source[0]], $source[3], $source[0] === 'orders_early' && $totals['orders_early'] ? 'avg '.$daysEarly($totals['early_days_average']).' early' : $source[4]], $orderSources)],
+                        'noChip' => true,
+                        // The parts that add up to Orders; within range names what it holds on its own line, so nothing counts twice.
+                        'split' => array_values(array_map(fn (array $source) => [$source[1], $source[2], $totals[$source[0]], match ($source[0]) {
+                            'orders_early' => $totals['orders_early'] ? 'avg '.$daysEarly($totals['early_days_average']).' early' : $source[4],
+                            'orders_in_range' => $source[4].'. Of which: '.collect($orderSources)->where(3, true)->map(fn (array $inner) => $inner[1].' '.$number($totals[$inner[0]]))->implode(' · '),
+                            default => $source[4],
+                        }], array_filter($orderSources, fn (array $source) => ! $source[3])))],
                 ];
                 $rateCards = [
-                    ['label' => 'Conversion', 'color' => $accent, 'value' => $totals['conversion_rate'], 'key' => 'conversion_rate', 'sub' => $number($totals['conversion_customers']).' of '.$number($totals['conversion_base']).' leads due ordered through a CRA'],
+                    ['label' => 'Conversion', 'color' => $accent, 'value' => $totals['conversion_rate'], 'key' => 'conversion_rate', 'sub' => $number($totals['conversion_customers']).' of '.$number($totals['conversion_base']).' leads due and early reorderers ordered through a CRA · leads due only '.$percent($totals['due_conversion_rate'])],
                     ['label' => 'FSD retained', 'color' => $fsd, 'value' => $totals['retained_rate'], 'key' => 'retained_rate', 'sub' => $number($totals['retained']).' of '.$number($totals['fsd_leads']).' FSD leads due placed their first CRA order'],
                     ['label' => 'CRD repeat', 'color' => $crd, 'value' => $totals['repeat_rate'], 'key' => 'repeat_rate', 'sub' => $number($totals['repeat']).' of '.$number($totals['crd_leads']).' CRD leads due ordered through a CRA again'],
                 ];
@@ -354,13 +366,13 @@
             </section>
 
             {{-- Totals: sales by month, then a tile per figure with its trend and the last month's change against the first. --}}
-            <section id="totals" aria-label="Totals" class="grid gap-3" style="grid-template-columns: repeat(auto-fit, minmax(260px, 1fr))">
+            <section id="totals" aria-label="Totals" class="flex flex-wrap gap-3">
                 @php
                     $salesPeak = max(1, ...array_map(fn (array $month) => $month['gross'], $months));
                     $salesChip = $changeOf($col('gross'), flow: true);
                     $stripes = 'background-image: repeating-linear-gradient(135deg, transparent 0 4px, rgb(255 255 255 / .35) 4px 6px)';
                 @endphp
-                <div class="flex flex-wrap" style="grid-column: 1 / -1; gap: 16px 24px; {{ $hero }}; background: linear-gradient(90deg, var(--pb-sales-bg), transparent 45%), var(--pb-hero); padding: 16px">
+                <div class="flex flex-wrap" style="flex: 1 1 100%; gap: 16px 24px; {{ $hero }}; background: linear-gradient(90deg, var(--pb-sales-bg), transparent 45%), var(--pb-hero); padding: 16px">
                     <div class="flex flex-col gap-1.5" style="flex: 1 1 260px">
                         <span style="font-size: 13px; font-weight: 600; color: {{ $sales }}">Overall total sales, every CRA</span>
                         <a href="{{ $ordersUrl() }}" title="See these orders" style="font-size: 44px; line-height: 1.1; font-weight: 700; letter-spacing: -1px; font-variant-numeric: normal; {{ $link }}; color: {{ $sales }}">{{ $peso($totals['gross']) }}</a>
@@ -410,8 +422,16 @@
                         $values = $tile['values'];
                         $last = $values[$monthCount - 1] ?? null;
                         $tileChip = $changeOf($values, $tile['rate'] ?? false, $tile['flow'] ?? false, false, $tile['neutral'] ?? false);
+                        // A wide card (Conversion, Orders) puts its trend beside its figures; one month has no trend to show.
+                        $span = $tile['span'] ?? 1;
+                        $showTrend = $monthCount > 1;
                     @endphp
-                    <div class="pb-tile flex flex-col gap-1.5" style="position: relative; {{ $glass }}; padding: 14px 16px; overflow: visible">
+                    @if ($tile['newRow'] ?? false)
+                        <div aria-hidden="true" style="flex-basis: 100%; height: 0"></div>
+                    @endif
+                    <div class="pb-tile flex min-w-0 flex-col gap-1.5" style="flex: {{ $span }} 1 {{ $span * 220 }}px; position: relative; {{ $glass }}; padding: 14px 16px; overflow: visible">
+                        <div class="grid gap-x-6 gap-y-1.5" style="grid-template-columns: {{ $span > 1 && $showTrend ? 'repeat(auto-fit, minmax(240px, 1fr))' : '1fr' }}">
+                        <div class="flex min-w-0 flex-col gap-1.5">
                         <span class="flex flex-wrap items-center gap-1.5" style="font-size: 13px; font-weight: 600; {{ $muted }}">
                             <span aria-hidden="true" style="width: 9px; height: 9px; border-radius: 50%; background: {{ $tile['dot'] }}"></span>{{ $tile['label'] }}
                             @if ($tile['info'] ?? null)
@@ -440,22 +460,41 @@
                             <span class="flex flex-wrap items-baseline gap-x-1.5" style="font-size: 13px">
                                 <span aria-hidden="true" style="width: 7px; height: 7px; border-radius: 50%; background: {{ $partColor }}; align-self: center"></span>
                                 <span style="{{ $muted }}">{{ $partName }}</span>
-                                <strong style="font-size: 15px">{{ $percent($partBase ? $partCount / $partBase : null) }}</strong>
-                                <span style="font-size: 12px; {{ $muted }}">{{ $number($partCount) }} of {{ $number($partBase) }}</span>
+                                @if ($partBase === null)
+                                    <strong style="font-size: 15px">{{ $number($partCount) }}</strong>
+                                    <span style="font-size: 12px; {{ $muted }}">{{ Str::plural('customer', $partCount) }}</span>
+                                @else
+                                    <strong style="font-size: 15px">{{ $percent($partBase ? $partCount / $partBase : null) }}</strong>
+                                    <span style="font-size: 12px; {{ $muted }}">{{ $number($partCount) }} of {{ $number($partBase) }}</span>
+                                @endif
                             </span>
                         @endforeach
-                        @foreach ($tile['split'] ?? [] as [$partName, $partColor, $partCount, $partInner, $partNote])
-                            <span class="flex items-baseline justify-between gap-2" style="font-size: {{ $partInner ? 12 : 13 }}px; {{ $partInner ? 'padding-left: 14px' : '' }}">
-                                <span class="flex flex-col" style="{{ $partInner ? $muted : 'color: var(--pb-text)' }}"><span class="flex items-center gap-1.5"><span aria-hidden="true" style="width: 7px; height: 7px; flex: none; border-radius: 50%; background: {{ $partColor }}"></span>{{ $partName }}</span>@if ($partNote)<span style="padding-left: 13px; font-size: 11px; {{ $muted }}">{{ $partNote }}</span>@endif</span>
+                        {{-- The parts flow into columns when the card is wide, so each number stays beside its name. --}}
+                        <div class="grid gap-x-8 gap-y-1.5" style="grid-template-columns: repeat(auto-fit, minmax(260px, 1fr))">
+                        @foreach ($tile['split'] ?? [] as [$partName, $partColor, $partCount, $partNote])
+                            <span class="flex items-baseline justify-between gap-2" style="font-size: 13px">
+                                <span class="flex flex-col" style="color: var(--pb-text)"><span class="flex items-center gap-1.5"><span aria-hidden="true" style="width: 7px; height: 7px; flex: none; border-radius: 50%; background: {{ $partColor }}"></span>{{ $partName }}</span>@if ($partNote)<span style="padding-left: 13px; font-size: 11px; {{ $muted }}">{{ $partNote }}</span>@endif</span>
                                 <span style="flex: none; white-space: nowrap; text-align: right"><strong>{{ $number($partCount) }}</strong> <span style="font-size: 12px; {{ $muted }}">{{ $percent($totals['orders'] ? $partCount / $totals['orders'] : null) }}</span></span>
                             </span>
                         @endforeach
+                        </div>
+                        @if ($tile['split'] ?? null)
+                            <span class="flex items-baseline justify-between gap-2" style="padding-top: 4px; border-top: 1px solid var(--pb-line2); font-size: 13px; font-weight: 700"><span>Total orders</span><span>{{ $number(array_sum(array_column($tile['split'], 2))) }} <span style="font-size: 12px; font-weight: 400; {{ $muted }}">100%</span></span></span>
+                        @endif
                         @if ($tile['sub'] !== '')
                             <span style="font-size: 13px; {{ $muted }}">{{ $tile['sub'] }}</span>
                         @endif
-                        {!! $sparkline($values, $tile['dot'], $isRunning && ($tile['flow'] ?? false)) !!}
-                        {!! $valueRow($values, $tile['format']) !!}
-                        <span style="{{ $tileChip['style'] ?? 'font-size: 12px; '.$muted }}">{{ $tileChip['text'] ?? $noChange }}</span>
+                        </div>
+                        @if ($showTrend)
+                            <div class="flex min-w-0 flex-col justify-end gap-1.5">
+                                {!! $sparkline($values, $tile['dot'], $isRunning && ($tile['flow'] ?? false)) !!}
+                                {!! $valueRow($values, $tile['format']) !!}
+                                @unless ($tile['noChip'] ?? false)
+                                    <span style="{{ $tileChip['style'] ?? 'font-size: 12px; '.$muted }}">{{ $tileChip['text'] ?? $noChange }}</span>
+                                @endunless
+                            </div>
+                        @endif
+                        </div>
                     </div>
                 @endforeach
             </section>
@@ -471,10 +510,10 @@
                         ['group' => 'Ordered within '.$window.' days', 'color' => $good],
                         ['label' => 'FSD retained %', 'about' => 'of FSD leads due', 'color' => $fsd, 'value' => fn (array $m) => $m['retained_rate'], 'format' => $percent, 'rate' => true],
                         ['label' => 'CRD repeat %', 'about' => 'of CRD leads due', 'color' => $crd, 'value' => fn (array $m) => $m['repeat_rate'], 'format' => $percent, 'rate' => true],
-                        ['label' => 'Conversion', 'about' => 'of all leads due', 'color' => $accent, 'value' => fn (array $m) => $m['conversion_rate'], 'format' => $percent, 'rate' => true],
+                        ['label' => 'Conversion', 'about' => 'leads due + early reorderers', 'color' => $accent, 'value' => fn (array $m) => $m['conversion_rate'], 'format' => $percent, 'rate' => true],
                         ['group' => 'Sales', 'color' => $sales],
                         ['label' => 'Orders', 'about' => 'every CRA', 'color' => $sales, 'value' => fn (array $m) => $m['orders'], 'format' => $number, 'flow' => true],
-                        ...array_map(fn (array $source) => ['label' => ($source[3] ? 'Within range · ' : '').$source[1], 'about' => $source[4] ?: 'orders', 'color' => $source[2], 'value' => fn (array $m) => $m[$source[0]], 'format' => $number, 'flow' => true, 'neutral' => true], $orderSources),
+                        ...array_map(fn (array $source) => ['label' => ($source[3] ? 'of which ' : '').$source[1], 'about' => $source[4] ?: 'orders', 'color' => $source[2], 'value' => fn (array $m) => $m[$source[0]], 'format' => $number, 'flow' => true, 'neutral' => true], $orderSources),
                         ['label' => 'Total sales', 'about' => 'every CRA', 'color' => $sales, 'value' => fn (array $m) => $m['gross'], 'format' => $pesoShort, 'flow' => true],
                         ['label' => 'AOV', 'about' => 'average order', 'color' => $sales, 'value' => fn (array $m) => $m['aov'], 'format' => $peso],
                         ['group' => 'Lost', 'color' => $lost],
@@ -697,7 +736,7 @@
                     $waiting = fn (int|float $count, ?string $url = null) => $count ? ($url ? '<a href="'.e($url).'" style="'.$small.'; '.$link.'">+'.e($number($count)).'</a>' : '<span style="'.$small.'">+'.e($number($count)).'</span>') : '';
                     $ofDue = fn (?float $rate, int|float $base) => e($percent($rate)).'<span style="'.$small.'">of '.e($number($base)).'</span>';
                     // A row per part of Orders, with its share of orders; the average days early goes under Reordered early.
-                    $splitRow = fn (array $source) => [($source[3] ? '· · ' : '· ').$source[1], $source[2], fn (array $m) => e($number($m[$source[0]])).'<span style="'.$small.'">'.e($percent($m['orders'] ? $m[$source[0]] / $m['orders'] : null)).' of orders</span>', e($number($totals[$source[0]])).'<span style="'.$small.'">'.e($percent($totals['orders'] ? $totals[$source[0]] / $totals['orders'] : null)).' of orders</span>', [$source[0], false, true, false, true]];
+                    $splitRow = fn (array $source) => [($source[3] ? '· · of which ' : '· ').$source[1], $source[2], fn (array $m) => e($number($m[$source[0]])).'<span style="'.$small.'">'.e($percent($m['orders'] ? $m[$source[0]] / $m['orders'] : null)).' of orders</span>', e($number($totals[$source[0]])).'<span style="'.$small.'">'.e($percent($totals['orders'] ? $totals[$source[0]] / $totals['orders'] : null)).' of orders</span>', [$source[0], false, true, false, true]];
                     $daysEarlyRow = ['· · Days early (average)', $exclusiveColor, fn (array $m) => e($daysEarly($m['early_days_average'])), e($daysEarly($totals['early_days_average'])), ['early_days_average', false, false, false, true]];
                     $ledgerRows = [
                         ['group' => 'Leads', 'color' => $added],
@@ -709,7 +748,9 @@
                         ['Retained %', $fsd, fn (array $m) => $ofDue($m['retained_rate'], $m['fsd_leads']), $ofDue($totals['retained_rate'], $totals['fsd_leads']), ['retained_rate', true, false]],
                         ['CRD repeat', $crd, fn (array $m) => '<a href="'.e($listUrl('repeat', $m['key'])).'" style="'.$link.'">'.e($number($m['repeat'])).'</a>', e($number($totals['repeat'])), ['repeat', false, true]],
                         ['Repeat %', $crd, fn (array $m) => $ofDue($m['repeat_rate'], $m['crd_leads']), $ofDue($totals['repeat_rate'], $totals['crd_leads']), ['repeat_rate', true, false]],
-                        ['Conversion', $accent, fn (array $m) => $ofDue($m['conversion_rate'], $m['conversion_base']), $ofDue($totals['conversion_rate'], $totals['conversion_base']), ['conversion_rate', true, false]],
+                        ['Not due yet, reordered early', $exclusiveColor, fn (array $m) => e($number($m['early_customers'])), e($number($totals['early_customers'])), ['early_customers', false, true]],
+                        ['Conversion · overall', $accent, fn (array $m) => $ofDue($m['conversion_rate'], $m['conversion_base']), $ofDue($totals['conversion_rate'], $totals['conversion_base']), ['conversion_rate', true, false]],
+                        ['Conversion · leads due only', $accent, fn (array $m) => $ofDue($m['due_conversion_rate'], $m['due_conversion_base']), $ofDue($totals['due_conversion_rate'], $totals['due_conversion_base']), ['due_conversion_rate', true, false]],
                         ['group' => 'Sales', 'color' => $sales],
                         ['Orders', $sales, fn (array $m) => '<a href="'.e($ordersUrl($m['key'])).'" style="'.$link.'">'.e($number($m['orders'])).'</a>', e($number($totals['orders'])), ['orders', false, true]],
                         ...collect($orderSources)->flatMap(fn (array $source) => [$splitRow($source), ...($source[0] === 'orders_early' ? [$daysEarlyRow] : [])])->all(),
@@ -792,7 +833,7 @@
                     @if ($firstMonth)
                         <p style="{{ $note }}"><strong style="color: {{ $text }}">{{ $monthName($lastMonth) }} vs {{ $firstMonth['label'] }}</strong>: the last month picked against the first, as the chips above; a figure that starts later (churn) against its first month, named under the change. Counts in %, rates in points (pts).@if ($isRunning) Counts that build up day by day (new leads, orders, sales, retained, repeat) use {{ $lastMonth['label'] }}'s full-month pace.@endif</p>
                     @endif
-                    <p style="{{ $note }}"><strong style="color: {{ $text }}">New leads</strong>: a customer's first delivery on record, from FSD. <strong style="color: {{ $text }}">Retained / Repeat</strong>: leads due that month with a CRA order within {{ $window }} days of running out; Conversion = both ÷ all leads due. <strong style="color: {{ $text }}">Orders</strong> split by where each came from and add up to the total: by when each came against the customer's est. out-of-stock date: <strong style="color: {{ $text }}">within range</strong> = 0–30 days after (FSD leads, CRD leads, or not a due lead); <strong style="color: {{ $text }}">early</strong> = supply still running, with the average days left; <strong style="color: {{ $text }}">late</strong> = 31+ days after; then bought before with no supply record, and no earlier order on record (records start mid-2025, so some are older customers or used another number). <strong style="color: {{ $text }}">Net</strong>: new leads minus churned. <strong style="color: {{ $text }}">Churn</strong>: churned customers, with the rate of those due.</p>
+                    <p style="{{ $note }}"><strong style="color: {{ $text }}">New leads</strong>: a customer's first delivery on record, from FSD. <strong style="color: {{ $text }}">Retained / Repeat</strong>: leads due that month with a CRA order within {{ $window }} days of running out; <strong style="color: {{ $text }}">Conversion</strong> overall = those plus customers not due yet who reordered early, ÷ the leads due plus those customers (each once a month); leads due only leaves them out. <strong style="color: {{ $text }}">Orders</strong> split by where each came from and add up to the total: by when each came against the customer's est. out-of-stock date: <strong style="color: {{ $text }}">within range</strong> = 0–30 days after (FSD leads, CRD leads, or not a due lead); <strong style="color: {{ $text }}">early</strong> = supply still running, with the average days left; <strong style="color: {{ $text }}">late</strong> = 31+ days after; then bought before with no supply record, and no earlier order on record (records start mid-2025, so some are older customers or used another number). <strong style="color: {{ $text }}">Net</strong>: new leads minus churned. <strong style="color: {{ $text }}">Churn</strong>: churned customers, with the rate of those due.</p>
                     @if ($hasPartial)
                         <p style="{{ $note }}">* Churn is partial before July: tracker leads start in June. The total's rate uses {{ $totals['churn_label'] }} only.</p>
                     @endif
@@ -999,7 +1040,7 @@
                                     <tr style="border-top: 2px solid var(--pb-text)"><th scope="row" style="padding: 9px 0 0; text-align: left; font-weight: 700">Total</th><td style="padding: 9px 0 0; text-align: right; font-weight: 700">{{ $peso($split['total']) }}</td><td style="padding: 9px 0 0; text-align: right; font-weight: 700">100%</td></tr>
                                 </tbody>
                             </table>
-                            <p style="margin: 0; font-size: 12px; line-height: 1.5; {{ $muted }}">Main + Upsell = Total. A TSD product is always Upsell, also bought with no main product. Gross is {{ $peso($topProducts['gross']) }}: upsold add-ons are valued at their Pancake price, and Shecom leaves a TSD add-on out of gross, so the total can be more than gross.</p>
+                            <p style="margin: 0; font-size: 12px; line-height: 1.5; {{ $muted }}">Main + Upsell = Total = gross ({{ $peso($topProducts['gross']) }}), each item at its share of the CRA's Shecom sale. A TSD product the CRA sold is always Upsell, also bought with no main product; an add-on TSD processed (Telesales) is TSD's sale and is left out.</p>
                         </div>
                     </dialog>
                 @endif
@@ -1291,7 +1332,7 @@
                         </div>
                     </div>
                     <p style="margin: 0; font-size: 12px; font-weight: 600; color: var(--pb-soft)">{{ $listed->count() }} {{ Str::plural('product', $listed->count()) }}@if (collect($products)->contains('name', $othersName)) + Others @endif @if ($split['tsd_products']) + TSD Product @endif · the list scrolls</p>
-                    <p style="margin: 0; font-size: 12px; line-height: 1.5; {{ $muted }}">Click a product for its breakdown. The bar compares each product's own sales (main) with the TSD products upsold on its orders, valued at their Pancake price (Shecom leaves TSD add-ons out of gross, so it sits on top of gross). Main % = the product's own sales ÷ main + TSD; TSD % = the TSD upsold ÷ the same, so the two add up to 100%. Other products new to the customer added to its orders are in each breakdown, not in the bars or the ranking. Under Others, the pill is the share of the item's own value that came as an upsell.</p>
+                    <p style="margin: 0; font-size: 12px; line-height: 1.5; {{ $muted }}">Click a product for its breakdown. The bar compares each product's own sales (main) with the TSD products the CRA upsold on its orders, at their share of the CRA's Shecom sale (add-ons TSD processed are TSD's sale, left out). Main % = the product's own sales ÷ main + TSD; TSD % = the TSD upsold ÷ the same, so the two add up to 100%. Other products new to the customer added to its orders are in each breakdown, not in the bars or the ranking. Under Others, the pill is the share of the item's own value that came as an upsell.</p>
                 </div>
                 @php
                     // Side by side by month: the month before the range (for comparison), each month picked, then Overall.
@@ -1841,7 +1882,7 @@
                         'Not reached yet (was For reactivation)' => 'Everyone else due with no order in time, mostly not reached by a CRA yet. Not in the rate.',
                         'FSD retained' => 'An FSD lead due that month (supply ran out, no CRA yet) whose first CRA order came within 30 days of running out. Retained % is out of the FSD leads due.',
                         'CRD repeat' => 'A CRD lead due that month with a CRA order within 30 days of running out. Repeat % is out of the CRD leads due.',
-                        'Conversion' => '(FSD retained + CRD repeat) ÷ all leads due, every month. CRA orders = the Orders figure\'s orders; each order counts for one lead at most (the latest it falls within). Leads from the last 30 days can still order, so recent months can go up.',
+                        'Conversion' => 'Overall = (FSD retained + CRD repeat + customers not due yet who reordered early) ÷ (all leads due + those customers). Not due yet = a delivery\'s supply was still running when they ordered through a CRA; counted once a month, and not again if they were due that month. Leads due only = retained + repeat ÷ leads due. Leads from the last 30 days can still order, so recent months can go up.',
                         'Side by side' => 'Every month picked as a column, each compared with the month before; ★ Best = the strongest month for that figure. Top products and CRAs also show the month before the range.',
                         'Orders split' => 'Each CRA order once, by when it came against the customer\'s est. out-of-stock date (delivered + qty × consumption days − 1). Within range = 0–30 days after: FSD or CRD leads when it falls in a due lead\'s 30 days, else not a due lead (e.g. a page or product not counted, or an FSD lead already handled by a CRA). Early = a delivery\'s supply still running on the order day; days early = days left on it. Late = 31+ days after their last supply ran out. Then bought before with no supply record, and no earlier order on record (no Pancake order or delivery before it; records start mid-2025, so some are older customers or a different number). They add up to Orders.',
                         'Sales' => "Every CRA's gross, as Conversion Breakdown. Shecom's amount per order, Pancake's until synced.",

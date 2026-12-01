@@ -344,7 +344,8 @@ class ProductPerformanceTest extends TestCase
             'product_days' => ['2026-10-05' => [
                 'products' => ['Sinuxyl' => $row(1000, 2), 'Haplunas' => $row(500, 1)],
                 'others' => [],
-                'upsold' => ['Sinuxyl' => ['Lumicare' => ['sales' => 0, 'value' => 500, 'orders' => 1, 'qty' => 1]]],
+                // An upsold item counts at its share of the CRA's Shecom sale, so its sales and value are the same.
+                'upsold' => ['Sinuxyl' => ['Lumicare' => ['sales' => 500, 'value' => 500, 'orders' => 1, 'qty' => 1]]],
             ]],
         ]);
     }

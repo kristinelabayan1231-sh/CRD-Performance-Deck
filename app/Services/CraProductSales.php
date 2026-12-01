@@ -40,7 +40,7 @@ class CraProductSales
         PancakeOrder::crdSales()->whereIn('seller_name', $accounts->keys())
             ->whereIn('conversion_type', [PancakeOrder::BROADCAST, PancakeOrder::SEGMENTATION])
             ->where('ordered_on', '>=', $from->toDateString())->where('ordered_on', '<', $to->addDay()->toDateString())
-            ->get(['seller_name', 'items', 'total_price', 'total_discount', 'shecom_sales', 'ordered_on'])
+            ->get(['seller_name', 'items', 'total_price', 'total_discount', 'shecom_sales', 'shecom_tsd_sales', 'ordered_on'])
             ->each(function (PancakeOrder $order) use ($accounts, &$totals) {
                 $craId = $accounts[$order->seller_name];
 
@@ -57,10 +57,13 @@ class CraProductSales
      * name, with two amounts. An order without items is one Unknown item.
      *
      * sales: its share of the order's gross as Shecom counts it (PancakeOrder::sales()), by qty × its Pancake price
-     * (qty × SRP for an item without one, else by qty). Once Shecom has the order, its sale is only the CRD products'
-     * (it leaves out the child TSD row), so a TSD or unlisted add-on next to a CRD product gets none of it.
-     * value: what the item sold for, as Order Database → Product Report has it: its Pancake price × qty; in an order
-     * saved before item prices were kept, Shecom's sale for the CRD products and the rest of the order for the others.
+     * (qty × SRP for an item without one, else by qty). Shecom's sale is the CRA's own row: an add-on TSD processed
+     * (the order's child row, shecom_tsd_sales above 0) is TSD's sale, so those add-ons are left out of the order's
+     * items; one the CRA sold themselves is inside Shecom's sale and takes its share. On an order synced before the
+     * child rows were saved (shecom_tsd_sales null) a TSD or unlisted add-on next to a CRD product gets none of it.
+     * value: what the item sold for. With Shecom's sale and its child rows known, its share of that sale (the same as
+     * sales); else as Order Database → Product Report has it: its Pancake price × qty, or in an order saved before item
+     * prices were kept, Shecom's sale for the CRD products and the rest of the order for the others.
      *
      * @return Collection<int, array{name: string, listed: bool, qty: int, sales: float, value: float}>
      */
@@ -86,6 +89,22 @@ class CraProductSales
 
         $crd = $items->where('crd', true);
         $addOns = $items->where('crd', false);
+
+        // Shecom's sale and whether TSD processed part of the order are both known: everything follows Shecom's sale.
+        if ($order->shecom_sales !== null && $order->shecom_tsd_sales !== null) {
+            $isTsds = (float) $order->shecom_tsd_sales > 0 && $crd->isNotEmpty() && $addOns->isNotEmpty();
+            $ownItems = ($isTsds ? $crd : $items)->values();
+            $sales = self::spread($ownItems, (float) $order->shecom_sales);
+
+            return $ownItems->map(fn (array $item, int $index) => [
+                'name' => $item['name'],
+                'listed' => $item['listed'],
+                'qty' => $item['qty'],
+                'sales' => $sales[$index],
+                'value' => $sales[$index],
+            ])->values();
+        }
+
         $childLeftOut = $order->shecom_sales !== null && $crd->isNotEmpty() && $addOns->isNotEmpty();
         $sales = $childLeftOut ? self::spread($crd, (float) $order->shecom_sales) : self::spread($items, $order->sales());
         $everyPriced = $items->every(fn (array $item) => $item['price'] !== null);

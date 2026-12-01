@@ -63,6 +63,8 @@ class ShecomProductCostSyncTest extends TestCase
         $this->assertSame(['1100.00', null], $saved['1387809']);
         $this->assertSame(['1100.00', '30.00'], $saved['1397341']);
         $this->assertSame(['1000.00', '30.00'], $saved['1384416']);
+        // The Telesales child's sale is kept apart: 0 when Shecom lists the order without one, unchanged for a removed order.
+        $this->assertSame(['1397406' => '499.00', '1387809' => '500.00', '1397341' => '0.00', '1384416' => null], PancakeOrder::pluck('shecom_tsd_sales', 'pancake_order_id')->all());
     }
 
     public function test_the_sync_keeps_each_cost_from_its_effective_day_and_skips_items_without_one(): void

@@ -137,7 +137,7 @@
                 <tr class="border-t-2 border-ink"><th scope="row" class="pt-2.5 text-left font-bold">Total</th><td class="pt-2.5 text-right font-bold" data-f="total"></td><td class="pt-2.5 text-right font-bold">100%</td></tr>
             </tbody>
         </table>
-        <p class="text-xs leading-relaxed text-muted">Main + Upsell = Total. A TSD product is always Upsell, also bought with no main product. Upsold add-ons are valued at their Pancake price, and Shecom leaves a TSD add-on out of gross, so the total can be more than gross sales.</p>
+        <p class="text-xs leading-relaxed text-muted">Main + Upsell = Total. A TSD product is always Upsell, also bought with no main product. Each item counts at its share of the CRA's Shecom sale, so the total is gross sales. An add-on TSD processed (Telesales) is TSD's sale and is left out.</p>
     </div>
 </dialog>
 

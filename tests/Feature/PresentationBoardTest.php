@@ -22,6 +22,7 @@ use App\Services\PancakePageBackfill;
 use App\Services\PresentationBoard;
 use App\Services\PresentationBoardCras;
 use App\Support\CustomerPrivacy;
+use App\Support\UpsellBreakdown;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
@@ -290,6 +291,36 @@ class PresentationBoardTest extends TestCase
         $this->assertSame(1, $totals['orders_reorder']);
         $this->assertSame(2, $totals['orders_new']);
         $this->assertSame($totals['orders'], array_sum(array_map(fn (string $source) => $totals[$source], array_keys(PresentationBoard::ORDER_SOURCES))));
+
+        // The card lists within range once, naming its parts on one line, so its rows add up to the total shown.
+        app(PresentationBoard::class)->refresh();
+        $this->actingAs($this->supervisor)->get(route('presentation-board.index', ['from' => '2026-01', 'to' => '2026-04']))->assertOk()
+            ->assertSeeInOrder(['Reordered within range', 'Of which: FSD leads 2 · CRD leads 0 · Not a due lead 1', 'Reordered early', 'Total orders', $totals['orders']]);
+    }
+
+    public function test_conversion_adds_customers_not_due_yet_who_reordered_early_once_a_month(): void
+    {
+        // Due Mar 2 (CRD lead), orders Mar 20: converted.
+        $this->delivery('2401', '2026-02-01', LogisticsOrder::TEAM_CRD);
+        $this->craOrder('2401', '2026-03-20');
+        // Supply runs to Apr 3; orders twice in March while not due: one early reorderer.
+        $this->delivery('2402', '2026-03-05', LogisticsOrder::TEAM_CRD);
+        $this->craOrder('2402', '2026-03-12');
+        $this->craOrder('2402', '2026-03-18');
+        // Due Mar 2 and orders a day early: early, but already on March's due list.
+        $this->delivery('2403', '2026-02-01', LogisticsOrder::TEAM_CRD);
+        $this->craOrder('2403', '2026-03-01');
+
+        $march = $this->month($this->snapshot(), '2026-03');
+
+        $this->assertSame(3, $march['orders_early']);
+        $this->assertSame(1, $march['early_customers']);
+        $this->assertSame(2, $march['crd_leads']);
+        $this->assertSame(1, $march['repeat']);
+        $this->assertSame(0.5, $march['due_conversion_rate']);
+        $this->assertSame(2, $march['conversion_customers']);
+        $this->assertSame(3, $march['conversion_base']);
+        $this->assertEqualsWithDelta(2 / 3, $march['conversion_rate'], 1e-9);
     }
 
     public function test_a_lead_still_within_its_30_days_is_counted_as_open(): void
@@ -445,6 +476,34 @@ class PresentationBoardTest extends TestCase
         $this->assertEquals(800, $products['Haplunas']['upsell_value']);
         $this->assertEquals(['Haplunas' => 800, 'Garlic Oil' => 600], array_column($products['Sinuxyl']['upsold'], 'value', 'name'));
         $this->assertEquals(1400, $products['Sinuxyl']['upsold_value']);
+    }
+
+    public function test_an_add_on_tsd_processed_is_left_out_and_one_the_cra_sold_takes_its_share_so_the_breakdown_is_gross(): void
+    {
+        Product::create(['name' => 'Haplunas', 'keywords' => 'Haplunas', 'consumption_days' => 30, 'srp' => 500, 'is_tsd' => true]);
+        $this->order('0986', '2026-07-10', ['Sinuxyl' => 1]);
+        $priced = fn (string $id, string $day, int $haplunas, float $shecom, float $tsd) => PancakeOrder::create([
+            'pancake_order_id' => $id, 'ordered_on' => $day, 'seller_name' => self::CRD_SELLER, 'phone_key' => '0986', 'status' => 3,
+            'total_price' => 1000 + $haplunas, 'conversion_type' => PancakeOrder::SEGMENTATION,
+            'items' => [['name' => 'Sinuxyl', 'qty' => 1, 'price' => 1000], ['name' => 'Haplunas', 'qty' => 1, 'price' => $haplunas]],
+        ])->forceFill(['shecom_sales' => $shecom, 'shecom_tsd_sales' => $tsd])->save();
+        // Telesales processed the Haplunas (Shecom's child row): TSD's sale, not the CRA's.
+        $priced('TSDS', '2026-08-05', 800, 1000, 800);
+        // The CRA sold the Haplunas: Shecom's 1,500 includes it, split by Pancake's prices.
+        $priced('CRAS', '2026-08-03', 500, 1500, 0);
+
+        $range = app(PresentationBoard::class)->range($this->snapshot(), '2026-08', '2026-08', 'monthly');
+        $products = array_column($range['products'], null, 'name');
+        $split = UpsellBreakdown::totals($range, ['Haplunas']);
+
+        $this->assertEquals(2000, $products['Sinuxyl']['sales']);
+        $this->assertEquals(500, $products['Haplunas']['sales']);
+        $this->assertSame(1, $products['Haplunas']['orders']);
+        $this->assertEquals(['Haplunas' => 500], array_column($products['Sinuxyl']['upsold'], 'value', 'name'));
+        $this->assertEquals(2500, $range['totals']['gross']);
+        $this->assertEquals(2000, $split['main']);
+        $this->assertEquals(500, $split['upsell']);
+        $this->assertEquals($range['totals']['gross'], $split['total']);
     }
 
     public function test_top_products_shows_its_own_dates_and_rejects_a_backwards_range(): void

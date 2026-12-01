@@ -23,7 +23,8 @@ use Illuminate\Support\Facades\DB;
  * order, no lead assigned). In both in one month, they count under CRD. Orders whose page isn't known yet are kept apart
  * as waiting until PancakePageBackfill finishes their month. Acquired leads (added) = a customer's first delivery ever, from FSD.
  * Retained (FSD) and Repeat (CRD) = those leads with a CRA order (the Orders figure's orders) 0–30 days after their
- * out-of-stock date, on the lead's day; Conversion = both ÷ both leads. Each CRA order goes to one place (ORDER_SOURCES),
+ * out-of-stock date, on the lead's day; Conversion = those plus customers not due yet who reordered early (once a month)
+ * ÷ the leads due plus those customers; due_conversion_ = leads due only. Each CRA order goes to one place (ORDER_SOURCES),
  * so they add up to Orders. Within range = 0–30 days after an est. out-of-stock date: the latest FSD or CRD lead's, else
  * any delivery's (not a due lead, e.g. a page not counted). Else early = a delivery's supply still running on the order
  * day (early_days = days left on it); else late = 31+ days after their last supply ran out; else bought before without a
@@ -85,7 +86,7 @@ class PresentationBoard
     private const SUMMED = [
         'fsd_leads', 'crd_leads', 'fsd_waiting', 'crd_waiting', 'added', 'added_waiting',
         'fsd_due', 'fsd_lost', 'fsd_reactivation', 'crd_due', 'crd_lost', 'crd_reactivation', 'all_due', 'all_lost', 'all_reactivation',
-        'retained', 'repeat', 'fsd_open', 'crd_open', 'orders_fsd', 'orders_crd', 'orders_within', 'orders_early', 'early_days', 'orders_late', 'orders_reorder', 'orders_new', 'gross', 'shecom_gross', 'orders', 'upsell_value', 'upsell_orders',
+        'retained', 'repeat', 'fsd_open', 'crd_open', 'orders_fsd', 'orders_crd', 'orders_within', 'orders_early', 'early_days', 'early_customers', 'orders_late', 'orders_reorder', 'orders_new', 'gross', 'shecom_gross', 'orders', 'upsell_value', 'upsell_orders',
         'sc_gross', 'sc_orders', 'bc_gross', 'bc_orders', 'untagged_gross', 'untagged_orders',
     ];
 
@@ -296,7 +297,7 @@ class PresentationBoard
         $days = collect($snapshot['days'])->filter(fn (array $day, string $date) => $date >= $from && $date <= $to);
         $gross = (float) $days->sum('gross');
         $row = fn (array $figures, string $name) => [
-            'value' => $figures['sales'], 'upsell_value' => 0.0, 'upsell_orders' => 0, 'upsell_qty' => 0, ...$figures,
+            'value' => $figures['sales'], 'upsell_value' => 0.0, 'upsell_sales' => 0.0, 'upsell_orders' => 0, 'upsell_qty' => 0, ...$figures,
             'name' => $name, 'share' => $gross ? $figures['sales'] / $gross : 0.0,
         ];
 
@@ -356,9 +357,13 @@ class PresentationBoard
             'repeat_base' => $sums['crd_leads'],
             'retained_rate' => self::rate($sums['retained'], $sums['fsd_leads']),
             'repeat_rate' => self::rate($sums['repeat'], $sums['crd_leads']),
-            'conversion_customers' => $sums['retained'] + $sums['repeat'],
-            'conversion_base' => $sums['fsd_leads'] + $sums['crd_leads'],
-            'conversion_rate' => self::rate($sums['retained'] + $sums['repeat'], $sums['fsd_leads'] + $sums['crd_leads']),
+            // Overall conversion also counts customers not due yet who reordered early, on both sides; due_ is leads due only.
+            'due_conversion_customers' => $sums['retained'] + $sums['repeat'],
+            'due_conversion_base' => $sums['fsd_leads'] + $sums['crd_leads'],
+            'due_conversion_rate' => self::rate($sums['retained'] + $sums['repeat'], $sums['fsd_leads'] + $sums['crd_leads']),
+            'conversion_customers' => $sums['retained'] + $sums['repeat'] + $sums['early_customers'],
+            'conversion_base' => $sums['fsd_leads'] + $sums['crd_leads'] + $sums['early_customers'],
+            'conversion_rate' => self::rate($sums['retained'] + $sums['repeat'] + $sums['early_customers'], $sums['fsd_leads'] + $sums['crd_leads'] + $sums['early_customers']),
             'aov' => $sums['orders'] ? $sums['gross'] / $sums['orders'] : null,
             'early_days_average' => $sums['orders_early'] ? $sums['early_days'] / $sums['orders_early'] : null,
             'orders_in_range' => $sums['orders_fsd'] + $sums['orders_crd'] + $sums['orders_within'],
@@ -498,7 +503,7 @@ class PresentationBoard
                 'kind' => 'conversion',
                 'title' => 'Conversion',
                 'value' => $percent($top['conversion_rate']),
-                'line' => 'of leads due in '.$top['label'].' ordered through a CRA within '.self::ORDER_WINDOW_DAYS.' days'.($isLatest ? ', the highest so far.' : '.'),
+                'line' => 'of leads due in '.$top['label'].' and customers who reordered early ordered through a CRA'.($isLatest ? ', the highest so far.' : '.'),
                 'change' => $isLatest ? '▲ Best month so far' : null,
             ];
         }
@@ -622,6 +627,8 @@ class PresentationBoard
 
             // Each CRA order goes to one place: the latest lead whose 30 days it falls in, which then counts as ordered.
             $ordered = [];
+            // Early reorderers join Conversion once per customer per month, unless they are on that month's due list already.
+            $earlyCounted = [];
             foreach ($orders as $customer => $customerOrders) {
                 foreach ($customerOrders as [$day, $orderId, $boughtBefore]) {
                     $match = null;
@@ -651,6 +658,12 @@ class PresentationBoard
                         } elseif ($runsOutOn !== null) {
                             $source = 'orders_early';
                             $days[$day]['early_days'] += (int) round((strtotime($runsOutOn) - strtotime($day)) / 86400);
+                            $month = substr($day, 0, 7);
+                            $isDueThisMonth = collect($listedLeads[$customer] ?? [])->contains(fn (array $lead) => str_starts_with($lead[0], $month));
+                            if (! $isDueThisMonth && ! isset($earlyCounted[$customer][$month])) {
+                                $earlyCounted[$customer][$month] = true;
+                                $days[$day]['early_customers']++;
+                            }
                         } elseif ($ranOutOn !== null) {
                             $source = 'orders_late';
                         } else {
@@ -978,7 +991,8 @@ class PresentationBoard
 
     /**
      * Add an item to a product's figures: its share of gross (sales), what it sold for (value), qty and orders (an order
-     * once per row, by $seenKey), and its value, qty and orders again under upsell_ when it was an upsell. Qty and orders
+     * once per row, by $seenKey), and its value, qty and orders again under upsell_ when it was an upsell, with its
+     * share of gross as upsell_sales. Qty and orders
      * count confirmed orders only, as the sales card does.
      *
      * @param  array<string, int|float>|null  $row
@@ -989,6 +1003,9 @@ class PresentationBoard
     {
         $row ??= ['sales' => 0.0, 'value' => 0.0, 'orders' => 0, 'qty' => 0];
         $row['sales'] += $item['sales'];
+        if ($upsell) {
+            $row['upsell_sales'] = ($row['upsell_sales'] ?? 0.0) + $item['sales'];
+        }
 
         foreach ($upsell ? ['', 'upsell_'] : [''] as $prefix) {
             $row[$prefix.'value'] = ($row[$prefix.'value'] ?? 0.0) + $item['value'];
