@@ -14,7 +14,7 @@
     <div class="space-y-4" data-cvr-tracker data-canceled-bc="{{ $s['canceled']['bc_amount'] ?? 0 }}" data-canceled-sc="{{ $s['canceled']['sc_amount'] ?? 0 }}" data-day-url="{{ route('cvr-tracker.days.update') }}" data-date="{{ $day->toDateString() }}" data-cra="{{ $cra?->id }}"
          data-empty-classes="{{ CvrOrderEntry::UNSET_CLASSES }}">
         <header class="flex flex-wrap items-center justify-between gap-4">
-            <h1 class="text-xl font-semibold">CVR Tracker <span class="text-sm font-normal text-muted">· Reorders each CRA converted</span></h1>
+            <h1 class="text-xl font-semibold">CVR Tracker <span class="page-sub text-sm font-normal text-muted">Reorders each CRA converted</span></h1>
 
             <div class="flex flex-wrap items-center gap-3">
                 @if ($day->isSameDay($today))

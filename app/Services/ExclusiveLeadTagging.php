@@ -19,7 +19,8 @@ use Illuminate\Support\Str;
 use RuntimeException;
 
 /**
- * The POS order tag CRD - ANNA (EXCLUSIVE LEADS) (exclusive_leads.order_tag) and the exclusive CRA's leads go together:
+ * Each exclusive CRA's own POS order tag (Settings, users.exclusive_tag_id; Anna's is CRD - ANNA (EXCLUSIVE LEADS)) and
+ * that CRA's leads go together:
  *
  * - Every lead of her month (on her lists or held for her days ahead) gets the tag on its order (tagNext).
  * - A supervisor who tags an open lead's order in POS gives it to her (newlyTagged → ExclusiveLeads::addTagged).
@@ -28,7 +29,7 @@ use RuntimeException;
  * - A lead that leaves her another way (the rules, a supervisor's reassignment) has the tag taken off (untagLeft).
  *
  * The leads whose tag it looks after are in exclusive_lead_tags. Changes made in POS reach the website with the Pancake
- * tag sync (pancake:sync --tags / --new, every few minutes). The tag belongs to the first CRA made exclusive (Anna).
+ * tag sync (pancake:sync --tags / --new, every few minutes). A CRA with no tag set is left alone.
  */
 class ExclusiveLeadTagging
 {
@@ -45,13 +46,43 @@ class ExclusiveLeadTagging
 
     public function __construct(private ExclusiveLeads $exclusive, private PancakeClient $pancake) {}
 
-    public static function tagId(): int
+    /**
+     * The CRA's own exclusive POS tag id (0 when none is set: no order carries it).
+     */
+    public static function tagIdFor(User $cra): int
     {
-        return (int) config('exclusive_leads.order_tag.id');
+        return (int) $cra->exclusive_tag_id;
     }
 
     /**
-     * The CRA the tag gives leads to: the first CRA made exclusive who still is on $day.
+     * The exclusive CRAs on $day whose POS tag is set: the tag sync looks after each one's leads.
+     *
+     * @return Collection<int, User>
+     */
+    public function taggedCras(CarbonImmutable $day): Collection
+    {
+        return $this->exclusive->cras()
+            ->filter(fn (User $cra) => $cra->isExclusiveOn($day) && self::tagIdFor($cra) > 0)
+            ->values();
+    }
+
+    /**
+     * The exclusive CRA a lead belongs to: the one it is assigned to, or the one holding it for their days ahead.
+     */
+    public function craOf(Lead $lead): ?User
+    {
+        $cra = $lead->assignee;
+        if ($cra !== null && $cra->isOnExclusiveTracker()) {
+            return $cra;
+        }
+
+        $holder = ExclusiveReservedLead::where('lead_id', $lead->id)->value('user_id');
+
+        return $holder ? User::find($holder) : null;
+    }
+
+    /**
+     * The first CRA made exclusive who still is on $day (Anna): the leads:undo-tagged-pulls clean-up of her tag.
      */
     public function owner(CarbonImmutable $day): ?User
     {
@@ -77,7 +108,11 @@ class ExclusiveLeadTagging
      */
     public function newlyTagged(User $cra, CarbonImmutable $day): Collection
     {
-        $leads = PancakeOrder::whereJsonContains('tags', self::tagId())->distinct()->pluck('pancake_order_id')
+        if (self::tagIdFor($cra) === 0) {
+            return collect();
+        }
+
+        $leads = PancakeOrder::whereJsonContains('tags', self::tagIdFor($cra))->distinct()->pluck('pancake_order_id')
             ->chunk(self::CHUNK)
             ->flatMap(fn (Collection $numbers) => Lead::whereIn('order_id', $numbers->values()->all())
                 ->where(fn (Builder $q) => $q->whereNull('assigned_to')->orWhere('assigned_to', '!=', $cra->id))
@@ -109,17 +144,18 @@ class ExclusiveLeadTagging
     public function takenOffInPos(User $cra): Collection
     {
         $found = collect();
+        $tagId = self::tagIdFor($cra);
 
         ExclusiveLeadTag::where('user_id', $cra->id)->whereNotNull('tagged_at')->where('tagged_at', '<', now()->subMinutes(self::SETTLE_MINUTES))
-            ->orderBy('id')->chunkById(self::CHUNK, function (Collection $rows) use ($cra, &$found) {
+            ->orderBy('id')->chunkById(self::CHUNK, function (Collection $rows) use ($cra, $tagId, &$found) {
                 $leads = $this->hers($cra, Lead::whereIn('id', $rows->pluck('lead_id')->all()))->get();
                 $orders = PancakeOrder::whereIn('pancake_order_id', $leads->map(fn (Lead $lead) => self::orderNumber($lead))->unique()->values()->all())
                     ->get(['pancake_order_id', 'tags'])->keyBy('pancake_order_id');
 
-                $found = $found->concat($leads->filter(function (Lead $lead) use ($orders) {
+                $found = $found->concat($leads->filter(function (Lead $lead) use ($orders, $tagId) {
                     $order = $orders[self::orderNumber($lead)] ?? null;
 
-                    return $order !== null && ! in_array(self::tagId(), array_map('intval', $order->tags ?? []), true);
+                    return $order !== null && ! in_array($tagId, array_map('intval', $order->tags ?? []), true);
                 }));
             });
 
@@ -139,15 +175,16 @@ class ExclusiveLeadTagging
         }
 
         // Only what Pancake itself shows: a sync that read an order before the tag went on may have saved it without.
+        $tagId = self::tagIdFor($cra);
         $live = collect($this->pancake->ordersByNumber($leads->map(fn (Lead $lead) => self::orderNumber($lead))->unique()->values()->all()))
             ->keyBy(fn (array $order) => (string) ($order['display_id'] ?? ''))
             ->map(fn (array $order) => collect($order['tags'] ?? [])->map(fn ($tag) => (int) (is_array($tag) ? ($tag['id'] ?? 0) : $tag))->filter()->values()->all());
         foreach ($live as $number => $tags) {
-            if (in_array(self::tagId(), $tags, true)) {
+            if (in_array($tagId, $tags, true)) {
                 $this->saveTags((string) $number, $tags);
             }
         }
-        $leads = $leads->filter(fn (Lead $lead) => $live->has(self::orderNumber($lead)) && ! in_array(self::tagId(), $live[self::orderNumber($lead)], true))->values();
+        $leads = $leads->filter(fn (Lead $lead) => $live->has(self::orderNumber($lead)) && ! in_array($tagId, $live[self::orderNumber($lead)], true))->values();
         $this->forgetOldTags($leads->map(fn (Lead $lead) => self::orderNumber($lead))->all());
 
         $open = Lead::whereIn('id', $leads->pluck('id')->all())->unprocessed()->notConverted()->pluck('id')->flip();
@@ -185,10 +222,14 @@ class ExclusiveLeadTagging
     public function tagNext(User $cra, int $limit): array
     {
         $done = ['already' => 0, 'tagged' => 0, 'failed' => 0];
+        $tagId = self::tagIdFor($cra);
+        if ($tagId === 0) {
+            return $done;
+        }
 
-        $this->untaggedLeads($cra)->chunkById(self::CHUNK, function (Collection $leads) use ($cra, &$done) {
+        $this->untaggedLeads($cra)->chunkById(self::CHUNK, function (Collection $leads) use ($cra, $tagId, &$done) {
             $tagged = PancakeOrder::whereIn('pancake_order_id', $leads->map(fn (Lead $lead) => self::orderNumber($lead))->unique()->values()->all())
-                ->whereJsonContains('tags', self::tagId())->pluck('pancake_order_id')->flip();
+                ->whereJsonContains('tags', $tagId)->pluck('pancake_order_id')->flip();
 
             foreach ($leads->filter(fn (Lead $lead) => isset($tagged[self::orderNumber($lead)])) as $lead) {
                 $this->note($cra, $lead, ['tagged_at' => now(), 'failed_at' => null, 'last_error' => null]);
@@ -200,7 +241,7 @@ class ExclusiveLeadTagging
             $orderNumber = self::orderNumber($lead);
 
             try {
-                $tags = $this->pancake->addOrderTag($orderNumber, self::tagId());
+                $tags = $this->pancake->addOrderTag($orderNumber, $tagId);
             } catch (RuntimeException $e) {
                 Log::warning('Exclusive tag not added', ['lead_id' => $lead->id, 'order' => $orderNumber, 'message' => $e->getMessage()]);
                 $this->note($cra, $lead, ['tagged_at' => null, 'failed_at' => now(), 'last_error' => Str::limit($e->getMessage(), 490)]);
@@ -226,6 +267,7 @@ class ExclusiveLeadTagging
     public function untagLeft(User $cra, int $limit): array
     {
         $done = ['untagged' => 0, 'cleared' => 0, 'failed' => 0];
+        $tagId = self::tagIdFor($cra);
         $rows = ExclusiveLeadTag::where('user_id', $cra->id)
             ->whereNotIn('lead_id', $this->hers($cra, Lead::query())->select('id'))
             ->where(fn (Builder $q) => $q->whereNull('failed_at')->orWhere('failed_at', '<', now()->subHours(self::RETRY_HOURS)))
@@ -234,7 +276,7 @@ class ExclusiveLeadTagging
         foreach ($rows as $row) {
             $orderNumber = $row->lead ? self::orderNumber($row->lead) : null;
             $hasTag = $orderNumber !== null && $row->tagged_at !== null
-                && PancakeOrder::where('pancake_order_id', $orderNumber)->whereJsonContains('tags', self::tagId())->exists();
+                && $tagId > 0 && PancakeOrder::where('pancake_order_id', $orderNumber)->whereJsonContains('tags', $tagId)->exists();
 
             if (! $hasTag) {
                 $row->delete();
@@ -247,7 +289,7 @@ class ExclusiveLeadTagging
             }
 
             try {
-                $tags = $this->pancake->removeOrderTag($orderNumber, self::tagId());
+                $tags = $this->pancake->removeOrderTag($orderNumber, $tagId);
             } catch (RuntimeException $e) {
                 Log::warning('Exclusive tag not removed', ['lead_id' => $row->lead_id, 'order' => $orderNumber, 'message' => $e->getMessage()]);
                 $row->update(['failed_at' => now(), 'last_error' => Str::limit($e->getMessage(), 490)]);
@@ -283,7 +325,7 @@ class ExclusiveLeadTagging
         }
 
         $orderNumber = self::orderNumber($lead);
-        $tags = $this->pancake->removeOrderTag($orderNumber, self::tagId());
+        $tags = $this->pancake->removeOrderTag($orderNumber, self::tagIdFor($cra));
         Log::info('Exclusive lead taken off on the website', ['lead_id' => $lead->id, 'order' => $orderNumber, 'user_id' => $by->id, 'tags_before' => $tags['before'], 'tags_after' => $tags['after']]);
         $this->saveTags($orderNumber, $tags['after']);
         $this->forgetOldTags([$orderNumber]);
@@ -300,11 +342,26 @@ class ExclusiveLeadTagging
     public function sentBackStillTagged(User $cra): Collection
     {
         return Lead::whereIn('order_id', ExclusiveOldTag::select('pancake_order_id'))
-            ->whereIn('order_id', PancakeOrder::whereJsonContains('tags', self::tagId())->select('pancake_order_id'))
+            ->whereIn('order_id', PancakeOrder::whereJsonContains('tags', self::tagIdFor($cra))->select('pancake_order_id'))
             ->where(fn (Builder $q) => $q->whereNull('assigned_to')->orWhere('assigned_to', '!=', $cra->id))
             ->whereNotIn('id', ExclusiveReservedLead::where('user_id', $cra->id)->select('lead_id'))
             ->withoutPosSales()->unprocessed()->whereNull('contact_time')
             ->orderBy('id')->get();
+    }
+
+    /**
+     * Swap one CRA's tag on a POS order for another's (each write read back to confirm), and save the order's tags.
+     *
+     * @throws RuntimeException when Pancake refuses either write
+     */
+    public function swapTag(string $orderNumber, int $fromTagId, int $toTagId): void
+    {
+        $removed = $this->pancake->removeOrderTag($orderNumber, $fromTagId);
+        $added = in_array($toTagId, $removed['after'], true) ? $removed : $this->pancake->addOrderTag($orderNumber, $toTagId);
+
+        Log::info('Exclusive tag swapped back', ['order' => $orderNumber, 'from_tag' => $fromTagId, 'to_tag' => $toTagId, 'tags_after' => $added['after']]);
+        $this->saveTags($orderNumber, $added['after']);
+        $this->forgetOldTags([$orderNumber]);
     }
 
     /**
@@ -313,7 +370,7 @@ class ExclusiveLeadTagging
      * @param  Collection<int, Lead>  $leads
      * @return array{untagged: int, failed: list<string>}
      */
-    public function untag(Collection $leads): array
+    public function untag(User $cra, Collection $leads): array
     {
         $done = ['untagged' => 0, 'failed' => []];
 
@@ -321,7 +378,7 @@ class ExclusiveLeadTagging
             $orderNumber = self::orderNumber($lead);
 
             try {
-                $tags = $this->pancake->removeOrderTag($orderNumber, self::tagId());
+                $tags = $this->pancake->removeOrderTag($orderNumber, self::tagIdFor($cra));
             } catch (RuntimeException $e) {
                 Log::warning('Exclusive tag not removed', ['lead_id' => $lead->id, 'order' => $orderNumber, 'message' => $e->getMessage()]);
                 $done['failed'][] = "#{$orderNumber}: {$e->getMessage()}";

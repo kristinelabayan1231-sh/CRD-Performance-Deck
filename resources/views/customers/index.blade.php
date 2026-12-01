@@ -7,12 +7,11 @@
 
 <x-layouts.app title="Customer Database">
     <div class="space-y-4">
-        @include('customers._tabs')
-
         <header class="flex flex-wrap items-center justify-between gap-4">
-            <h1 class="text-xl font-semibold">Customer Database <span class="text-sm font-normal text-muted">· {{ $range['label'] }}</span></h1>
+            <h1 class="text-xl font-semibold">Customer Database <span class="page-sub text-sm font-normal text-muted">{{ $range['label'] }}</span></h1>
             <span class="text-xs text-muted">Updated {{ $fetchedAt ? $fetchedAt->timezone(config('segmentation.timezone'))->format('M j, g:i A') : 'never' }}</span>
         </header>
+        @include('customers._tabs')
 
         @if ($history['checked'] < $history['total'])
             <p role="status" class="text-xs text-muted" title="Until a customer's older orders are checked, they may show as Retained instead of Repeat.">

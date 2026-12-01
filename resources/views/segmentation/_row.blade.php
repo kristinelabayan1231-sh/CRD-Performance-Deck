@@ -6,18 +6,54 @@
      of the customer's latest order (segmentation.js) for leads this user can edit.
      Clicking the row opens the customer's Pancake chat and the Spiels panel (spiels.js). --}}
 {{-- View only (a CRA on another CRA's Exclusive Lead Tracker): no chat on click, and right-click offers Copy mobile number only. --}}
-{{-- A High AOV / VIP customer's row looks like theirs in Customer Database: VIP gold, High AOV purple, with its pill --}}
+{{-- A High AOV / VIP customer gets a crown (VIP) or a gem (High AOV) by their name --}}
 @php($isVip = (bool) ($highValue['vip'] ?? false))
 @php($isHighAov = ! $isVip && ($highValue['high_aov'] ?? false))
-<tr @class(['align-middle', 'cursor-pointer' => ! $readOnly, 'bg-[#fbf3e0] hover:bg-[#f7ebcd]' => $isVip, 'bg-brand-50/60 hover:bg-brand-50' => $isHighAov, 'hover:bg-canvas/30' => ! $isVip && ! $isHighAov])
+{{-- A reply to answer (YES or another reply) tints the row gold; the row open in the customer panel is a deeper gold (spiels.js) --}}
+@php($toAnswer = in_array(($smsBadge ?? null)['state'] ?? null, ['yes', 'replied'], true))
+<tr @class(['align-middle', 'cursor-pointer' => ! $readOnly, 'bg-[#fff8e1] [&>td.sticky]:bg-[#fff8e1]' => $toAnswer, 'hover:bg-canvas/60' => ! $toAnswer])
+    data-sms-state="{{ ($smsBadge ?? null)['state'] ?? 'none' }}" @if ($toAnswer) data-to-answer @endif
     @if ($readOnly) data-copy-row data-phone="{{ $lead->phone_number }}"
-    @else data-spiel-row data-chat-url="{{ route('segmentation.chat', $lead) }}"
-        data-spiel-customer="{{ $lead->customer_name }}" data-spiel-product="{{ $lead->product_name }}" data-spiel-qty="{{ $lead->qty }}"
+    @else data-spiel-row data-chat-url="{{ route('segmentation.chat', $lead) }}" data-orders-url="{{ route('segmentation.orders', $lead) }}"
+        @if (($smsBadge ?? null) && (auth()->user()->can('sms_reminders.view_all') || $smsBadge['cra_id'] === auth()->id())) data-sms-chat="{{ route('sms-reminders.conversations.chat', $smsBadge['phone_key']) }}" @endif
+        data-spiel-customer="{{ $lead->customer_name }}" data-spiel-product="{{ $lead->product_name }}" data-spiel-qty="{{ $lead->qty }}" data-spiel-cra="{{ $lead->assignee?->displayName() }}"
         data-spiel-phone="{{ $lead->phone_number }}" data-spiel-oos="{{ $lead->est_out_of_stock_date->format('M j') }}" @endif
     @if ($canEdit) data-lead-row data-update-url="{{ route('segmentation.update', $lead) }}" data-customer="{{ $lead->customer_name }}"
         data-phone="{{ $lead->phone_number }}" data-mark="{{ $lead->isProcessed() ? 'unprocessed' : 'processed' }}" data-clears="{{ $lead->unmarkClears() }}"
         @unless ($lead->isProcessed()) data-handover-url="{{ route('segmentation.handover.show', $lead) }}" @endunless @endif>
-    <td data-col="customer_name" @class(['group sticky left-0 z-10 px-4 py-3 font-medium whitespace-nowrap', 'bg-[#fbf3e0]' => $isVip, 'bg-brand-50' => $isHighAov, 'bg-white' => ! $isVip && ! $isHighAov]) data-note-cell
+    @can('sms_reminders.view')
+        {{-- Text: the tick that puts the customer in today's texts --}}
+        <td data-col="sms" class="sticky left-0 z-10 w-12 min-w-12 bg-white py-3 pr-1 pl-4">
+                @php($tickBadge = $smsBadge ?? null)
+                @if ($tickBadge && ! $readOnly && (auth()->user()->can('sms_reminders.view_all') || $tickBadge['cra_id'] === auth()->id()))
+                    @if ($tickBadge['state'] === 'stop')
+                        {{-- Replied STOP: unticked; ticking (after a confirm) lets them be texted again --}}
+                        <form method="POST" action="{{ route('sms-reminders.conversations.allow', $tickBadge['phone_key']) }}" class="flex">
+                            @csrf
+                            <input type="checkbox" data-sms-allow="{{ $lead->customer_name }}" aria-label="Text {{ $lead->customer_name }} again" title="Asked not to be texted: tick to text them again"
+                                   class="size-4.5 cursor-pointer rounded accent-brand-600">
+                        </form>
+                    @elseif (! $tickBadge['changeable'] && $tickBadge['ticked'])
+                        {{-- Already texted: nothing to tick --}}
+                        <span title="{{ $tickBadge['label'] }}" class="grid size-4.5 place-items-center text-muted">
+                            <svg class="size-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="m5 13 4 4L19 7"/></svg>
+                            <span class="sr-only">{{ $tickBadge['label'] }}</span>
+                        </span>
+                    @else
+                        <form method="POST" action="{{ route('sms-reminders.update', $tickBadge['reminder_id']) }}" class="flex">
+                            @csrf @method('PATCH')
+                            <input type="hidden" name="include" value="{{ $tickBadge['ticked'] ? 0 : 1 }}">
+                            <input type="checkbox" @checked($tickBadge['ticked']) @disabled(! $tickBadge['changeable']) onchange="this.form.submit()"
+                                   aria-label="Text {{ $lead->customer_name }} today" title="{{ $tickBadge['changeable'] ? ($tickBadge['ticked'] ? 'In today\'s texts: untick to leave them out (they stay on the call list)' : 'Left out: tick to text them') : 'Already texted' }}"
+                                   class="size-4.5 cursor-pointer rounded accent-brand-600 disabled:cursor-not-allowed disabled:opacity-40">
+                        </form>
+                    @endif
+                @else
+                    <span class="inline-block size-4.5" aria-hidden="true"></span>
+                @endif
+        </td>
+    @endcan
+    <td data-col="customer_name" @class(['group sticky z-10 bg-white px-4 py-3 font-semibold whitespace-nowrap shadow-[6px_0_8px_-8px_rgb(22_19_31/0.25)]', 'left-12' => auth()->user()->can('sms_reminders.view'), 'left-0' => ! auth()->user()->can('sms_reminders.view')]) data-note-cell
         data-note-url="{{ route('segmentation.update', $lead) }}" data-customer="{{ $lead->customer_name }}">
         {{-- Sheets-style note marker in the top-right corner --}}
         <span data-note-indicator @if (! $lead->notes) hidden @endif aria-label="Has a note"
@@ -27,16 +63,27 @@
                 <input type="checkbox" value="{{ $lead->id }}" data-backlog-select data-from="{{ $lead->assigned_to }}" data-from-name="{{ $lead->assignee?->displayName() }}"
                        aria-label="Select {{ $lead->customer_name }} for transfer" class="size-4 accent-brand-500">
             @endif
+            {{-- Initials, with a dot when there's a reply to answer --}}
+            @php($initials = collect(preg_split('/\s+/', trim((string) $lead->customer_name)))->filter()->take(2)->map(fn ($word) => mb_strtoupper(mb_substr($word, 0, 1)))->implode(''))
+            <span aria-hidden="true" class="relative grid size-7 shrink-0 place-items-center rounded-full bg-brand-50 text-[0.625rem] font-bold text-ink ring-1 ring-brand-200">
+                {{ $initials ?: '?' }}
+                @if ($toAnswer)
+                    <i class="absolute -top-0.5 -right-0.5 size-2.5 rounded-full border-2 border-white bg-coral"></i>
+                @endif
+            </span>
             {{ $lead->customer_name }}
-            {{-- Same pills as Customer Database → High AOV CVR & VIP; a VIP shows only VIP --}}
+            {{-- VIP (crown) or High AOV (gem), as in Customer Database → High AOV CVR & VIP; a VIP shows only VIP --}}
             @if ($isVip)
-                <span class="inline-flex items-center gap-1 rounded-full bg-[#1a1814] px-2 py-0.5 text-[0.6875rem] font-bold tracking-wide whitespace-nowrap text-[#f3dca3]"
-                      title="VIP in {{ implode(', ', $highValue['vip_products']) }}"><svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor" class="size-3 text-[#c9a24a]"><path d="M3 18h18l-1.5-10-5 4L12 5l-2.5 7-5-4z"/></svg>VIP</span>
+                <span role="img" aria-label="VIP" title="VIP in {{ implode(', ', $highValue['vip_products']) }}" class="grid size-6 shrink-0 place-items-center rounded-full bg-brand-600 text-brand-500">
+                    <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor" class="size-3.5"><path d="M3 18h18l-1.5-10-5 4L12 5l-2.5 7-5-4z"/></svg>
+                </span>
             @elseif ($isHighAov)
-                <span class="rounded-full bg-brand-100 px-2 py-0.5 text-[0.6875rem] font-bold tracking-wide whitespace-nowrap text-brand-700">HIGH AOV</span>
+                <span role="img" aria-label="High AOV" title="High AOV" class="grid size-6 shrink-0 place-items-center rounded-full bg-brand-100 text-[#a37800]">
+                    <svg aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linejoin="round" class="size-3.5"><path d="M6 3h12l4 6-10 12L2 9zM2 9h20M12 21 8 9l4-6 4 6z"/></svg>
+                </span>
             @endif
-            {{-- Its SMS Reminders text: to be texted, texted (no reply yet), replied YES or STOP --}}
-            @if ($smsBadge ?? null)
+            {{-- Its SMS Reminders text (users with SMS Reminders see it in the SMS column instead) --}}
+            @if (($smsBadge ?? null) && ! auth()->user()->can('sms_reminders.view'))
                 <span title="{{ $smsBadge['title'] }}" class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[0.6875rem] font-semibold whitespace-nowrap {{ $smsBadge['classes'] }}"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="size-3"><path stroke-linejoin="round" d="M4 5h16v11H9l-5 4z"/></svg>{{ $smsBadge['label'] }}</span>
             @endif
             {{-- Hover: the customer's order history (order date · product), loaded on first hover (segmentation.js) --}}
@@ -57,9 +104,6 @@
             <p data-note-meta class="mt-2 text-xs text-muted">{{ \App\Http\Controllers\SegmentationController::notesMeta($lead) }}</p>
         </div>
         <template data-note-value>{{ $lead->notes }}</template>
-        @if ($isVip && $highValue['vip_products'])
-            <span class="mt-0.5 block text-[0.6875rem] font-normal text-[#6e5214]">VIP in {{ implode(', ', $highValue['vip_products']) }}</span>
-        @endif
         @if ($backlogRow ?? false)
             <span @class([
                 'mt-1 inline-block rounded-full px-2 py-0.5 text-[0.6875rem] font-semibold',
@@ -71,23 +115,26 @@
             @endif
         @endif
     </td>
+    @can('sms_reminders.view')
+        @include('segmentation._sms-cell', ['canEditRow' => $canEdit])
+    @else
+        @include('segmentation._sms-cell', ['canEditRow' => $canEdit, 'smsBadge' => null])
+    @endcan
+    <td class="px-4 py-3">
+        <span class="flex items-center gap-2">
+            <x-lead-select :lead="$lead" field="status" list="statuses" :editable="$canEdit" placeholder="— Set status —" aria-label="Status for {{ $lead->customer_name }}" />
+            @include('segmentation._attempt', ['lead' => $lead])
+        </span>
+    </td>
     <td data-col="qty" class="px-4 py-3 text-right tabular-nums">{{ $lead->qty }}</td>
     <td data-col="product" class="px-4 py-3 whitespace-nowrap">{{ $lead->product_name }}</td>
     <td data-col="contact_number" class="px-4 py-3 tabular-nums">
         <span class="flex items-center gap-2 whitespace-nowrap">
             <a href="tel:{{ $lead->phone_number }}" draggable="false" class="hover:text-brand-600 hover:underline">{{ $lead->phone_number }}</a>
-            @if ($canEdit && ($canDial ?? false))
-                {{-- Dials on the CRA's own phone (MacroDroid), so the call and its recording come back to this lead --}}
-                <button type="button" data-call-url="{{ route('segmentation.call', $lead) }}" aria-label="Call {{ $lead->customer_name }} from your phone"
-                        class="flex h-7 items-center gap-1 rounded-full bg-teal/15 px-2.5 text-xs font-semibold text-teal-700 select-none transition hover:bg-teal/25 disabled:opacity-60">
-                    <svg class="size-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/></svg>
-                    <span data-call-label>Call</span>
-                </button>
-            @endif
         </span>
     </td>
     <td data-col="delivered_date" class="px-4 py-3 whitespace-nowrap">{{ $lead->delivered_date->format('M j, Y') }}</td>
-    <td data-col="days_since_delivered" class="bg-[#fff4d6]/60 px-4 py-3 text-center font-semibold tabular-nums">{{ $lead->daysSinceDelivered() }}</td>
+    <td data-col="days_since_delivered" class="px-4 py-3 text-center font-semibold tabular-nums">{{ $lead->daysSinceDelivered() }}</td>
     <td data-col="est_out_of_stock" class="px-4 py-3 whitespace-nowrap">{{ $lead->est_out_of_stock_date->format('M j, Y') }}</td>
     <td data-col="replenishment_day" class="px-4 py-3 whitespace-nowrap">{{ $lead->recommendedReplenishmentDay()->format('M j, Y') }}</td>
     <td data-col="type" class="px-4 py-3">
@@ -102,7 +149,7 @@
             <form method="POST" action="{{ route('segmentation.update', $lead) }}" data-autosave>
                 @csrf @method('PATCH')
                 <select name="assigned_to" aria-label="Assign {{ $lead->customer_name }}"
-                        class="h-9 max-w-40 rounded-full border-0 bg-[#dbe7fb] px-3 text-xs font-semibold text-[#0b57d0] focus:ring-2 focus:ring-brand-200 focus:outline-none">
+                        class="h-9 max-w-40 rounded-full border-0 bg-canvas px-3 text-xs font-semibold text-ink focus:ring-2 focus:ring-brand-200 focus:outline-none">
                     <option value="">Unassigned</option>
                     @foreach ($cras as $cra)
                         <option value="{{ $cra->id }}" @selected($lead->assigned_to === $cra->id)>{{ $cra->displayName() }}</option>
@@ -114,7 +161,7 @@
             </form>
         @elseif ($lead->assignee)
             <span class="flex items-center gap-2">
-                <span class="rounded-full bg-[#dbe7fb] px-3 py-1.5 text-xs font-semibold whitespace-nowrap text-[#0b57d0]">{{ $lead->assignee->displayName() }}</span>
+                <span class="rounded-full bg-canvas px-3 py-1.5 text-xs font-semibold whitespace-nowrap text-ink">{{ $lead->assignee->displayName() }}</span>
                 @if ($transferable)
                     <button type="button" data-transfer-open data-lead-ids="[{{ $lead->id }}]" data-from="{{ $lead->assigned_to }}"
                             data-from-name="{{ $lead->assignee->displayName() }}" data-label="{{ $lead->customer_name }}"
@@ -124,12 +171,6 @@
         @else
             <span class="text-xs text-muted">Unassigned</span>
         @endif
-    </td>
-    <td class="px-4 py-3">
-        <span class="flex items-center gap-2">
-            <x-lead-select :lead="$lead" field="status" list="statuses" :editable="$canEdit" placeholder="— Set status —" aria-label="Status for {{ $lead->customer_name }}" />
-            @include('segmentation._attempt', ['lead' => $lead])
-        </span>
     </td>
     @isset($sources)
         {{-- Exclusive Lead Tracker: why the lead is on the list --}}
@@ -161,7 +202,7 @@
         <td data-col="order_tag" class="px-4 py-3">
             @isset($taggedCustomers[\App\Services\LeadGenerator::normalizePhone((string) $lead->phone_number)])
                 <span class="inline-flex items-center gap-1.5">
-                    <span class="rounded-full bg-brand-100 px-2.5 py-1 text-xs font-semibold whitespace-nowrap text-brand-700">{{ config('exclusive_leads.order_tag.name') }}</span>
+                    <span class="rounded-full bg-brand-100 px-2.5 py-1 text-xs font-semibold whitespace-nowrap text-brand-700">{{ $exclusiveTag['name'] ?? '' }}</span>
                     @can('exclusive_leads.manage')
                         {{-- Supervisors: the tag comes off the order and the lead off her list; another lead takes its place --}}
                         <form method="POST" action="{{ route('exclusive-leads.order-tag.destroy', $lead) }}"
@@ -173,8 +214,8 @@
                         </form>
                     @endcan
                 </span>
-            @elseif ($readOnly)
-                <span class="text-xs text-muted">—</span>
+            @elseif ($readOnly || empty($exclusiveTag))
+                <span class="text-xs text-muted" @if (empty($exclusiveTag)) title="No POS tag is set for this CRA yet (Settings)" @endif>—</span>
             @else
                 {{-- The CRA whose list it is and supervisors can tag; other CRAs only view it --}}
                 <form method="POST" action="{{ route('exclusive-leads.order-tag', $lead) }}" data-autosave>
@@ -182,7 +223,7 @@
                     <select name="order_tag" aria-label="Add a POS tag to the order of {{ $lead->customer_name }}"
                             class="h-9 max-w-64 rounded-full border-0 bg-canvas px-3 text-xs font-semibold text-muted focus:ring-2 focus:ring-brand-200 focus:outline-none">
                         <option value="" class="bg-white text-ink">— Add tag —</option>
-                        <option value="{{ config('exclusive_leads.order_tag.id') }}" class="bg-white text-ink">{{ config('exclusive_leads.order_tag.name') }}</option>
+                        <option value="{{ $exclusiveTag['id'] }}" class="bg-white text-ink">{{ $exclusiveTag['name'] }}</option>
                     </select>
                 </form>
             @endisset

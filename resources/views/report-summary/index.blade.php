@@ -13,7 +13,7 @@
 <x-layouts.app title="Report Summary">
     <div class="space-y-4">
         <header class="flex flex-wrap items-center justify-between gap-4">
-            <h1 class="text-xl font-semibold">Report Summary <span class="text-sm font-normal text-muted">· Customer Retention Department</span></h1>
+            <h1 class="text-xl font-semibold">Report Summary <span class="page-sub text-sm font-normal text-muted">Customer Retention Department</span></h1>
             <span class="text-xs text-muted">Pancake synced {{ $lastSync ? $lastSync->timezone(config('segmentation.timezone'))->format('M j, g:i A') : 'never for '.$today->format('M j') }}</span>
         </header>
 

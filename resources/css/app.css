@@ -5,27 +5,172 @@
 @source '../../config/segmentation.php';
 
 @theme {
-    --font-sans: 'Instrument Sans', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji',
+    --font-sans: 'Hanken Grotesk', 'Segoe UI', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji',
         'Segoe UI Symbol', 'Noto Color Emoji';
+    --font-display: 'Bricolage Grotesque', 'Segoe UI', ui-sans-serif, system-ui, sans-serif;
 
-    /* Palette from the "Purple" reference: primary A05AFF / 1BCFB4, supporting 4BCBEB / FE9496 / 9E58FF */
-    --color-brand-50: #f6efff;
-    --color-brand-100: #ecdeff;
-    --color-brand-200: #d9bdff;
-    --color-brand-400: #b47fff;
-    --color-brand-500: #a05aff;
-    --color-brand-600: #8b3ff0;
-    --color-brand-700: #7429d6;
-    --color-violet: #9e58ff;
-    --color-teal: #1bcfb4;
-    --color-teal-700: #0e8f7c;
-    --color-sky: #4bcbeb;
-    --color-coral: #fe9496;
-    --color-coral-700: #c4484c;
-    --color-canvas: #f2edf3;
-    --color-ink: #343a40;
-    --color-muted: #4f5563;
-    --color-line: #ebe6ee;
+    /* Company palette, black + gold on warm neutrals: black for actions (brand-600/700), gold for progress and
+       highlights (brand-500, tints 50–400). Teal / coral only where a figure is good or bad. */
+    --color-brand-50: #fffaeb;
+    --color-brand-100: #fff4cc;
+    --color-brand-200: #ffe08a;
+    --color-brand-400: #ffd95c;
+    --color-brand-500: #ffc21a;
+    --color-brand-600: #111111;
+    --color-brand-700: #000000;
+    --color-gold-text: #8a6100;
+    --color-violet: #8b5cf6;
+    --color-teal: #14b8a6;
+    --color-teal-700: #0f766e;
+    --color-sky: #38bdf8;
+    --color-coral: #f97362;
+    --color-coral-700: #b93a24;
+    --color-canvas: #f4f4f3;
+    --color-ink: #111111;
+    --color-muted: #5f5d58;
+    --color-line: #e6e6e4;
+}
+
+/* The app shell (components/layouts/app.blade.php): a black icon rail with gold for the open module, flyouts listing each
+   module's pages, the top bar and the row of the module's pages. Plain CSS so the generated dark theme leaves it alone. */
+.rail {
+    background: #111111;
+    scrollbar-width: none;
+}
+/* A chip's label that slides open on hover or focus, and stays open when the chip is pressed or current (tracker chips). */
+.slide-label {
+    max-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    opacity: 0;
+    transition: max-width 0.3s ease-out, opacity 0.2s, margin 0.3s;
+}
+:is(a, button, summary):is(:hover, :focus-visible, [aria-pressed='true'], [aria-current]) > .slide-label,
+.slide-label.is-open {
+    max-width: 14rem;
+    margin-left: 0.4rem;
+    opacity: 1;
+}
+
+/* Dark: the customer panel's header stays gold with black text (the generated dark theme would turn it dark gold), and the
+   tracker's open row (data-picked, spiels.js) and rows with a reply to answer get the dark gold tint on every cell (the sticky name cell too). */
+html[data-theme='dark'] [data-panel-head] {
+    background: #ffc21a !important;
+    color: #111111 !important;
+}
+html[data-theme='dark'] [data-panel-head] :is(.text-ink, h2, p, span, b, svg) {
+    color: #111111 !important;
+}
+html[data-theme='dark'] [data-panel-head] .bg-white {
+    background: #ffffff !important;
+}
+html[data-theme='dark'] [data-panel-head] .bg-white\/45,
+html[data-theme='dark'] [data-panel-head] .bg-white\/30 {
+    background: rgb(255 255 255 / 0.45) !important;
+}
+html[data-theme='dark'] [data-panel-head] .bg-ink\/10 {
+    background: rgb(17 17 17 / 0.12) !important;
+}
+html[data-theme='dark'] [data-panel-head] .bg-ink,
+html[data-theme='dark'] [data-panel-head] .bg-ink :is(span, svg) {
+    background-color: #111111 !important;
+    color: #ffffff !important;
+}
+html[data-theme='dark'] [data-panel-head] [aria-selected='true'],
+html[data-theme='dark'] [data-panel-head] [aria-selected='true'] :is(span, svg) {
+    background-color: #1a1a1a !important;
+    color: #f4efe3 !important;
+}
+tr[data-picked],
+tr[data-picked] > td {
+    background-color: #fff4cc;
+}
+html[data-theme='dark'] tr[data-picked],
+html[data-theme='dark'] tr[data-picked] > td,
+html[data-theme='dark'] tr[data-to-answer] > td.sticky {
+    background-color: #2b2512 !important;
+}
+
+.rail-btn {
+    color: #b8b8b4;
+}
+.rail-btn:hover,
+.rail-btn[aria-expanded='true'] {
+    background: rgb(255 255 255 / 0.07);
+    color: #ffffff;
+}
+.rail-btn[aria-current] {
+    background: rgb(242 182 48 / 0.14);
+    color: #ffd95c;
+}
+.rail-btn[aria-current] svg {
+    color: #ffc21a;
+}
+.rail-fly {
+    position: fixed;
+    inset: 0 auto 0 68px;
+    margin: 0;
+    width: 15rem;
+    height: 100dvh;
+    max-height: none;
+    border: 0;
+    padding: 1rem 0.75rem;
+    background: #ffffff;
+    color: #111111;
+    box-shadow: 0 10px 28px -18px rgb(23 21 15 / 0.45), 1px 0 0 #e6e6e4;
+}
+.rail-fly:popover-open {
+    animation: rail-fly-in 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.rail-fly::backdrop {
+    background: rgb(17 17 17 / 0.25);
+}
+.rail-fly a[aria-current] {
+    background: #111111;
+    color: #ffffff;
+}
+@keyframes rail-fly-in {
+    from {
+        opacity: 0;
+        transform: translateX(-16px);
+    }
+}
+html[data-theme='dark'] .rail-fly {
+    background: #1a1a1a;
+    color: #f4efe3;
+    box-shadow: 0 18px 40px rgb(0 0 0 / 0.55), 1px 0 0 #2c2c2c;
+}
+html[data-theme='dark'] .rail-fly a[aria-current] {
+    background: #ffc21a;
+    color: #111111;
+}
+@media (max-width: 1023px) {
+    .rail-fly {
+        inset: auto 0 calc(4.25rem + env(safe-area-inset-bottom, 0px)) 0;
+        width: auto;
+        height: auto;
+        max-height: 70dvh;
+        border-radius: 1.5rem 1.5rem 0 0;
+    }
+}
+/* Page headings in the display face. */
+main h1 {
+    font-family: var(--font-display);
+    letter-spacing: -0.02em;
+}
+main h1:where(.text-xl) {
+    font-size: 1.75rem;
+    line-height: 1.15;
+    font-weight: 700;
+}
+main h2 {
+    font-family: var(--font-display);
+    letter-spacing: -0.01em;
+}
+/* A black header or total row in a table keeps white text in both themes. */
+:is(table tr.bg-ink, table tr.bg-ink > *, table :is(th, td).bg-ink) {
+    background: #111111 !important;
+    color: #ffffff !important;
 }
 
 /* A 14px root, like the Shecom dashboard: every rem-based size (text, spacing, widths) scales down together. */
@@ -148,4 +293,714 @@ html[data-page-loading] main {
     [data-pp-ranking] {
         animation: none;
     }
+}
+
+/* Sign in (auth/login.blade.php): black with glowing gold waves, the CRD wordmark and a glass card with a gold edge. */
+.login-page {
+    position: relative;
+    display: grid;
+    place-items: center;
+    overflow-x: hidden;
+    padding: 2.5rem 1.25rem;
+    background: #050505;
+    color: #ffffff;
+}
+.login-wave {
+    position: fixed;
+    width: min(62vw, 900px);
+    height: auto;
+    pointer-events: none;
+}
+.login-wave-top-left {
+    top: 0;
+    left: 0;
+}
+.login-wave-bottom-right {
+    right: 0;
+    bottom: 0;
+    transform: rotate(180deg);
+}
+.login-drift {
+    transform-origin: 0 0;
+    animation: login-drift 14s ease-in-out infinite alternate;
+}
+.login-sheen {
+    stroke-dashoffset: 100;
+    animation: login-sheen 7s linear infinite;
+}
+.login-sheen-slow {
+    animation-duration: 9s;
+    animation-delay: -3s;
+}
+@keyframes login-drift {
+    to {
+        transform: translate(-18px, 12px) rotate(-1.6deg) scale(1.03);
+    }
+}
+@keyframes login-sheen {
+    to {
+        stroke-dashoffset: 0;
+    }
+}
+.login-main {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    width: min(40rem, 100%);
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+}
+.login-logo {
+    width: 12rem;
+    overflow: visible;
+    filter: drop-shadow(0 0 18px rgb(255 194 26 / 0.35));
+}
+.login-title {
+    margin-top: 1.75rem;
+    padding-left: 0.32em;
+    font: 700 clamp(1.5rem, 2.6vw, 2.25rem) / 1 var(--font-sans);
+    letter-spacing: 0.32em;
+    text-transform: uppercase;
+}
+.login-title b {
+    color: #ffc21a;
+}
+.login-department {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    gap: 1.5rem;
+    margin-top: 0.85rem;
+    font: 500 clamp(1.25rem, 2vw, 1.75rem) / 1 var(--font-sans);
+    letter-spacing: 0.42em;
+    text-transform: uppercase;
+    color: #a8a8a4;
+}
+.login-department span {
+    padding-left: 0.42em;
+}
+.login-department i,
+.login-internal i {
+    flex: 1;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, #ffc21a 70%, transparent);
+}
+.login-department i:last-child {
+    background: linear-gradient(90deg, transparent, #ffc21a 30%, transparent);
+}
+.login-tagline {
+    margin-top: 1.25rem;
+    font-size: 1.2rem;
+    font-weight: 500;
+    letter-spacing: 0.14em;
+    color: #d9d9d6;
+}
+.login-card {
+    margin-top: 2.25rem;
+    width: min(36rem, 100%);
+    padding: 2.75rem 3.25rem 2rem;
+    border: 1.5px solid rgb(255 194 26 / 0.75);
+    border-radius: 1.75rem;
+    background: linear-gradient(180deg, rgb(40 32 10 / 0.55), rgb(12 12 12 / 0.85));
+    backdrop-filter: blur(10px);
+    animation: login-glow 5s ease-in-out infinite;
+}
+@keyframes login-glow {
+    0%,
+    100% {
+        box-shadow: 0 0 30px -8px rgb(255 194 26 / 0.35), inset 0 1px 0 rgb(255 255 255 / 0.06);
+    }
+    50% {
+        box-shadow: 0 0 46px -4px rgb(255 194 26 / 0.55), inset 0 1px 0 rgb(255 255 255 / 0.06);
+    }
+}
+.login-card h1 {
+    font: 700 2.4rem / 1.1 var(--font-display);
+    color: #ececea;
+}
+.login-card h1 b {
+    color: #ffc21a;
+}
+.login-sub {
+    margin-top: 0.7rem;
+    font-size: 1.05rem;
+    color: #d9d9d6;
+}
+.login-error {
+    margin-top: 1.25rem;
+    border: 1px solid rgb(249 115 98 / 0.6);
+    border-radius: 0.75rem;
+    background: rgb(249 115 98 / 0.12);
+    padding: 0.75rem 1rem;
+    font-size: 0.95rem;
+    color: #ffb4a8;
+}
+.login-button {
+    margin-top: 2rem;
+    display: flex;
+    width: 100%;
+    min-height: 3.75rem;
+    align-items: center;
+    justify-content: center;
+    gap: 0.85rem;
+    border-radius: 999px;
+    background: #ffc21a;
+    font-size: 1.2rem;
+    font-weight: 700;
+    color: #111111;
+    cursor: pointer;
+    transition: transform 0.2s, box-shadow 0.2s;
+}
+.login-button:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 14px 30px -14px rgb(255 194 26 / 0.8);
+}
+.login-button:focus-visible {
+    outline: 3px solid #ffffff;
+    outline-offset: 3px;
+}
+.login-google {
+    display: grid;
+    width: 2rem;
+    height: 2rem;
+    place-items: center;
+    border-radius: 50%;
+    background: #ffffff;
+}
+.login-google svg {
+    width: 1.2rem;
+    height: 1.2rem;
+}
+.login-arrow {
+    width: 1.4rem;
+    height: 1.4rem;
+    fill: none;
+    stroke: #111111;
+    stroke-width: 2.2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    transition: transform 0.2s;
+}
+.login-button:hover .login-arrow {
+    transform: translateX(3px);
+}
+.login-remember {
+    margin-top: 1.25rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.6rem;
+    font-size: 1rem;
+    color: #d9d9d6;
+}
+.login-remember input {
+    width: 1.1rem;
+    height: 1.1rem;
+    accent-color: #ffc21a;
+}
+.login-internal {
+    margin-top: 1.5rem;
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    font-size: 1rem;
+    color: #d9d9d6;
+}
+.login-internal i {
+    background: #3a3a3a;
+}
+.login-internal span {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+.login-internal svg {
+    width: 1.4rem;
+    height: 1.4rem;
+    fill: none;
+    stroke: #ffc21a;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+.login-note {
+    margin-top: 0.75rem;
+    font-size: 0.9rem;
+    color: #a8a8a4;
+}
+.login-links {
+    margin-top: 1.5rem;
+    display: flex;
+    gap: 1.25rem;
+    font-size: 0.95rem;
+}
+.login-links a {
+    color: #a8a8a4;
+}
+.login-links a:hover {
+    color: #ffc21a;
+}
+@media (max-width: 640px) {
+    .login-wave {
+        width: 110vw;
+    }
+    .login-card {
+        padding: 2rem 1.5rem 1.5rem;
+    }
+    .login-title {
+        letter-spacing: 0.2em;
+    }
+    .login-department {
+        gap: 0.75rem;
+        letter-spacing: 0.28em;
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .login-drift,
+    .login-sheen,
+    .login-card {
+        animation: none;
+    }
+    .login-shine {
+        display: none;
+    }
+}
+
+/* ---- Module pages (the approved mockup's shared rules; classes added by page-skin.js unless noted) ---- */
+/* The page title's description sits on its own line under it (Blade: h1 > .page-sub). */
+main h1 > .page-sub {
+    display: block;
+    margin-top: 3px;
+    font-family: var(--font-sans);
+    font-size: 12.5px;
+    letter-spacing: 0;
+    line-height: 1.4;
+}
+/* "How it works" notes fold into a small pill (Blade: details.hint around the note). */
+main .hint {
+    max-width: 1000px;
+}
+main .hint > summary {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 26px;
+    padding: 0 11px;
+    border: 1px solid var(--color-line);
+    border-radius: 999px;
+    background: #fff;
+    color: var(--color-ink);
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    list-style: none;
+}
+main .hint > summary::-webkit-details-marker {
+    display: none;
+}
+main .hint > summary::before {
+    content: '?';
+    display: grid;
+    place-items: center;
+    width: 15px;
+    height: 15px;
+    border-radius: 50%;
+    background: var(--color-brand-500);
+    color: #111111;
+    font-size: 10px;
+    font-weight: 800;
+}
+main .hint[open] > summary {
+    margin-bottom: 8px;
+}
+main .hint > [role='note'] {
+    border: 0;
+    border-radius: 16px;
+    background: #fff;
+    color: var(--color-ink);
+    box-shadow: 0 10px 26px -20px rgb(22 19 31 / 0.4);
+}
+html[data-theme='dark'] main .hint > summary {
+    border-color: #2c2c2c;
+    background: #1a1a1a;
+    color: #f4efe3;
+}
+html[data-theme='dark'] main .hint > [role='note'] {
+    border: 1px solid #2c2c2c !important;
+    background: #1a1a1a !important;
+    color: #f4efe3 !important;
+}
+/* Number ribbons: white cards, a big display figure in the chart colours (gold, teal, orange, violet), the first in ink. */
+main .rib {
+    gap: 10px;
+}
+main .rib > * {
+    --kc: var(--color-ink);
+    border: 1px solid var(--color-line) !important;
+    border-radius: 16px !important;
+    box-shadow: none !important;
+    transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+}
+main .rib > *:hover {
+    transform: translateY(-3px);
+}
+main .rib > :nth-child(4n + 2) {
+    --kc: #14b8a6;
+}
+main .rib > :nth-child(4n + 3) {
+    --kc: #f97316;
+}
+main .rib > :nth-child(4n + 4) {
+    --kc: #8b5cf6;
+}
+main .rib > :nth-child(4n + 5) {
+    --kc: #e0a800;
+}
+main .rib :is([class*='text-3xl'], [class*='text-2xl'], [class*='text-xl']) {
+    font: 700 clamp(20px, 1.9vw, 26px) / 1.1 var(--font-display);
+    letter-spacing: -0.03em;
+    color: var(--kc);
+}
+main .rib.many :is([class*='text-3xl'], [class*='text-2xl'], [class*='text-xl']) {
+    font-size: clamp(18px, 1.55vw, 23px);
+}
+html[data-theme='dark'] main .rib > :nth-child(4n + 1) {
+    --kc: #f4efe3;
+}
+html[data-theme='dark'] main .rib > :nth-child(4n + 2) {
+    --kc: #2dd4bf;
+}
+html[data-theme='dark'] main .rib > :nth-child(4n + 3) {
+    --kc: #fb923c;
+}
+html[data-theme='dark'] main .rib > :nth-child(4n + 4) {
+    --kc: #a78bfa;
+}
+html[data-theme='dark'] main .rib > :nth-child(4n + 5) {
+    --kc: #ffc21a;
+}
+/* Initials beside a CRA or customer name. */
+main .av {
+    display: inline-grid;
+    flex: none;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    margin-right: 7px;
+    border-radius: 50%;
+    background: #fff4cc;
+    color: #8a6100;
+    font: 700 9px / 1 var(--font-sans);
+    vertical-align: middle;
+}
+html[data-theme='dark'] main .av {
+    background: #2b2512;
+    color: #ffd95c;
+}
+/* In-cell bars on a table's money and count columns: gold, then teal for a second column. */
+main td.db {
+    background-image: linear-gradient(var(--db), var(--db));
+    background-repeat: no-repeat;
+    background-size: var(--w) 62%;
+    background-position: right 4px center;
+    font-weight: 700;
+    animation: db-grow 0.8s cubic-bezier(0.22, 1, 0.36, 1) 0.2s backwards;
+}
+main td.db-1 {
+    --db: rgb(255 194 26 / 0.38);
+}
+main td.db-2 {
+    --db: rgb(20 184 166 / 0.26);
+}
+html[data-theme='dark'] main td.db-1 {
+    --db: rgb(255 194 26 / 0.28);
+}
+html[data-theme='dark'] main td.db-2 {
+    --db: rgb(45 212 191 / 0.24);
+}
+@keyframes db-grow {
+    from {
+        background-size: 0 62%;
+    }
+}
+/* Income statements: Gross Sales and Gross Profit in gold, NET INCOME green (or red when it's a loss). */
+main tr.money-gross > td {
+    color: #8a6100;
+}
+main tr.money-net > td {
+    background: color-mix(in oklab, #3f7a5a 14%, #fff);
+    color: #2f6b4b;
+}
+main tr.money-neg > td {
+    background: color-mix(in oklab, #a3553f 14%, #fff);
+    color: #9a4632;
+}
+html[data-theme='dark'] main tr.money-gross > td {
+    color: #ffd95c;
+}
+html[data-theme='dark'] main tr.money-net > td {
+    background: color-mix(in oklab, #4fd8ac 16%, #1a1a1a);
+    color: #7fe3bf;
+}
+html[data-theme='dark'] main tr.money-neg > td {
+    background: color-mix(in oklab, #ff8c96 16%, #1a1a1a);
+    color: #ffa3ab;
+}
+/* Running Sales: the CRA cards stand apart as a podium, the leader's card wider with a bigger figure. */
+main .pod {
+    display: grid !important;
+    grid-template-columns: 1.35fr repeat(auto-fit, minmax(0, 1fr)) !important;
+    grid-auto-flow: column;
+    align-items: end;
+    gap: 10px !important;
+    padding: 10px !important;
+}
+main .pod > * {
+    border: 1px solid var(--color-line) !important;
+    border-radius: 16px !important;
+    background: #fff;
+}
+main .pod > :first-child {
+    padding-block: 20px !important;
+}
+main .pod > :first-child :is([class*='text-xl'], [class*='text-lg']) {
+    font: 800 27px / 1.15 var(--font-display);
+    letter-spacing: -0.03em;
+}
+html[data-theme='dark'] main .pod > * {
+    border-color: #2c2c2c !important;
+    background: #1a1a1a;
+}
+@media (max-width: 1100px) {
+    main .pod {
+        grid-auto-flow: row;
+        grid-template-columns: 1fr 1fr !important;
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    main td.db {
+        animation: none;
+    }
+    main .rib > * {
+        transition: none;
+    }
+}
+/* Section tabs drawn as underlines become pills: the open one white with a hairline and gold-dark text. */
+main[data-skin='on'] nav:is([class*='border-b'], [class*='-mb-px']) {
+    gap: 6px;
+    border-bottom: 0;
+}
+main[data-skin='on'] nav:is([class*='border-b'], [class*='-mb-px']) > a {
+    margin: 0;
+    padding: 5px 13px;
+    border: 1px solid transparent;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--color-ink);
+    font-weight: 600;
+}
+main[data-skin='on'] nav:is([class*='border-b'], [class*='-mb-px']) > a:hover {
+    background: #fff;
+}
+main[data-skin='on'] nav:is([class*='border-b'], [class*='-mb-px']) > a[aria-current] {
+    border-color: var(--color-line);
+    background: #fff;
+    color: #8a6100;
+}
+html[data-theme='dark'] main[data-skin='on'] nav:is([class*='border-b'], [class*='-mb-px']) > a {
+    color: #f4efe3;
+}
+html[data-theme='dark'] main[data-skin='on'] nav:is([class*='border-b'], [class*='-mb-px']) > a:is(:hover, [aria-current]) {
+    border-color: #2c2c2c;
+    background: #1a1a1a;
+}
+html[data-theme='dark'] main[data-skin='on'] nav:is([class*='border-b'], [class*='-mb-px']) > a[aria-current] {
+    color: #ffd95c;
+}
+/* Gold-tinted filter bars and boxes become plain white cards. */
+main[data-skin='on'] :is(form[class*='bg-gradient-to-r'][class*='from-brand-1'], [class*='bg-[#fbf3e0]'], [class*='bg-[#fff8dc]']):not(.text-white, td, th, tr) {
+    border-color: var(--color-line);
+    background: #fff;
+    color: var(--color-ink);
+    box-shadow: 0 10px 26px -20px rgb(22 19 31 / 0.4);
+    --tw-ring-color: var(--color-line);
+}
+html[data-theme='dark'] main[data-skin='on'] :is(form[class*='bg-gradient-to-r'][class*='from-brand-1'], [class*='bg-[#fbf3e0]'], [class*='bg-[#fff8dc]']):not(.text-white, td, th, tr) {
+    border-color: #2c2c2c !important;
+    background: #1a1a1a !important;
+    color: #f4efe3 !important;
+}
+/* Quiet tiles (.kt): gradient number tiles as white cards; gold progress, gold-soft pills, the decorative ring hidden. */
+main .kt {
+    border: 1px solid var(--color-line) !important;
+    background: #fff !important;
+    color: var(--color-ink) !important;
+    box-shadow: none !important;
+}
+main .kt :is(*, [class*='text-white']) {
+    color: inherit;
+}
+main .kt :is(.text-xs, [class*='text-[0.'], .uppercase, small, [class*='/80'], [class*='/70']) {
+    color: var(--color-muted) !important;
+}
+main .kt > span[aria-hidden].absolute.rounded-full {
+    display: none;
+}
+main .kt :is([role='progressbar'], [class*='bg-white/']:not(.absolute)) {
+    background: var(--color-line) !important;
+}
+main .kt :is([role='progressbar'] > .bg-white, .h-full.bg-white, [class*='bg-white/'] > .bg-white) {
+    background: #ffc21a !important;
+}
+main .kt :is(span.bg-white, .rounded-full.bg-white):not([role] *, .h-full) {
+    background: #fff4cc !important;
+    color: #8a6100 !important;
+}
+main .kt svg {
+    color: var(--color-muted);
+}
+html[data-theme='dark'] main .kt {
+    border-color: #2c2c2c !important;
+    background: #1a1a1a !important;
+    color: #f4efe3 !important;
+}
+html[data-theme='dark'] main .kt :is([role='progressbar'], [class*='bg-white/']:not(.absolute)) {
+    background: #2c2c2c !important;
+}
+html[data-theme='dark'] main .kt :is(span.bg-white, .rounded-full.bg-white):not([role] *, .h-full) {
+    background: #2b2512 !important;
+    color: #ffd95c !important;
+}
+/* Cards / Table switch over a wide list, and the list drawn as cards (one per row, each value under its column name). */
+main .vw {
+    display: flex;
+    justify-content: flex-end;
+    padding: 6px 12px;
+}
+main .vt {
+    display: inline-flex;
+    gap: 2px;
+    padding: 3px;
+    border-radius: 999px;
+    background: var(--color-canvas);
+}
+main .vt button {
+    min-height: 25px;
+    padding: 0 11px;
+    border-radius: 999px;
+    color: var(--color-muted);
+    font-size: 11.5px;
+    font-weight: 600;
+}
+main .vt button[aria-pressed='true'] {
+    background: #111111;
+    color: #fff;
+}
+html[data-theme='dark'] main .vt {
+    background: #0f0f0f;
+}
+html[data-theme='dark'] main .vt button[aria-pressed='true'] {
+    background: #ffc21a;
+    color: #111111;
+}
+main :has(> table.cards) {
+    max-height: none !important;
+    overflow: visible !important;
+}
+main table.cards,
+main table.cards > tbody {
+    display: block;
+    width: 100% !important;
+    min-width: 0 !important;
+}
+main table.cards > :is(thead, colgroup, tfoot) {
+    display: none;
+}
+main table.cards > tbody {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(270px, 100%), 1fr));
+    gap: 10px;
+    padding: 12px;
+}
+main table.cards > tbody > tr {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    align-content: start;
+    gap: 7px 8px;
+    padding: 12px;
+    border: 1px solid var(--color-line);
+    border-radius: 14px;
+    background: #fff;
+    font-size: 12px;
+    transition: box-shadow 0.25s, transform 0.25s;
+}
+main table.cards > tbody > tr:hover {
+    transform: translateY(-3px);
+    box-shadow: 0 10px 28px -18px rgb(17 17 17 / 0.35);
+}
+main table.cards > tbody > tr[hidden],
+main table.cards > tbody > tr > td[hidden] {
+    display: none;
+}
+main table.cards > tbody > tr > td {
+    position: static !important;
+    display: block;
+    grid-column: span 2;
+    min-width: 0 !important;
+    max-width: none !important;
+    width: auto !important;
+    padding: 0 !important;
+    border: 0 !important;
+    background: none !important;
+    box-shadow: none !important;
+    text-align: left !important;
+    white-space: normal !important;
+    overflow-wrap: anywhere;
+}
+main table.cards > tbody > tr > td::before {
+    content: attr(data-l);
+    display: block;
+    color: var(--color-muted);
+    font-size: 10.5px;
+    font-weight: 600;
+}
+main table.cards > tbody > tr > td:first-child {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 6px;
+    grid-column: 1 / -1;
+    padding-bottom: 7px !important;
+    border-bottom: 1px solid var(--color-line) !important;
+    font: 700 14px var(--font-display);
+}
+main table.cards > tbody > tr > td:first-child::before {
+    display: none;
+}
+main table.cards > tbody > tr > td:is(:has(select), :has(input:not([type='checkbox'])), :has(textarea)) {
+    grid-column: span 3;
+}
+main table.cards > tbody > tr > td[colspan]:not([colspan='1']) {
+    grid-column: 1 / -1;
+}
+main table.cards td :is(select, input:not([type='checkbox'])) {
+    width: 100% !important;
+    max-width: 100%;
+}
+main table.cards td.hot {
+    color: #f97316;
+    font: 700 16px / 1.1 var(--font-display);
+}
+html[data-theme='dark'] main table.cards > tbody > tr {
+    border-color: #303030;
+    background: #1f1f1f;
+}
+html[data-theme='dark'] main table.cards > tbody > tr > td:first-child {
+    border-color: #303030 !important;
+}
+/* A gold chart fill that stays gold in the dark theme too. */
+.gold-swatch,
+html[data-theme='dark'] .gold-swatch {
+    background-color: #ffc21a !important;
 }

@@ -40,7 +40,7 @@ class LeadOwnerCorrectionsTest extends TestCase
     private function cra(string $name, string $pancake, ?string $exclusiveFrom = null): User
     {
         return User::create(['email' => strtolower($name).'@example.com', 'display_name' => $name, 'pancake_name' => $pancake,
-            'role_id' => Role::firstWhere('slug', Role::CRA)->id, 'is_active' => true, 'exclusive_from' => $exclusiveFrom]);
+            'role_id' => Role::firstWhere('slug', Role::CRA)->id, 'is_active' => true, 'exclusive_from' => $exclusiveFrom, 'exclusive_tag_id' => $exclusiveFrom ? 749 : null, 'exclusive_tag_name' => $exclusiveFrom ? 'CRD - ANNA (EXCLUSIVE LEADS)' : null]);
     }
 
     /**

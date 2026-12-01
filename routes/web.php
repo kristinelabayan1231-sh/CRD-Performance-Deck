@@ -191,8 +191,11 @@ Route::middleware(['auth', EnsureUserIsActive::class])->group(function () {
         ])))->name('replies.index');
         Route::get('/conversations', [SmsConversationController::class, 'index'])->name('conversations.index');
         Route::prefix('/conversations/{phoneKey}')->name('conversations.')->where(['phoneKey' => '[0-9]+'])->group(function () {
+            Route::get('/chat', [SmsConversationController::class, 'chat'])->name('chat');
             Route::post('/text', [SmsConversationController::class, 'text'])->middleware('throttle:30,1')->name('text');
             Route::post('/reordered', [SmsConversationController::class, 'reordered'])->name('reordered');
+            Route::delete('/reordered', [SmsConversationController::class, 'undoReordered'])->name('reordered.undo');
+            Route::post('/allow', [SmsConversationController::class, 'allow'])->name('allow');
             Route::post('/answered', [SmsConversationController::class, 'answered'])->name('answered');
             Route::post('/call', [SmsConversationController::class, 'call'])->middleware('throttle:20,1')->name('call');
         });
@@ -324,6 +327,8 @@ Route::middleware(['auth', EnsureUserIsActive::class])->group(function () {
         Route::prefix('exclusive-leads')->name('exclusive-leads.')->middleware('can:exclusive_leads.manage')->group(function () {
             Route::post('/{user}/fsa-accounts', [ExclusiveFsaAccountController::class, 'store'])->name('fsa-accounts.store');
             Route::delete('/fsa-accounts/{account}', [ExclusiveFsaAccountController::class, 'destroy'])->name('fsa-accounts.destroy');
+            Route::post('/move-all', [ExclusiveLeadSettingController::class, 'storeAll'])->name('store-all');
+            Route::put('/{user}/tag', [ExclusiveLeadSettingController::class, 'tag'])->name('tag');
             Route::post('/{user}', [ExclusiveLeadSettingController::class, 'store'])->name('store');
             Route::delete('/{user}', [ExclusiveLeadSettingController::class, 'destroy'])->name('destroy');
         });

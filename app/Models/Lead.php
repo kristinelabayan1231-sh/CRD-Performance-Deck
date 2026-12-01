@@ -102,14 +102,16 @@ class Lead extends Model
     }
 
     /**
-     * Leads the Segmentation Tracker shows: all but those of an exclusive CRA from their transfer day on.
+     * Leads the Segmentation Tracker shows: all but those of an exclusive CRA on the days of their stints on the Exclusive Lead Tracker.
      */
     public function scopeInSegmentationTracker(Builder $query): Builder
     {
-        foreach (User::whereNotNull('exclusive_from')->get(['id', 'exclusive_from']) as $cra) {
-            $query->where(fn (Builder $q) => $q->whereNull('leads.assigned_to')
-                ->orWhere('leads.assigned_to', '!=', $cra->id)
-                ->orWhereDate('leads.listed_on', '<', $cra->exclusive_from));
+        foreach (User::exclusiveStintsByCra() as $craId => $stints) {
+            foreach ($stints as [$from, $until]) {
+                $query->where(fn (Builder $q) => $q->whereNull('leads.assigned_to')->orWhere('leads.assigned_to', '!=', $craId)
+                    ->orWhereDate('leads.listed_on', '<', $from)
+                    ->when($until !== null, fn (Builder $q) => $q->orWhereDate('leads.listed_on', '>', $until)));
+            }
         }
 
         return $query;

@@ -11,7 +11,7 @@
 <x-layouts.app title="Monthly MNI">
     <div class="space-y-4" data-mni data-url="{{ route('mni.update') }}" data-ledger-url="{{ $link($month, $plan) }}" data-month="{{ $month->format('Y-m') }}" data-plan="{{ $plan }}">
         <header class="flex flex-wrap items-center justify-between gap-4">
-            <h1 class="text-xl font-semibold">Monthly MNI <span class="text-sm font-normal text-muted">· Targets per CRA</span></h1>
+            <h1 class="text-xl font-semibold">Monthly MNI <span class="page-sub text-sm font-normal text-muted">Targets per CRA</span></h1>
 
             <div class="flex flex-wrap items-center gap-2">
                 <nav class="flex h-9 overflow-hidden rounded-lg border border-line bg-white text-sm font-semibold" aria-label="Plan">
@@ -28,6 +28,8 @@
             </div>
         </header>
 
+        <details class="hint">
+            <summary>How it works</summary>
         <div role="note" class="rounded-lg border border-[#e0b400]/60 bg-[#fff6d6] px-4 py-2 text-sm text-[#473821]">
             <span class="font-semibold">How it works:</span>
             @if ($canEdit)
@@ -39,6 +41,7 @@
             Salaries and Government Benefits come from CRD - MC: each CRA's own salary plus an even share of the rest of TOTAL SALARY OF CRD.
             The Department column adds up the CRAs. NET INCOME = Gross Profit − Total Selling Costs − Total Operating Costs.
         </div>
+        </details>
 
         <x-panel title="Inputs" icon="target" :tinted="false" body-class="">
             <x-slot:badges>

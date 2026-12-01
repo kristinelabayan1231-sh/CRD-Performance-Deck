@@ -159,7 +159,7 @@ class LeadConflictsTest extends TestCase
     public function test_the_exclusive_cra_can_be_chosen_and_the_lead_goes_on_her_days_list(): void
     {
         $joanna = $this->cra('Joanna', 'CRD ANNA PACLIBARE 2');
-        $joanna->forceFill(['exclusive_from' => '2026-10-01'])->save();
+        $joanna->forceFill(['exclusive_from' => '2026-10-01', 'exclusive_tag_id' => 749, 'exclusive_tag_name' => 'CRD - ANNA (EXCLUSIVE LEADS)'])->save();
         $lead = $this->taggedLead();
         CustomerAccount::where('phone_key', '9171111111')->update(['assigned_cra_id' => $joanna->id]);
         $this->mock(PancakeClient::class)->shouldNotReceive('removeOrderTag');

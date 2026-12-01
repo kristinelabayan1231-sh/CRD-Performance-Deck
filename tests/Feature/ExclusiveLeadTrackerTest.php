@@ -49,6 +49,8 @@ class ExclusiveLeadTrackerTest extends TestCase
             'services.shecom.key' => 'test-key',
             'exclusive_leads.quota_overrides' => ['2026-11-01' => 100, '2026-11-02' => 100, '2026-11-03' => 100, '2026-11-04' => 100],
             'exclusive_leads.build_from' => '2026-11-06',
+            // Leftovers here are released by the rules; the keep-day guard is tested in ExclusiveOwnerRuleTest.
+            'exclusive_leads.keep_listed_before' => null,
         ]);
         Product::create(['name' => 'Pterygium', 'srp' => 499]);
         $this->joanna = $this->cra('Joanna Rose', 'CRD ANNA PACLIBARE 2', '2026-11-01');
@@ -60,7 +62,7 @@ class ExclusiveLeadTrackerTest extends TestCase
     {
         return User::create([
             'email' => strtolower(strtok($name, ' ')).'@example.com', 'display_name' => $name, 'pancake_name' => $pancake,
-            'role_id' => Role::firstWhere('slug', Role::CRA)->id, 'is_active' => true, 'exclusive_from' => $exclusiveFrom,
+            'role_id' => Role::firstWhere('slug', Role::CRA)->id, 'is_active' => true, 'exclusive_from' => $exclusiveFrom, 'exclusive_tag_id' => $exclusiveFrom ? 749 : null, 'exclusive_tag_name' => $exclusiveFrom ? 'CRD - ANNA (EXCLUSIVE LEADS)' : null,
         ]);
     }
 
@@ -672,7 +674,10 @@ class ExclusiveLeadTrackerTest extends TestCase
         $unassigned = $this->lead('2026-11-06');
         $this->delete(route('settings.exclusive-leads.destroy', $this->regina))->assertRedirect()->assertSessionHas('status');
 
-        $this->assertNull($this->regina->fresh()->exclusive_from);
+        // Back from today: her exclusive day before it stays exclusive.
+        $this->assertSame('2026-11-05', $this->regina->fresh()->exclusive_until->toDateString());
+        $this->assertTrue($this->regina->fresh()->isExclusiveOn(CarbonImmutable::parse('2026-11-05')));
+        $this->assertFalse($this->regina->fresh()->isExclusiveOn(CarbonImmutable::parse('2026-11-06')));
         $this->assertContains($this->regina->id, LeadGenerator::segmentationCras()->pluck('id'));
         $this->assertSame($this->regina->id, $leads[0]->fresh()->assigned_to);
         $this->assertSame($this->regina->id, $leads[1]->fresh()->assigned_to);
@@ -740,10 +745,11 @@ class ExclusiveLeadTrackerTest extends TestCase
         $order('2026-11-04', '9178889999', extra: ['tags' => [config('exclusive_leads.order_tag.id')]]);
 
         $month = app(ExclusiveLeads::class)->month($this->joanna, CarbonImmutable::parse('2026-11-01'));
-        $day = fn (string $date) => array_intersect_key(collect($month['days'])->firstWhere('date', $date), array_flip(['repeat', 'retained', 'confirmed']));
+        $day = fn (string $date) => array_intersect_key(collect($month['days'])->firstWhere('date', $date), array_flip(['repeat', 'retained', 'confirmed', 'outside_orders']));
 
-        $this->assertSame(['repeat' => 1, 'retained' => 1, 'confirmed' => 3], $day('2026-11-03'));
-        $this->assertSame(['repeat' => 2, 'retained' => 1, 'confirmed' => 3], $day('2026-11-04'));
+        $this->assertSame(['repeat' => 1, 'retained' => 1, 'confirmed' => 3, 'outside_orders' => 0], $day('2026-11-03'));
+        // Dina (not yet listed) and the unlisted customer: her orders outside the exclusive leads, shown on the calendar too.
+        $this->assertSame(['repeat' => 2, 'retained' => 1, 'confirmed' => 3, 'outside_orders' => 2], $day('2026-11-04'));
         // Each customer once in the month: Ana and Cora Repeat, Bea and the tagged customer Retained.
         $this->assertSame([2, 2, 6], [$month['actual']['repeat'], $month['actual']['retained'], $month['actual']['confirmed']]);
     }

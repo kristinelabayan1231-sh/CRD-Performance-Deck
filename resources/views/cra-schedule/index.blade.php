@@ -8,7 +8,7 @@
 <x-layouts.app title="CRA Schedule">
     <div class="space-y-4">
         <header class="flex flex-wrap items-center justify-between gap-4">
-            <h1 class="text-xl font-semibold">CRA Schedule <span class="text-sm font-normal text-muted">· days off set in My schedule, missed log-ins and who logged in on duty</span></h1>
+            <h1 class="text-xl font-semibold">CRA Schedule <span class="page-sub text-sm font-normal text-muted">days off set in My schedule, missed log-ins and who logged in on duty</span></h1>
             <nav class="flex items-center gap-2" aria-label="Month">
                 <a href="{{ route('cra-schedule.index', ['month' => $month->subMonth()->format('Y-m')]) }}" aria-label="Previous month" class="grid size-9 place-items-center rounded-lg border border-line bg-white hover:border-brand-400">
                     <svg class="size-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="m15 18-6-6 6-6"/></svg>

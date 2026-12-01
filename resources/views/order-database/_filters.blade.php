@@ -2,7 +2,7 @@
 @php($control = 'h-9 rounded-lg border border-line bg-white px-2.5 text-sm focus:border-brand-500 focus:ring-2 focus:ring-brand-200 focus:outline-none')
 
 <header>
-    <h1 class="text-xl font-semibold">Order Database <span class="text-sm font-normal text-muted">· {{ $label }} · Pancake POS orders sold by a CRD account (Settings → Pancake Accounts)</span></h1>
+    <h1 class="text-xl font-semibold">Order Database <span class="page-sub text-sm font-normal text-muted">{{ $label }} · Pancake POS orders sold by a CRD account (Settings → Pancake Accounts)</span></h1>
 </header>
 
 <nav class="flex gap-1 border-b-2 border-line" aria-label="Order Database">

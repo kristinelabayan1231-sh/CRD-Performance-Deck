@@ -89,6 +89,9 @@ class ExclusiveLeads
      */
     public function sync(CarbonImmutable $day): array
     {
+        // A CRA whose stint ended (moved back to the Segmentation Tracker) holds nothing for days ahead any more.
+        ExclusiveReservedLead::whereNotIn('user_id', User::exclusiveOn($day)->select('id'))->delete();
+
         return LeadGenerator::cras()
             ->filter(fn (User $cra) => $cra->isExclusiveOn($day))
             ->mapWithKeys(fn (User $cra) => [$cra->displayName() => $this->syncCra($cra, $day)])
@@ -140,6 +143,11 @@ class ExclusiveLeads
         }
 
         $this->releaseLeftovers($cra, $day);
+
+        // From fsd_accounts_only_from, FSD leads come only from the CRA's FSD accounts: random leads held earlier go back.
+        if (self::fsdFromAccountsOnly($day)) {
+            ExclusiveReservedLead::where('user_id', $cra->id)->where('source', self::RANDOM)->delete();
+        }
 
         // The day's new leads come from those held for her: hold up to autoHold() first.
         if ($isFlat) {
@@ -347,8 +355,8 @@ class ExclusiveLeads
         $found = [];
 
         // Her own customers first (High AOV / VIP, handled, her FSA accounts' customers: nobody else gets those), then
-        // random FSD leads. The second pass runs only when the first leaves room.
-        foreach ([false, true] as $isRandomPass) {
+        // random FSD leads. The second pass runs only when the first leaves room, and not from fsd_accounts_only_from.
+        foreach (self::fsdFromAccountsOnly($day) ? [false] : [false, true] as $isRandomPass) {
             for ($offset = 0; count($found) < $count; $offset += self::HOLD_BATCH) {
                 $batch = (clone $pool)->offset($offset)->limit(self::HOLD_BATCH)->get($columns);
                 $leads = app(BacklogFill::class)->withoutReordered($batch, $phoneOf);
@@ -459,13 +467,14 @@ class ExclusiveLeads
         $classify = $this->classifier($cra, $day, $waiting);
         $niches = NicheRules::current();
         $tiers = [self::HIGH_VALUE => [], self::HANDLED => [], self::FSA => [], self::RANDOM => []];
+        $randomOff = self::fsdFromAccountsOnly($day);
 
         foreach ($waiting as $lead) {
             ['owner' => $owner, 'source' => $source] = $classify($lead);
 
             $skip = isset($listedThisMonth[$lead->id]) || isset($leftoverIds[$lead->id])
                 || ($owner !== null && $owner !== $cra->id)
-                || ($source === self::RANDOM && ($lead->lead_type !== Lead::TYPE_FSD || ! $niches->allows($cra->id, $lead->product_name)));
+                || ($source === self::RANDOM && ($randomOff || $lead->lead_type !== Lead::TYPE_FSD || ! $niches->allows($cra->id, $lead->product_name)));
 
             if (! $skip) {
                 $tiers[$source][] = $lead;
@@ -516,11 +525,44 @@ class ExclusiveLeads
      */
     private function releaseLeftovers(User $cra, CarbonImmutable $day): void
     {
-        $leads = $this->leftovers($cra, $day)->untouched()->whereNotIn('id', $this->taggedIn($cra))
+        $leads = $this->leftovers($cra, $day)->untouched()->whereNotIn('id', $this->taggedIn($cra))->whereNotIn('id', $this->keptFromBefore($cra))
             ->get(['id', 'assigned_to', 'phone_number', 'product_name', 'listed_on', 'est_out_of_stock_date', 'lead_type']);
         $classify = $this->classifier($cra, $day, $leads);
 
         DB::transaction(fn () => $this->release($cra, $day, $leads->map(fn (Lead $lead) => $this->notHers($classify($lead), $lead))->filter()));
+    }
+
+    /**
+     * Leads the CRA already had on their list before exclusive_leads.keep_listed_before (a real day): they stay with
+     * them whatever the rules say now (the rules then put them there), so leftover release never moves them.
+     *
+     * @return Builder<ExclusiveListLead>
+     */
+    public function keptFromBefore(User $cra): Builder
+    {
+        $before = config('exclusive_leads.keep_listed_before');
+
+        return ExclusiveListLead::where('user_id', $cra->id)
+            ->whereDate('list_date', '<', $before === null ? '1000-01-01' : WorkingDate::leadDayFor(CarbonImmutable::parse($before))->toDateString())
+            ->select('lead_id');
+    }
+
+    /**
+     * Give these leads back to the CRA they were taken from, on today's list as leftovers, off the CRA who has them now.
+     *
+     * @param  Collection<int, Lead>  $leads
+     */
+    public function giveBack(User $cra, CarbonImmutable $day, Collection $leads): void
+    {
+        DB::transaction(function () use ($cra, $day, $leads) {
+            $now = now();
+            foreach ($leads as $lead) {
+                ExclusiveListLead::where('lead_id', $lead->id)->where('user_id', $lead->assigned_to)->whereDate('list_date', $day)->delete();
+                $lead->transferTo($cra, null, $day);
+                ExclusiveListLead::insertOrIgnore(['user_id' => $cra->id, 'list_date' => $day->toDateString(), 'lead_id' => $lead->id,
+                    'source' => self::LEFTOVER, 'created_at' => $now, 'updated_at' => $now]);
+            }
+        });
     }
 
     /**
@@ -847,6 +889,17 @@ class ExclusiveLeads
         return CarbonImmutable::parse(config('exclusive_leads.pancake_leads_from'));
     }
 
+    /**
+     * From exclusive_leads.fsd_accounts_only_from (a real day), an exclusive CRA's FSD leads come only from their FSD
+     * accounts' customers (FSA): no more random FSD leads. Lead day $leadDay goes by its paired real day.
+     */
+    public static function fsdFromAccountsOnly(CarbonImmutable $leadDay): bool
+    {
+        $from = config('exclusive_leads.fsd_accounts_only_from');
+
+        return $from !== null && WorkingDate::realDayFor($leadDay)->toDateString() >= $from;
+    }
+
     public static function buildFrom(): CarbonImmutable
     {
         return CarbonImmutable::parse(config('exclusive_leads.build_from'));
@@ -903,7 +956,7 @@ class ExclusiveLeads
      */
     public function cras(): Collection
     {
-        return User::query()->whereNotNull('exclusive_from')->where('is_active', true)
+        return User::query()->onExclusiveTracker()->where('is_active', true)
             ->get()->sortBy(fn (User $cra) => mb_strtolower($cra->displayName()))->values();
     }
 
@@ -945,19 +998,20 @@ class ExclusiveLeads
      * exclusive POS tag (exclusiveCustomers()). Confirmed orders leave canceled ones out; gross keeps them, as the CVR Tracker
      * does. Repeat and Retained count each customer who ordered once: Repeat for a CRD Lead (a CRA handled them before),
      * Retained for an FSD Lead. Each real day's, and the span's (a customer who ordered on two days counts once in it).
+     * Outside: her other confirmed orders, from customers not on her exclusive lists (Normal in the CVR Tracker).
      *
-     * @return array{total: array{repeat: int, retained: int, orders: int, gross: float}, days: array<string, array{repeat: int, retained: int, orders: int, gross: float}>}
+     * @return array{total: array{repeat: int, retained: int, orders: int, gross: float, outside: int}, days: array<string, array{repeat: int, retained: int, orders: int, gross: float, outside: int}>}
      */
     public function salesBetween(User $cra, CarbonImmutable $from, CarbonImmutable $to): array
     {
-        $none = ['repeat' => 0, 'retained' => 0, 'orders' => 0, 'gross' => 0.0];
+        $none = ['repeat' => 0, 'retained' => 0, 'orders' => 0, 'gross' => 0.0, 'outside' => 0];
         $sales = ['total' => $none, 'days' => []];
         $accounts = ConversionBreakdown::accounts(collect([$cra]));
         if ($accounts->isEmpty() || $from->greaterThan($to)) {
             return $sales;
         }
 
-        $orders = ConversionBreakdown::taggedOrders($accounts, $from, $to)->whereNotNull('pancake_orders.phone_key')->get()
+        $orders = ConversionBreakdown::taggedOrders($accounts, $from, $to)->get()
             ->filter(fn (PancakeOrder $order) => ConversionBreakdown::craFor($order, $accounts) === $cra->id)
             ->sortBy(fn (PancakeOrder $order) => [$order->ordered_on->toDateString(), $order->ordered_at?->getTimestamp() ?? 0, $order->id]);
         if ($orders->isEmpty()) {
@@ -965,7 +1019,7 @@ class ExclusiveLeads
         }
 
         $listed = $this->firstListed($cra, $to);
-        $tagged = $this->taggedCustomers();
+        $tagged = $this->taggedCustomers($cra);
         $pancakeLeadsFrom = self::pancakeLeadsFrom();
         $customers = app(CustomerDatabase::class);
         $types = [];
@@ -981,14 +1035,20 @@ class ExclusiveLeads
         foreach ($orders as $order) {
             $phone = (string) $order->phone_key;
             $leadDay = WorkingDate::leadDayFor($order->ordered_on)->toDateString();
-            $isExclusive = isset($tagged[$phone])
+            $isExclusive = $phone !== '' && (isset($tagged[$phone])
                 || ($listed[$phone]['list'] ?? '9999') <= $leadDay
-                || ($order->ordered_on->lessThan($pancakeLeadsFrom) && ($listed[$phone]['pos'] ?? '9999') <= $leadDay);
+                || ($order->ordered_on->lessThan($pancakeLeadsFrom) && ($listed[$phone]['pos'] ?? '9999') <= $leadDay));
+            $date = $order->ordered_on->toDateString();
             if (! $isExclusive) {
+                if ($order->isCounted()) {
+                    $sales['days'][$date] ??= $none;
+                    $sales['days'][$date]['outside']++;
+                    $sales['total']['outside']++;
+                }
+
                 continue;
             }
 
-            $date = $order->ordered_on->toDateString();
             $sales['days'][$date] ??= $none;
             $sales['days'][$date]['gross'] += $order->sales();
             $sales['total']['gross'] += $order->sales();
@@ -1073,7 +1133,7 @@ class ExclusiveLeads
      */
     public function exclusiveCustomers(User $cra, CarbonImmutable $to): array
     {
-        return $this->assignedCustomers($cra, $to) + $this->taggedCustomers();
+        return $this->assignedCustomers($cra, $to) + $this->taggedCustomers($cra);
     }
 
     /**
@@ -1145,13 +1205,18 @@ class ExclusiveLeads
     }
 
     /**
-     * The customers (last 10 digits of the number) with an order carrying the exclusive POS tag, for the Tag column.
+     * The customers (last 10 digits of the number) with an order carrying the CRA's own exclusive POS tag, for the Tag
+     * column and their exclusive sales. None when the CRA has no tag set.
      *
      * @return array<string, int> phone key => any value, to look up with isset()
      */
-    public function taggedCustomers(): array
+    public function taggedCustomers(User $cra): array
     {
-        return PancakeOrder::whereJsonContains('tags', config('exclusive_leads.order_tag.id'))
+        if (! $cra->exclusive_tag_id) {
+            return [];
+        }
+
+        return PancakeOrder::whereJsonContains('tags', (int) $cra->exclusive_tag_id)
             ->whereNotNull('phone_key')
             ->distinct()
             ->pluck('phone_key')
@@ -1174,7 +1239,7 @@ class ExclusiveLeads
      *     limits: array{daily_leads: int, orders_rate_changed: bool},
      *     planned: array{leads: int, target: int, short_of_target: int},
      *     actual: array{listed: int, unique_leads: int, repeat: int, retained: int, confirmed: int, gross: float, aov: ?float, mix: array<string, int>},
-     *     days: list<array{date: string, lead_date: string, quota: int, is_history: bool, listed: int, worked: int, left: int, pos: int, mix: array<string, int>, repeat: int, retained: int, repeat_goal: int, confirmed: int, confirmed_goal: int, is_day_off: bool, gross: float, aov: ?float}>
+     *     days: list<array{date: string, lead_date: string, quota: int, is_history: bool, listed: int, worked: int, left: int, pos: int, mix: array<string, int>, repeat: int, retained: int, repeat_goal: int, confirmed: int, confirmed_goal: int, outside_orders: int, is_day_off: bool, gross: float, aov: ?float}>
      * }
      */
     public function month(User $cra, CarbonImmutable $month): array
@@ -1219,7 +1284,7 @@ class ExclusiveLeads
 
         // Only days that have started: the customers on the day's list who bought or ordered that day.
         $today = WorkingDate::realToday();
-        $none = ['repeat' => 0, 'retained' => 0, 'orders' => 0, 'gross' => 0.0];
+        $none = ['repeat' => 0, 'retained' => 0, 'orders' => 0, 'gross' => 0.0, 'outside' => 0];
         $sales = $this->salesBetween($cra, $firstDay->max($start), $end->min($today));
         $goalPercent = (int) config('exclusive_leads.repeat_goal_percent');
         // The month goes by the limits its last day ends on; each day's orders target by that day's.
@@ -1280,6 +1345,7 @@ class ExclusiveLeads
                 'repeat_goal' => (int) round($quota * $goalPercent / 100),
                 'confirmed' => $daySales['orders'],
                 'confirmed_goal' => $confirmedGoal,
+                'outside_orders' => $daySales['outside'],
                 'is_day_off' => $isDayOff,
                 'gross' => $daySales['gross'],
                 'aov' => $daySales['orders'] ? $daySales['gross'] / $daySales['orders'] : null,

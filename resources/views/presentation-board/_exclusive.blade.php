@@ -196,7 +196,7 @@
                     <div class="grid items-center gap-2" title="Exclusive {{ $peso($entry['sales']['exclusive']['gross']) }} ({{ $number($entry['sales']['exclusive']['orders']) }} orders) · normal {{ $peso($entry['sales']['normal']['gross']) }} ({{ $number($entry['sales']['normal']['orders']) }} orders)" style="grid-template-columns: 48px minmax(0, 1fr) 76px; font-size: 12px">
                         <span style="font-weight: 700; color: var(--pb-soft)">{{ \Carbon\CarbonImmutable::parse($monthKey.'-01')->format('M') }}</span>
                         <span class="flex overflow-hidden" style="height: 22px; width: {{ round($overall / $splitPeak * 100, 1) }}%; min-width: 24px; border-radius: 6px; background: var(--pb-react)">
-                            <span class="flex items-center justify-center" style="width: {{ round($exclusiveShare * 100, 1) }}%; background: {{ $exclusiveColor }}; font-size: 11px; font-weight: 700; color: #fff">{{ $exclusiveShare >= .15 ? number_format($exclusiveShare * 100).'%' : '' }}</span>
+                            <span class="flex items-center justify-center" style="width: {{ round($exclusiveShare * 100, 1) }}%; background: {{ $exclusiveColor }}; font-size: 11px; font-weight: 700; color: #111111">{{ $exclusiveShare >= .15 ? number_format($exclusiveShare * 100).'%' : '' }}</span>
                         </span>
                         <span style="text-align: right; font-weight: 700">{{ $millions($overall) }}</span>
                     </div>

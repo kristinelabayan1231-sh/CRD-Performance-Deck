@@ -19,12 +19,11 @@
 
 <x-layouts.app title="High AOV CVR & VIP">
     <div class="space-y-4">
-        @include('customers._tabs')
-
         <header>
             <h1 class="text-xl font-semibold">High AOV CVR & VIP</h1>
             <p class="text-sm text-muted">CRA-handled customers with an AOV of ₱{{ number_format(config('customers.high_aov_min')) }}+, and VIPs who reached a product's CLTV. Merged numbers count as one customer.</p>
         </header>
+        @include('customers._tabs')
 
         {{-- Tiles: click to filter --}}
         <section aria-label="Customer counts" class="grid grid-cols-1 gap-3 sm:grid-cols-3">

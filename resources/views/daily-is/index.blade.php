@@ -10,7 +10,7 @@
     <div class="space-y-4">
         <header class="flex flex-wrap items-center justify-between gap-4">
             <div class="flex min-w-0 flex-wrap items-center gap-3">
-                <h1 class="text-xl font-semibold">Daily I.S. <span class="text-sm font-normal text-muted">· Income statement per CRA and product</span></h1>
+                <h1 class="text-xl font-semibold">Daily I.S. <span class="page-sub text-sm font-normal text-muted">Income statement per CRA and product</span></h1>
                 @if ($conflicts !== null)
                     @include('daily-is._conflicts', ['conflicts' => $conflicts, 'day' => $day])
                 @endif
@@ -44,6 +44,8 @@
             </form>
         </header>
 
+        <details class="hint">
+            <summary>How it works</summary>
         <div role="note" class="rounded-lg border border-[#e0b400]/60 bg-[#fff6d6] px-4 py-2 text-sm text-[#473821]">
             <span class="font-semibold">How it fills in:</span> leads and engagements are the PC Report's Total Inquiries and Total Engagement on each product's pages; orders are the CRA's Pancake orders on those pages that day, canceled included and deleted left out, as Shecom lists them, and Gross Sales those orders' sales.
             Actual Cancelled = the orders that are Canceled or Waiting for goods now, so it changes when an order is resolved.
@@ -51,6 +53,7 @@
             Product Cost from Nov 3, 2026 is each order's product cost in Shecom's Sales Report (synced with the order's sales). An order Shecom hasn't sent yet takes each item's cost per piece × its pieces (a 5-bottle bundle = 5): Shecom's current cost (₱0 while Shecom has none; an added or changed cost shows on earlier days too); before that, the unit cost in Settings → Product Consumption, as in the CRD Sales Report sheet. Add-on TSD products on an order aren't counted. Shipping Fee = orders not canceled × ₱75, COD Fee = Projected Delivered × 2.24%, Fulfillment Fee = orders not canceled × ₱25; Advertising Cost, Ads VAT and VAT on COD Fee are 0.
             Tax Allocation and Salaries to HMO Expense = the CRA's 1M Monthly MNI ÷ 24, then ÷ the day's {{ count($data['products']) }} {{ Str::plural('product', count($data['products'])) }} on a product card.
         </div>
+        </details>
 
         {{-- % Projected Returns: one figure for the month, every product card --}}
         <section class="flex flex-wrap items-center gap-3 rounded-xl bg-white px-4 py-3 text-sm shadow-sm" aria-labelledby="returns-title">

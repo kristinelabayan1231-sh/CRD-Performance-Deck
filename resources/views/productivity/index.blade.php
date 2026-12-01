@@ -22,7 +22,7 @@
 <x-layouts.app title="Segmentation Productivity">
     <div class="space-y-4">
         <header class="flex flex-wrap items-center justify-between gap-4">
-            <h1 class="text-xl font-semibold">Segmentation Productivity <span class="text-sm font-normal text-muted">· {{ $period['label'] }} <span class="text-muted/80">· compared with {{ $compare['label'] }}</span></span></h1>
+            <h1 class="text-xl font-semibold">Segmentation Productivity <span class="page-sub text-sm font-normal text-muted">{{ $period['label'] }} <span class="text-muted/80">· compared with {{ $compare['label'] }}</span></span></h1>
             <div class="flex flex-wrap items-center gap-3 text-xs text-muted">
                 <span>
                     @if ($syncing)
