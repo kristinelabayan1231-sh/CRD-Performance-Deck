@@ -525,7 +525,7 @@ class ExclusiveLeads
      */
     private function releaseLeftovers(User $cra, CarbonImmutable $day): void
     {
-        $leads = $this->leftovers($cra, $day)->untouched()->whereNotIn('id', $this->taggedIn($cra))
+        $leads = $this->leftovers($cra, $day)->untouched()->whereNotIn('id', $this->taggedIn($cra))->whereNotIn('id', $this->keptFromBefore($cra))
             ->get(['id', 'assigned_to', 'phone_number', 'product_name', 'listed_on', 'est_out_of_stock_date', 'lead_type']);
         $classify = $this->classifier($cra, $day, $leads);
 
@@ -543,10 +543,44 @@ class ExclusiveLeads
     {
         $leads = Lead::where('assigned_to', $cra->id)->untouched()->withoutPosSales()
             ->whereIn('id', ExclusiveListLead::where('user_id', $cra->id)->whereDate('list_date', $day)->where('source', '!=', self::POS)->select('lead_id'))
+            ->whereNotIn('id', $this->keptFromBefore($cra))
             ->get(['id', 'assigned_to', 'phone_number', 'product_name', 'listed_on', 'est_out_of_stock_date', 'lead_type', 'order_id']);
         $classify = $this->classifier($cra, $day, $leads);
 
         return $leads->map(fn (Lead $lead) => $this->notHers($classify($lead), $lead))->filter()->values();
+    }
+
+    /**
+     * Leads the CRA already had on their list before exclusive_leads.keep_listed_before (a real day): they stay with
+     * them whatever the rules say now (the rules then put them there), so leftovers and rebuilds never move them.
+     *
+     * @return Builder<ExclusiveListLead>
+     */
+    public function keptFromBefore(User $cra): Builder
+    {
+        $before = config('exclusive_leads.keep_listed_before');
+
+        return ExclusiveListLead::where('user_id', $cra->id)
+            ->whereDate('list_date', '<', $before === null ? '1000-01-01' : WorkingDate::leadDayFor(CarbonImmutable::parse($before))->toDateString())
+            ->select('lead_id');
+    }
+
+    /**
+     * Give these leads back to the CRA they were taken from, on today's list as leftovers, off the CRA who has them now.
+     *
+     * @param  Collection<int, Lead>  $leads
+     */
+    public function giveBack(User $cra, CarbonImmutable $day, Collection $leads): void
+    {
+        DB::transaction(function () use ($cra, $day, $leads) {
+            $now = now();
+            foreach ($leads as $lead) {
+                ExclusiveListLead::where('lead_id', $lead->id)->where('user_id', $lead->assigned_to)->whereDate('list_date', $day)->delete();
+                $lead->transferTo($cra, null, $day);
+                ExclusiveListLead::insertOrIgnore(['user_id' => $cra->id, 'list_date' => $day->toDateString(), 'lead_id' => $lead->id,
+                    'source' => self::LEFTOVER, 'created_at' => $now, 'updated_at' => $now]);
+            }
+        });
     }
 
     /**

@@ -50,6 +50,9 @@ return [
 
     // Real day from which an exclusive CRA's FSD leads come only from their FSD accounts (Settings): no random FSD leads.
     'fsd_accounts_only_from' => '2026-12-01',
+    // Real day from which ownership rules may move leads between exclusive CRAs: a lead a CRA already had on their list
+    // before it stays with them (Joanna's November leads, supervisor's request on Dec 1, 2026).
+    'keep_listed_before' => '2026-12-01',
     // A daily target: the month's is this × her working days (days off have none).
     'confirmed_orders_per_day' => 54,
 

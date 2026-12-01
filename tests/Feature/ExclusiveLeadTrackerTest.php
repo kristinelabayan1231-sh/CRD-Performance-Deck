@@ -49,6 +49,8 @@ class ExclusiveLeadTrackerTest extends TestCase
             'services.shecom.key' => 'test-key',
             'exclusive_leads.quota_overrides' => ['2026-11-01' => 100, '2026-11-02' => 100, '2026-11-03' => 100, '2026-11-04' => 100],
             'exclusive_leads.build_from' => '2026-11-06',
+            // Leftovers here are released by the rules; the keep-day guard is tested in ExclusiveOwnerRuleTest.
+            'exclusive_leads.keep_listed_before' => null,
         ]);
         Product::create(['name' => 'Pterygium', 'srp' => 499]);
         $this->joanna = $this->cra('Joanna Rose', 'CRD ANNA PACLIBARE 2', '2026-11-01');

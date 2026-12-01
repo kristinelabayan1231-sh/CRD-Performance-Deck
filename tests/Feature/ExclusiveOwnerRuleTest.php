@@ -154,4 +154,40 @@ class ExclusiveOwnerRuleTest extends TestCase
         $this->assertSame([770], PancakeOrder::firstWhere('pancake_order_id', '1394874')->tags);
         $this->assertSame([769], $mine->fresh()->tags);
     }
+
+    public function test_a_lead_a_cra_had_before_the_keep_day_stays_with_them(): void
+    {
+        // On Lhea's list before exclusive_leads.keep_listed_before, though the rules now make the customer July's (saved
+        // High AOV CRA, with the owner-by-orders switch off here).
+        config(['customers.high_value_follows_owner' => false]);
+        $lead = $this->lead(['assigned_to' => $this->lhea->id]);
+        ExclusiveListLead::create(['user_id' => $this->lhea->id, 'list_date' => '2026-11-30', 'lead_id' => $lead->id, 'source' => 'handled']);
+        ExclusiveListLead::create(['user_id' => $this->lhea->id, 'list_date' => '2026-12-01', 'lead_id' => $lead->id, 'source' => 'leftover']);
+
+        $this->artisan('leads:rebuild-exclusive-day', ['--apply' => true])->assertSuccessful();
+
+        $this->assertSame($this->lhea->id, $lead->fresh()->assigned_to);
+    }
+
+    public function test_leads_moved_off_a_cra_in_a_window_are_given_back_when_untouched(): void
+    {
+        $back = $this->lead(['assigned_to' => $this->lhea->id]);
+        $worked = $this->lead(['order_id' => 'W1', 'phone_number' => '09170000009', 'assigned_to' => $this->lhea->id]);
+        foreach ([$back, $worked] as $lead) {
+            $lead->transferTo($this->july, null, CarbonImmutable::parse('2026-12-01'));
+            ExclusiveListLead::create(['user_id' => $this->july->id, 'list_date' => '2026-12-01', 'lead_id' => $lead->id, 'source' => 'high_value']);
+        }
+        $worked->fresh()->forceFill(['status' => 'active', 'contact_date' => '2026-12-01'])->save();
+
+        $args = ['cra' => 'Lhea', '--after' => now()->subMinute()->toDateTimeString(), '--before' => now()->addMinute()->toDateTimeString()];
+        $this->artisan('leads:return-exclusive-moves', $args)->expectsOutputToContain('2 leads moved off in the window, 1 still untouched')->assertSuccessful();
+        $this->assertSame($this->july->id, $back->fresh()->assigned_to);
+
+        $this->artisan('leads:return-exclusive-moves', [...$args, '--apply' => true])->assertSuccessful();
+
+        $this->assertSame($this->lhea->id, $back->fresh()->assigned_to);
+        $this->assertTrue(ExclusiveListLead::where('user_id', $this->lhea->id)->where('lead_id', $back->id)->where('source', 'leftover')->exists());
+        $this->assertFalse(ExclusiveListLead::where('user_id', $this->july->id)->where('lead_id', $back->id)->exists());
+        $this->assertSame($this->july->id, $worked->fresh()->assigned_to);
+    }
 }
