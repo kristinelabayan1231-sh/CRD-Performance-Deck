@@ -63,13 +63,14 @@ class PresentationBoardCras
      */
     public function build(CarbonImmutable $today): array
     {
-        $cras = LeadGenerator::cras();
-        $accounts = ConversionBreakdown::accounts($cras);
         $months = [];
 
         for ($start = $today->startOfYear(); $start->lessThanOrEqualTo($today); $start = $start->addMonth()) {
             $end = $start->endOfMonth()->startOfDay()->min($today);
             $key = $start->format('Y-m');
+            // The CRAs who worked that month: one who left still counts for the months they sold, as on the board.
+            $cras = LeadGenerator::crasBetween($start, $end);
+            $accounts = ConversionBreakdown::accounts($cras);
             $months[$key] = $cras->mapWithKeys(fn (User $cra) => [$cra->id => ['gross' => 0.0, 'orders' => 0, 'answered' => 0, 'answered_days' => 0, 'ni' => null]])->all();
 
             if ($accounts->isNotEmpty()) {
@@ -94,7 +95,7 @@ class PresentationBoardCras
             }
         }
 
-        return ['months' => $months, 'high_value' => $this->highValueCounts($cras), 'exclusive' => $this->exclusiveMonths($today)];
+        return ['months' => $months, 'high_value' => $this->highValueCounts(LeadGenerator::cras()), 'exclusive' => $this->exclusiveMonths($today)];
     }
 
     /**
@@ -136,7 +137,10 @@ class PresentationBoardCras
     {
         $months = array_filter($snapshot['months'], fn (string $month) => $month >= $from && $month <= $to, ARRAY_FILTER_USE_KEY);
 
-        $rows = LeadGenerator::cras()->map(function (User $cra) use ($months, $snapshot) {
+        // The CRAs who worked in those months (one who left shows for the months they sold).
+        $cras = LeadGenerator::crasBetween(CarbonImmutable::parse($from.'-01'), CarbonImmutable::parse($to.'-01')->endOfMonth())
+            ->filter(fn (User $cra) => $cra->is_active || array_filter(array_column($months, $cra->id), fn (array $figures) => $figures['gross'] > 0 || $figures['orders'] > 0) !== []);
+        $rows = $cras->map(function (User $cra) use ($months, $snapshot) {
             $figures = array_filter(array_column($months, $cra->id));
             $answered = array_sum(array_column($figures, 'answered'));
             $days = array_sum(array_column($figures, 'answered_days'));

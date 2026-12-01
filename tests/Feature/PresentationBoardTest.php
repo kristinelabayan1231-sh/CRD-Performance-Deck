@@ -727,6 +727,35 @@ class PresentationBoardTest extends TestCase
         $this->assertEquals(2900, $cras->range($snapshot, '2026-01', '2026-11')['gross']);
     }
 
+    public function test_a_cra_who_left_counts_for_the_months_they_sold_on_the_board_and_in_cra_performance(): void
+    {
+        $left = User::create([
+            'email' => 'rose@example.com', 'display_name' => 'Rose', 'pancake_name' => 'CRD ROSE', 'role_id' => Role::firstWhere('slug', Role::CRA)->id,
+            'is_active' => false,
+        ]);
+        $left->forceFill(['deactivated_at' => '2026-09-20 03:00:00'])->save();
+        Setting::put('customers.crd_accounts', json_encode([self::CRD_SELLER, 'CRD ROSE']));
+        $sold = fn (string $id, string $day) => PancakeOrder::create([
+            'pancake_order_id' => $id, 'ordered_on' => $day, 'seller_name' => 'CRD ROSE', 'phone_key' => '09'.$id, 'status' => 3,
+            'total_price' => 600, 'conversion_type' => PancakeOrder::SEGMENTATION, 'items' => [['name' => 'Sinuxyl', 'qty' => 1]],
+        ]);
+        $sold('R1', '2026-08-10');
+        $sold('R2', '2026-09-10');
+        // After she left her account isn't a CRA's any more.
+        $sold('R3', '2026-10-10');
+        $this->sale('2026-08-03', 1000);
+        $this->mock(DailyIncomeStatement::class)->shouldReceive('netIncome')->andReturn([]);
+
+        $board = app(PresentationBoard::class)->range($this->snapshot(), '2026-08', '2026-10', 'monthly');
+        $cras = app(PresentationBoardCras::class);
+        $performance = $cras->range($cras->build(CarbonImmutable::parse('2026-11-06')), '2026-08', '2026-10');
+
+        $this->assertSame([2, 1, 0], array_column($board['months'], 'orders'));
+        $this->assertEquals(2200, $board['totals']['gross']);
+        $this->assertEquals($board['totals']['gross'], $performance['gross']);
+        $this->assertEquals(['Regina' => 1000, 'Rose' => 1200], collect($performance['rows'])->mapWithKeys(fn (array $row) => [$row['user']->display_name => $row['gross']])->all());
+    }
+
     public function test_cra_performance_ni_shows_only_with_november_in_the_range_and_ranks_by_gross(): void
     {
         $other = User::create([
