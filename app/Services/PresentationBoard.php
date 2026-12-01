@@ -297,7 +297,7 @@ class PresentationBoard
         $days = collect($snapshot['days'])->filter(fn (array $day, string $date) => $date >= $from && $date <= $to);
         $gross = (float) $days->sum('gross');
         $row = fn (array $figures, string $name) => [
-            'value' => $figures['sales'], 'upsell_value' => 0.0, 'upsell_orders' => 0, 'upsell_qty' => 0, ...$figures,
+            'value' => $figures['sales'], 'upsell_value' => 0.0, 'upsell_sales' => 0.0, 'upsell_orders' => 0, 'upsell_qty' => 0, ...$figures,
             'name' => $name, 'share' => $gross ? $figures['sales'] / $gross : 0.0,
         ];
 
@@ -991,7 +991,8 @@ class PresentationBoard
 
     /**
      * Add an item to a product's figures: its share of gross (sales), what it sold for (value), qty and orders (an order
-     * once per row, by $seenKey), and its value, qty and orders again under upsell_ when it was an upsell. Qty and orders
+     * once per row, by $seenKey), and its value, qty and orders again under upsell_ when it was an upsell, with its
+     * share of gross as upsell_sales. Qty and orders
      * count confirmed orders only, as the sales card does.
      *
      * @param  array<string, int|float>|null  $row
@@ -1002,6 +1003,9 @@ class PresentationBoard
     {
         $row ??= ['sales' => 0.0, 'value' => 0.0, 'orders' => 0, 'qty' => 0];
         $row['sales'] += $item['sales'];
+        if ($upsell) {
+            $row['upsell_sales'] = ($row['upsell_sales'] ?? 0.0) + $item['sales'];
+        }
 
         foreach ($upsell ? ['', 'upsell_'] : [''] as $prefix) {
             $row[$prefix.'value'] = ($row[$prefix.'value'] ?? 0.0) + $item['value'];

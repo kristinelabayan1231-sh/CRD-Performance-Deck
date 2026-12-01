@@ -1040,7 +1040,7 @@
                                     <tr style="border-top: 2px solid var(--pb-text)"><th scope="row" style="padding: 9px 0 0; text-align: left; font-weight: 700">Total</th><td style="padding: 9px 0 0; text-align: right; font-weight: 700">{{ $peso($split['total']) }}</td><td style="padding: 9px 0 0; text-align: right; font-weight: 700">100%</td></tr>
                                 </tbody>
                             </table>
-                            <p style="margin: 0; font-size: 12px; line-height: 1.5; {{ $muted }}">Main + Upsell = Total. A TSD product is always Upsell, also bought with no main product. Gross is {{ $peso($topProducts['gross']) }}: upsold add-ons are valued at their Pancake price, and Shecom leaves a TSD add-on out of gross, so the total can be more than gross.</p>
+                            <p style="margin: 0; font-size: 12px; line-height: 1.5; {{ $muted }}">Main + Upsell = Total = gross ({{ $peso($topProducts['gross']) }}), each item at its share of the CRA's Shecom sale. A TSD product the CRA sold is always Upsell, also bought with no main product; an add-on TSD processed (Telesales) is TSD's sale and is left out.</p>
                         </div>
                     </dialog>
                 @endif
@@ -1332,7 +1332,7 @@
                         </div>
                     </div>
                     <p style="margin: 0; font-size: 12px; font-weight: 600; color: var(--pb-soft)">{{ $listed->count() }} {{ Str::plural('product', $listed->count()) }}@if (collect($products)->contains('name', $othersName)) + Others @endif @if ($split['tsd_products']) + TSD Product @endif · the list scrolls</p>
-                    <p style="margin: 0; font-size: 12px; line-height: 1.5; {{ $muted }}">Click a product for its breakdown. The bar compares each product's own sales (main) with the TSD products upsold on its orders, valued at their Pancake price (Shecom leaves TSD add-ons out of gross, so it sits on top of gross). Main % = the product's own sales ÷ main + TSD; TSD % = the TSD upsold ÷ the same, so the two add up to 100%. Other products new to the customer added to its orders are in each breakdown, not in the bars or the ranking. Under Others, the pill is the share of the item's own value that came as an upsell.</p>
+                    <p style="margin: 0; font-size: 12px; line-height: 1.5; {{ $muted }}">Click a product for its breakdown. The bar compares each product's own sales (main) with the TSD products the CRA upsold on its orders, at their share of the CRA's Shecom sale (add-ons TSD processed are TSD's sale, left out). Main % = the product's own sales ÷ main + TSD; TSD % = the TSD upsold ÷ the same, so the two add up to 100%. Other products new to the customer added to its orders are in each breakdown, not in the bars or the ranking. Under Others, the pill is the share of the item's own value that came as an upsell.</p>
                 </div>
                 @php
                     // Side by side by month: the month before the range (for comparison), each month picked, then Overall.

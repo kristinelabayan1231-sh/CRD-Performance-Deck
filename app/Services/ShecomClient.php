@@ -215,8 +215,10 @@ class ShecomClient
      * row (the mother item, the CRA's) and another department's (the child, e.g. a Telesales upsell); only the Retention
      * row counts for sales and cost, as in Logistics' Retention sales report. Its cost is null while Shecom has none for
      * it, so the child's isn't taken instead. A removed order's rows don't count: it isn't listed and has no sale.
+     * tsd: the child rows' sales on each order with a sale (0 without one): TSD processed those add-ons, so they are
+     * TSD's sale, not the CRA's.
      *
-     * @return array{sales: array<string, float>, costs: array<string, float|null>, listed: array<string, true>}
+     * @return array{sales: array<string, float>, tsd: array<string, float>, costs: array<string, float|null>, listed: array<string, true>}
      */
     public function orders(CarbonImmutable $from, CarbonImmutable $to): array
     {
@@ -240,6 +242,7 @@ class ShecomClient
         }
 
         $sales = [];
+        $tsd = [];
         $costs = [];
         $listed = [];
         $rows = collect($response->json('rows') ?? [])
@@ -254,6 +257,7 @@ class ShecomClient
 
             if ($own->contains(fn (array $row) => is_numeric($row['totalSales'] ?? null))) {
                 $sales[$id] = (float) $own->sum(fn (array $row) => is_numeric($row['totalSales'] ?? null) ? (float) $row['totalSales'] : 0);
+                $tsd[$id] = $hasChild ? (float) $orderRows->where('dept', '!=', self::RETENTION_DEPT)->sum(fn (array $row) => is_numeric($row['totalSales'] ?? null) ? (float) $row['totalSales'] : 0) : 0.0;
             }
 
             if ($hasChild) {
@@ -270,7 +274,7 @@ class ShecomClient
             }
         }
 
-        return ['sales' => $sales, 'costs' => $costs, 'listed' => $listed];
+        return ['sales' => $sales, 'tsd' => $tsd, 'costs' => $costs, 'listed' => $listed];
     }
 
     /**

@@ -22,6 +22,7 @@ use App\Services\PancakePageBackfill;
 use App\Services\PresentationBoard;
 use App\Services\PresentationBoardCras;
 use App\Support\CustomerPrivacy;
+use App\Support\UpsellBreakdown;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
@@ -475,6 +476,34 @@ class PresentationBoardTest extends TestCase
         $this->assertEquals(800, $products['Haplunas']['upsell_value']);
         $this->assertEquals(['Haplunas' => 800, 'Garlic Oil' => 600], array_column($products['Sinuxyl']['upsold'], 'value', 'name'));
         $this->assertEquals(1400, $products['Sinuxyl']['upsold_value']);
+    }
+
+    public function test_an_add_on_tsd_processed_is_left_out_and_one_the_cra_sold_takes_its_share_so_the_breakdown_is_gross(): void
+    {
+        Product::create(['name' => 'Haplunas', 'keywords' => 'Haplunas', 'consumption_days' => 30, 'srp' => 500, 'is_tsd' => true]);
+        $this->order('0986', '2026-07-10', ['Sinuxyl' => 1]);
+        $priced = fn (string $id, string $day, int $haplunas, float $shecom, float $tsd) => PancakeOrder::create([
+            'pancake_order_id' => $id, 'ordered_on' => $day, 'seller_name' => self::CRD_SELLER, 'phone_key' => '0986', 'status' => 3,
+            'total_price' => 1000 + $haplunas, 'conversion_type' => PancakeOrder::SEGMENTATION,
+            'items' => [['name' => 'Sinuxyl', 'qty' => 1, 'price' => 1000], ['name' => 'Haplunas', 'qty' => 1, 'price' => $haplunas]],
+        ])->forceFill(['shecom_sales' => $shecom, 'shecom_tsd_sales' => $tsd])->save();
+        // Telesales processed the Haplunas (Shecom's child row): TSD's sale, not the CRA's.
+        $priced('TSDS', '2026-08-05', 800, 1000, 800);
+        // The CRA sold the Haplunas: Shecom's 1,500 includes it, split by Pancake's prices.
+        $priced('CRAS', '2026-08-03', 500, 1500, 0);
+
+        $range = app(PresentationBoard::class)->range($this->snapshot(), '2026-08', '2026-08', 'monthly');
+        $products = array_column($range['products'], null, 'name');
+        $split = UpsellBreakdown::totals($range, ['Haplunas']);
+
+        $this->assertEquals(2000, $products['Sinuxyl']['sales']);
+        $this->assertEquals(500, $products['Haplunas']['sales']);
+        $this->assertSame(1, $products['Haplunas']['orders']);
+        $this->assertEquals(['Haplunas' => 500], array_column($products['Sinuxyl']['upsold'], 'value', 'name'));
+        $this->assertEquals(2500, $range['totals']['gross']);
+        $this->assertEquals(2000, $split['main']);
+        $this->assertEquals(500, $split['upsell']);
+        $this->assertEquals($range['totals']['gross'], $split['total']);
     }
 
     public function test_top_products_shows_its_own_dates_and_rejects_a_backwards_range(): void
