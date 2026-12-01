@@ -998,19 +998,20 @@ class ExclusiveLeads
      * exclusive POS tag (exclusiveCustomers()). Confirmed orders leave canceled ones out; gross keeps them, as the CVR Tracker
      * does. Repeat and Retained count each customer who ordered once: Repeat for a CRD Lead (a CRA handled them before),
      * Retained for an FSD Lead. Each real day's, and the span's (a customer who ordered on two days counts once in it).
+     * Outside: her other confirmed orders, from customers not on her exclusive lists (Normal in the CVR Tracker).
      *
-     * @return array{total: array{repeat: int, retained: int, orders: int, gross: float}, days: array<string, array{repeat: int, retained: int, orders: int, gross: float}>}
+     * @return array{total: array{repeat: int, retained: int, orders: int, gross: float, outside: int}, days: array<string, array{repeat: int, retained: int, orders: int, gross: float, outside: int}>}
      */
     public function salesBetween(User $cra, CarbonImmutable $from, CarbonImmutable $to): array
     {
-        $none = ['repeat' => 0, 'retained' => 0, 'orders' => 0, 'gross' => 0.0];
+        $none = ['repeat' => 0, 'retained' => 0, 'orders' => 0, 'gross' => 0.0, 'outside' => 0];
         $sales = ['total' => $none, 'days' => []];
         $accounts = ConversionBreakdown::accounts(collect([$cra]));
         if ($accounts->isEmpty() || $from->greaterThan($to)) {
             return $sales;
         }
 
-        $orders = ConversionBreakdown::taggedOrders($accounts, $from, $to)->whereNotNull('pancake_orders.phone_key')->get()
+        $orders = ConversionBreakdown::taggedOrders($accounts, $from, $to)->get()
             ->filter(fn (PancakeOrder $order) => ConversionBreakdown::craFor($order, $accounts) === $cra->id)
             ->sortBy(fn (PancakeOrder $order) => [$order->ordered_on->toDateString(), $order->ordered_at?->getTimestamp() ?? 0, $order->id]);
         if ($orders->isEmpty()) {
@@ -1034,14 +1035,20 @@ class ExclusiveLeads
         foreach ($orders as $order) {
             $phone = (string) $order->phone_key;
             $leadDay = WorkingDate::leadDayFor($order->ordered_on)->toDateString();
-            $isExclusive = isset($tagged[$phone])
+            $isExclusive = $phone !== '' && (isset($tagged[$phone])
                 || ($listed[$phone]['list'] ?? '9999') <= $leadDay
-                || ($order->ordered_on->lessThan($pancakeLeadsFrom) && ($listed[$phone]['pos'] ?? '9999') <= $leadDay);
+                || ($order->ordered_on->lessThan($pancakeLeadsFrom) && ($listed[$phone]['pos'] ?? '9999') <= $leadDay));
+            $date = $order->ordered_on->toDateString();
             if (! $isExclusive) {
+                if ($order->isCounted()) {
+                    $sales['days'][$date] ??= $none;
+                    $sales['days'][$date]['outside']++;
+                    $sales['total']['outside']++;
+                }
+
                 continue;
             }
 
-            $date = $order->ordered_on->toDateString();
             $sales['days'][$date] ??= $none;
             $sales['days'][$date]['gross'] += $order->sales();
             $sales['total']['gross'] += $order->sales();
@@ -1232,7 +1239,7 @@ class ExclusiveLeads
      *     limits: array{daily_leads: int, orders_rate_changed: bool},
      *     planned: array{leads: int, target: int, short_of_target: int},
      *     actual: array{listed: int, unique_leads: int, repeat: int, retained: int, confirmed: int, gross: float, aov: ?float, mix: array<string, int>},
-     *     days: list<array{date: string, lead_date: string, quota: int, is_history: bool, listed: int, worked: int, left: int, pos: int, mix: array<string, int>, repeat: int, retained: int, repeat_goal: int, confirmed: int, confirmed_goal: int, is_day_off: bool, gross: float, aov: ?float}>
+     *     days: list<array{date: string, lead_date: string, quota: int, is_history: bool, listed: int, worked: int, left: int, pos: int, mix: array<string, int>, repeat: int, retained: int, repeat_goal: int, confirmed: int, confirmed_goal: int, outside_orders: int, is_day_off: bool, gross: float, aov: ?float}>
      * }
      */
     public function month(User $cra, CarbonImmutable $month): array
@@ -1277,7 +1284,7 @@ class ExclusiveLeads
 
         // Only days that have started: the customers on the day's list who bought or ordered that day.
         $today = WorkingDate::realToday();
-        $none = ['repeat' => 0, 'retained' => 0, 'orders' => 0, 'gross' => 0.0];
+        $none = ['repeat' => 0, 'retained' => 0, 'orders' => 0, 'gross' => 0.0, 'outside' => 0];
         $sales = $this->salesBetween($cra, $firstDay->max($start), $end->min($today));
         $goalPercent = (int) config('exclusive_leads.repeat_goal_percent');
         // The month goes by the limits its last day ends on; each day's orders target by that day's.
@@ -1338,6 +1345,7 @@ class ExclusiveLeads
                 'repeat_goal' => (int) round($quota * $goalPercent / 100),
                 'confirmed' => $daySales['orders'],
                 'confirmed_goal' => $confirmedGoal,
+                'outside_orders' => $daySales['outside'],
                 'is_day_off' => $isDayOff,
                 'gross' => $daySales['gross'],
                 'aov' => $daySales['orders'] ? $daySales['gross'] / $daySales['orders'] : null,

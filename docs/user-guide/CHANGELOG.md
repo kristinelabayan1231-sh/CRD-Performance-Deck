@@ -7,6 +7,7 @@ never needs to re-read the whole PDF. Newest first.
 
 <!-- Add one line per user-facing change: `- YYYY-MM-DD · <Module> · <what changed> · shots: <screenshot names>` -->
 
+- 2026-12-01 · Exclusive Lead Tracker · Month calendar shows each day's lead count (no more "250/250") and its orders include her orders outside the exclusive leads (hover shows the split) · shots: none
 - 2026-12-01 · Exclusive Lead Tracker + Segmentation · Undone: a High AOV / VIP customer stays with the CRA saved from their first qualifying order again (not the CRA with the most orders); customers, leads and POS tags moved by the Dec 1 change go back · shots: none
 
 - 2026-12-01 · Exclusive Lead Tracker · Month view lists the month's leads under the calendar and goals (listed so far, then held as Upcoming): first 1,000, Show 500 more, Copy all numbers and Excel; the hidden Whole month choice in Filters is gone · shots: exclusive-tracker
