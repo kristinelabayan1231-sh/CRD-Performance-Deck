@@ -1282,8 +1282,9 @@
                                                     <div class="flex min-w-0 flex-col gap-1.5" style="padding: 2px 4px">
                                                         <h3 style="{{ $h3 }}">By month</h3>
                                                         <div class="overflow-x-auto">
-                                                            <table style="width: 100%; border-collapse: collapse">
-                                                                <thead><tr style="text-align: right; {{ $muted }}"><th scope="col" style="text-align: left; font-weight: 600; padding: 3px 0"><span class="sr-only">Figure</span></th>@foreach ($months as $month)<th scope="col" style="font-weight: 600; padding: 3px 0 3px 10px; white-space: nowrap">{{ $monthName($month) }}</th>@endforeach</tr></thead>
+                                                            {{-- As wide as its months need, so a short range keeps each value beside its label. --}}
+                                                            <table style="width: auto; border-collapse: collapse">
+                                                                <thead><tr style="text-align: right; {{ $muted }}"><th scope="col" style="text-align: left; font-weight: 600; padding: 3px 24px 3px 0; min-width: 72px"><span class="sr-only">Figure</span></th>@foreach ($months as $month)<th scope="col" style="font-weight: 600; padding: 3px 0 3px 10px; min-width: 64px; white-space: nowrap">{{ $monthName($month) }}</th>@endforeach</tr></thead>
                                                                 <tbody>
                                                                     <tr style="text-align: right; border-top: 1px solid var(--pb-row)"><th scope="row" style="text-align: left; font-weight: 600; padding: 4px 0">Sales</th>@foreach ($byMonth as $value)<td style="{{ $miniCell }}" title="{{ $peso($value) }}">{{ $pesoShort($value) }}</td>@endforeach</tr>
                                                                     <tr style="text-align: right; border-top: 1px solid var(--pb-row)"><th scope="row" style="text-align: left; font-weight: 600; padding: 4px 0">Orders</th>@foreach ($monthlyOrders($product['name']) as $value)<td style="{{ $miniCell }}">{{ $number($value) }}</td>@endforeach</tr>
