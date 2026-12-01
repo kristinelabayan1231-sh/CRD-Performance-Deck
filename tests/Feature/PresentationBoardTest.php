@@ -297,6 +297,31 @@ class PresentationBoardTest extends TestCase
             ->assertSeeInOrder(['Reordered within range', 'Of which: FSD leads 2 · CRD leads 0 · Not a due lead 1', 'Reordered early', 'Total orders', $totals['orders']]);
     }
 
+    public function test_conversion_adds_customers_not_due_yet_who_reordered_early_once_a_month(): void
+    {
+        // Due Mar 2 (CRD lead), orders Mar 20: converted.
+        $this->delivery('2401', '2026-02-01', LogisticsOrder::TEAM_CRD);
+        $this->craOrder('2401', '2026-03-20');
+        // Supply runs to Apr 3; orders twice in March while not due: one early reorderer.
+        $this->delivery('2402', '2026-03-05', LogisticsOrder::TEAM_CRD);
+        $this->craOrder('2402', '2026-03-12');
+        $this->craOrder('2402', '2026-03-18');
+        // Due Mar 2 and orders a day early: early, but already on March's due list.
+        $this->delivery('2403', '2026-02-01', LogisticsOrder::TEAM_CRD);
+        $this->craOrder('2403', '2026-03-01');
+
+        $march = $this->month($this->snapshot(), '2026-03');
+
+        $this->assertSame(3, $march['orders_early']);
+        $this->assertSame(1, $march['early_customers']);
+        $this->assertSame(2, $march['crd_leads']);
+        $this->assertSame(1, $march['repeat']);
+        $this->assertSame(0.5, $march['due_conversion_rate']);
+        $this->assertSame(2, $march['conversion_customers']);
+        $this->assertSame(3, $march['conversion_base']);
+        $this->assertEqualsWithDelta(2 / 3, $march['conversion_rate'], 1e-9);
+    }
+
     public function test_a_lead_still_within_its_30_days_is_counted_as_open(): void
     {
         // Runs out Oct 30; the snapshot is taken Nov 6.
