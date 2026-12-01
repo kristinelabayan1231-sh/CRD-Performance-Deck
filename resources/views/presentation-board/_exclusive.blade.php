@@ -42,11 +42,12 @@
     $teamCapacities = collect($craPerformance['rows'] ?? [])->pluck('capacity')->filter(fn ($capacity) => $capacity !== null);
     $latestTeam = collect($months)->firstWhere('key', $latestKey);
     $herAov = $latest['sales']['exclusive']['orders'] ? $latest['sales']['exclusive']['gross'] / $latest['sales']['exclusive']['orders'] : null;
-    // [label, hers, the team's, format, what the chip compares with, lines under the figure]
+    // [label, hers, the team's, format, what the chip compares with, lines under the figure]. Capacity's parts: Segmentation =
+    // tracker calls, Broadcast = her Pancake chats (all of them, as the user reads them).
     $versusTeam = array_values(array_filter([
         ['Exclusive AOV · '.$latestLabel, $herAov, $latestTeam['aov'] ?? null, $peso, 'team AOV', []],
         ['Capacity a day', $craRow['capacity'] ?? null, $teamCapacities->isNotEmpty() ? $teamCapacities->avg() : null, fn ($value) => $value === null ? '—' : number_format($value), 'team average',
-            ($craRow['calls_per_day'] ?? null) === null ? [] : [['Segmentation calls', number_format($craRow['calls_per_day'])], ['Pancake chats', number_format($craRow['chats_per_day'])]]],
+            ($craRow['calls_per_day'] ?? null) === null ? [] : [['Segmentation', number_format($craRow['calls_per_day'])], ['Broadcast', number_format($craRow['chats_per_day'])]]],
         // Her gross ÷ every CRA's gross in the months picked.
         ['CRA revenue share', $craRow['share'] ?? null, ($craPerformance['rows'] ?? []) ? 1 / count($craPerformance['rows']) : null, $percent, 'an even share',
             $craRow ? [['Her gross', $pesoShort($craRow['gross']).' of '.$pesoShort($craPerformance['gross'])]] : []],
