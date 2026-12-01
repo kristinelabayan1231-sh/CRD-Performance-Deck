@@ -1239,7 +1239,7 @@ class ExclusiveLeads
      *     limits: array{daily_leads: int, orders_rate_changed: bool},
      *     planned: array{leads: int, target: int, short_of_target: int},
      *     actual: array{listed: int, unique_leads: int, repeat: int, retained: int, confirmed: int, gross: float, aov: ?float, mix: array<string, int>},
-     *     days: list<array{date: string, lead_date: string, quota: int, is_history: bool, listed: int, worked: int, left: int, pos: int, mix: array<string, int>, repeat: int, retained: int, repeat_goal: int, confirmed: int, confirmed_goal: int, outside_orders: int, is_day_off: bool, gross: float, aov: ?float}>
+     *     days: list<array{date: string, lead_date: string, quota: int, is_history: bool, listed: int, new: int, added: int, worked: int, left: int, pos: int, mix: array<string, int>, repeat: int, retained: int, repeat_goal: int, confirmed: int, confirmed_goal: int, outside_orders: int, is_day_off: bool, gross: float, aov: ?float}>
      * }
      */
     public function month(User $cra, CarbonImmutable $month): array
@@ -1311,6 +1311,8 @@ class ExclusiveLeads
             $pos = $mix[self::POS] ?? 0;
             $counted = $all - $pos;
             $new = $counted - ($mix[self::LEFTOVER] ?? 0);
+            // Leads added for the day's quota: the new ones, and the carried-over ones that took the place of new ones.
+            $added = $new >= $quota ? $new : min($counted, $quota);
             $seen += $isShown ? ($firstSeenByDay[$leadDate] ?? 0) : 0;
             // Past days are what was listed; from today, up to the quota until the month's target is reached.
             if (! $leadDay->lessThan($leadToday) && ! $day->lessThan($firstDay)) {
@@ -1336,6 +1338,7 @@ class ExclusiveLeads
                 'is_before_transfer' => $isBeforeTransfer,
                 'listed' => $counted,
                 'new' => $new,
+                'added' => $added,
                 'worked' => $worked,
                 'left' => $counted - $worked,
                 'pos' => $pos,

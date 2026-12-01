@@ -262,6 +262,26 @@ class ExclusiveLeadTrackerTest extends TestCase
         $this->assertNull($reginasCustomer->fresh()->assigned_to);
     }
 
+    public function test_a_day_counts_the_carried_over_leads_that_took_the_place_of_new_ones_up_to_its_quota(): void
+    {
+        config(['exclusive_leads.quota_overrides' => ['2026-11-06' => 3, '2026-11-07' => 3, '2026-11-08' => 3]]);
+        $list = function (string $day, int $new, int $carried): void {
+            foreach ([ExclusiveLeads::HIGH_VALUE => $new, ExclusiveLeads::LEFTOVER => $carried] as $source => $count) {
+                for ($i = 0; $i < $count; $i++) {
+                    ExclusiveListLead::create(['user_id' => $this->joanna->id, 'list_date' => $day, 'lead_id' => $this->lead($day, $this->joanna)->id, 'source' => $source]);
+                }
+            }
+        };
+        // Carried-over leads filled most of the quota: shown as the full quota.
+        $list('2026-11-06', 1, 4);
+        // A full day of new leads: only the new ones, however many are carried.
+        $list('2026-11-07', 3, 2);
+        // A short day: what was listed.
+        $list('2026-11-08', 1, 1);
+
+        $this->assertSame([3, 3, 2], [$this->dayOf('2026-11-06')['added'], $this->dayOf('2026-11-07')['added'], $this->dayOf('2026-11-08')['added']]);
+    }
+
     public function test_leftovers_carry_from_her_last_list_day_while_that_day_keeps_its_count(): void
     {
         config(['exclusive_leads.daily_quota' => 2]);
