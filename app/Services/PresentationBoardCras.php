@@ -83,9 +83,19 @@ class PresentationBoardCras
                 }
             }
 
-            foreach ($this->productivity->answeredPerDay($cras, $start, $end) as $craId => $days) {
-                $months[$key][$craId]['answered'] = array_sum($days);
-                $months[$key][$craId]['answered_days'] = count(array_filter($days));
+            // Capacity: calls (tracker contact dates) and chats (Pancake engagements), per day anyone was answered.
+            ['calls' => $calls, 'chats' => $chats] = $this->productivity->answeredBySource($cras, $start, $end);
+            foreach ($cras as $cra) {
+                $perDay = [];
+                foreach ([$calls[$cra->id] ?? [], $chats[$cra->id] ?? []] as $source) {
+                    foreach ($source as $day => $n) {
+                        $perDay[$day] = ($perDay[$day] ?? 0) + $n;
+                    }
+                }
+                $months[$key][$cra->id]['answered'] = array_sum($perDay);
+                $months[$key][$cra->id]['answered_days'] = count(array_filter($perDay));
+                $months[$key][$cra->id]['calls'] = array_sum($calls[$cra->id] ?? []);
+                $months[$key][$cra->id]['chats'] = array_sum($chats[$cra->id] ?? []);
             }
 
             if ($key >= self::NI_FROM) {
@@ -144,6 +154,8 @@ class PresentationBoardCras
             $figures = array_filter(array_column($months, $cra->id));
             $answered = array_sum(array_column($figures, 'answered'));
             $days = array_sum(array_column($figures, 'answered_days'));
+            // A snapshot from before calls and chats were kept apart has neither until the next refresh.
+            $bySource = array_key_exists('calls', reset($figures) ?: []);
             $netIncomes = array_filter(array_column($figures, 'ni'), fn (?float $netIncome) => $netIncome !== null);
             $gross = (float) array_sum(array_column($figures, 'gross'));
             $orders = (int) array_sum(array_column($figures, 'orders'));
@@ -155,6 +167,8 @@ class PresentationBoardCras
                 'aov' => $orders ? $gross / $orders : null,
                 'ni' => $netIncomes === [] ? null : (float) array_sum($netIncomes),
                 'capacity' => $days ? $answered / $days : null,
+                'calls_per_day' => $days && $bySource ? array_sum(array_column($figures, 'calls')) / $days : null,
+                'chats_per_day' => $days && $bySource ? array_sum(array_column($figures, 'chats')) / $days : null,
                 'answered_days' => $days,
                 'high_aov' => $snapshot['high_value'][$cra->id]['high_aov'] ?? 0,
                 'vip' => $snapshot['high_value'][$cra->id]['vip'] ?? 0,

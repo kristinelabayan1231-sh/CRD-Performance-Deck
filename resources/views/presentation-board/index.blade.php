@@ -1433,9 +1433,11 @@
                 @else
                     @php
                         $craSharers = collect($craPerformance['rows'])->filter(fn (array $row) => $row['gross'] > 0)->values();
-                        // Shades of the CRD purple, darkest first, so no CRA takes the FSD, Broadcast or Lost colour.
-                        $craShade = fn (int $index) => 'color-mix(in srgb, var(--pb-crd) '.max(22, 100 - $index * 13).'%, var(--pb-solid))';
-                        $craParts = $craSharers->map(fn (array $row, int $index) => [$row['user']->displayName(), $row['gross'], $craShade($index), $peso($row['gross'])])->all();
+                        // One colour per CRA, kept whatever months are picked (by the CRA, not the rank), so each is easy to follow.
+                        $craColors = ['var(--pb-crd)', 'var(--pb-added)', 'var(--pb-bc)', 'var(--pb-fsd)', 'var(--pb-excl)', 'var(--pb-lost)'];
+                        $craOrder = \App\Models\User::whereHas('role', fn ($query) => $query->where('slug', \App\Models\Role::CRA))->orderBy('id')->pluck('id')->flip();
+                        $craColor = fn (\App\Models\User $user) => $craColors[($craOrder[$user->id] ?? 0) % count($craColors)];
+                        $craParts = $craSharers->map(fn (array $row) => [$row['user']->displayName(), $row['gross'], $craColor($row['user']), $peso($row['gross'])])->all();
                         $craTopShare = max(.0001, $craSharers->max('share') ?? 0);
                     @endphp
                     @if ($craParts && $craPerformance['gross'] > 0)
@@ -1459,7 +1461,8 @@
                     <div class="grid gap-3" style="grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); padding: 16px">
                         @foreach ($craPerformance['rows'] as $row)
                             @php
-                                $craFigures = array_map(fn (array $month) => $craMonths[$month['key']][$row['user']->id] ?? ['gross' => 0.0, 'orders' => 0, 'aov' => null, 'capacity' => null, 'ni' => null], $months);
+                                $craFigures = array_map(fn (array $month) => $craMonths[$month['key']][$row['user']->id] ?? ['gross' => 0.0, 'orders' => 0, 'aov' => null, 'capacity' => null, 'calls_per_day' => null, 'chats_per_day' => null, 'ni' => null], $months);
+                                $color = $craColor($row['user']);
                                 $craValues = array_column($craFigures, 'gross');
                                 // By default against her first month with sales in the range (a CRA who started later has none before).
                                 $craFirst = collect($craValues)->search(fn (float $value) => $value > 0);
@@ -1471,10 +1474,10 @@
                             @endphp
                             <article data-cra-card class="flex flex-col gap-3.5" style="padding: 16px; {{ $cell }}; border-radius: 14px; {{ $row['rank'] === 1 ? 'background: color-mix(in srgb, var(--pb-gold) 14%, var(--pb-glass))' : '' }}">
                                 <div class="flex items-center gap-3">
-                                    <x-avatar :user="$row['user']" style="width: 64px; height: 64px; font-size: 20px; font-weight: 700; color: var(--pb-text); background: {{ $crdTint }}; border: 2px solid var(--pb-hero-line)" />
+                                    <x-avatar :user="$row['user']" style="width: 64px; height: 64px; font-size: 20px; font-weight: 700; color: var(--pb-text); background: color-mix(in srgb, {{ $color }} 18%, var(--pb-solid)); border: 3px solid {{ $color }}" />
                                     <div class="min-w-0">
                                         <p class="flex items-center gap-1.5" style="margin: 0; font-size: 12px; font-weight: 600; color: var(--pb-soft)"><span class="flex items-center justify-center" style="width: 20px; height: 20px; border-radius: 50%; font-size: 11px; font-weight: 700; {{ $medal($row['rank']) }}">{{ $row['rank'] }}</span>Rank {{ $row['rank'] }}</p>
-                                        <h3 style="margin: 1px 0 0; font-size: 16px; font-weight: 700">{{ $row['user']->displayName() }}</h3>
+                                        <h3 class="flex items-center gap-1.5" style="margin: 1px 0 0; font-size: 16px; font-weight: 700"><span aria-hidden="true" style="width: 10px; height: 10px; flex: none; border-radius: 50%; background: {{ $color }}"></span>{{ $row['user']->displayName() }}</h3>
                                         @if ($row['user']->isOnExclusiveTracker())
                                             <p style="margin: 2px 0 0; font-size: 12px; {{ $muted }}">Exclusive leads @if ($exclusive) · <a href="#exclusive" style="{{ $link }}">see the section</a>@endif</p>
                                         @endif
@@ -1485,7 +1488,7 @@
                                     <p style="margin: 0; font-size: 12px; font-weight: 600; {{ $muted }}">Gross sales</p>
                                     <p style="margin: 2px 0 8px; font-size: 26px; font-weight: 700">{{ $peso($row['gross']) }}</p>
                                     <div aria-hidden="true" style="height: 6px; border-radius: 999px; background: var(--pb-track)">
-                                        <div style="width: {{ round($row['share'] * 100, 1) }}%; height: 6px; border-radius: 999px; background: {{ $crd }}"></div>
+                                        <div style="width: {{ round($row['share'] * 100, 1) }}%; height: 6px; border-radius: 999px; background: {{ $color }}"></div>
                                     </div>
                                     <p style="margin: 5px 0 0; font-size: 12px; {{ $muted }}">{{ number_format($row['share'] * 100, 1) }}% of team gross</p>
                                 </div>
@@ -1495,8 +1498,8 @@
                                     <div>
                                         <div style="position: relative; height: 96px; margin: 18px 6px 0">
                                             <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true" style="position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible">
-                                                <path d="M{{ $craX(0) }},100 L{{ str_replace(' ', ' L', $craPoints) }} L{{ $craX($monthCount - 1) }},100 Z" style="fill: {{ $crd }}; opacity: .14"></path>
-                                                <polyline points="{{ $craPoints }}" vector-effect="non-scaling-stroke" style="fill: none; stroke: {{ $crd }}; stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round"></polyline>
+                                                <path d="M{{ $craX(0) }},100 L{{ str_replace(' ', ' L', $craPoints) }} L{{ $craX($monthCount - 1) }},100 Z" style="fill: {{ $color }}; opacity: .14"></path>
+                                                <polyline points="{{ $craPoints }}" vector-effect="non-scaling-stroke" style="fill: none; stroke: {{ $color }}; stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round"></polyline>
                                             </svg>
                                             @foreach ($craFigures as $index => $figures)
                                                 @php
@@ -1507,7 +1510,7 @@
                                                     $tipShift = $left < 25 ? '0' : ($left > 75 ? '-100%' : '-50%');
                                                 @endphp
                                                 <button type="button" data-cra-dot="{{ $index }}" class="pb-dot" style="left: {{ $left }}%; bottom: {{ $craY($figures['gross']) }}%" aria-label="{{ $monthName($months[$index]) }}: gross {{ $peso($figures['gross']) }}, {{ $number($figures['orders']) }} orders">
-                                                    <span aria-hidden="true" class="pb-dot-mark" style="background: {{ $isOpen ? 'var(--pb-solid)' : $crd }}; border-color: {{ $crd }}"></span>
+                                                    <span aria-hidden="true" class="pb-dot-mark" style="background: {{ $isOpen ? 'var(--pb-solid)' : $color }}; border-color: {{ $color }}"></span>
                                                     <span aria-hidden="true" class="pb-dot-tip" style="left: {{ $left < 25 ? '-4px' : ($left > 75 ? 'calc(100% + 4px)' : '50%') }}; transform: translateX({{ $tipShift }})">
                                                         <strong style="display: block; font-size: 12px">{{ $monthName($months[$index]) }} {{ \Carbon\CarbonImmutable::parse($months[$index]['key'].'-01')->format('Y') }}</strong>
                                                         <span style="display: block; margin-top: 1px; font-size: 15px; font-weight: 700">{{ $figures['gross'] > 0 ? $peso($figures['gross']) : 'No sales' }}</span>
@@ -1548,6 +1551,7 @@
                                 'orders' => (int) ($craMonths[$key][$row['user']->id]['orders'] ?? 0),
                             ]),
                             'rank' => $row['rank'],
+                            'color' => $craColor($row['user']),
                         ])->all();
                     @endphp
                     @if (count($gridColumns) > 1 && $craGrid)
@@ -1561,7 +1565,7 @@
                     @endif
                     <div class="grid gap-x-6 gap-y-2" style="grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); padding: 14px 16px; border-top: 1px solid var(--pb-line)">
                         <p style="{{ $note }}"><strong style="color: {{ $text }}">NI:</strong> the Daily I.S. CRA card's Net Income. Shows only when November or later is in the months picked.</p>
-                        <p style="{{ $note }}"><strong style="color: {{ $text }}">Capacity a day:</strong> customers answered ÷ days they answered anyone (tracker contact dates + Pancake engagements).</p>
+                        <p style="{{ $note }}"><strong style="color: {{ $text }}">Capacity a day:</strong> customers answered ÷ days they answered anyone: Segmentation calls (tracker leads with a Contact Date) + chats (Pancake engagements on the CRA's accounts in Settings → Pancake Accounts).</p>
                         <p style="{{ $note }}"><strong style="color: {{ $text }}">High AOV and VIP:</strong> customers assigned to the CRA now, from all their orders. Doesn't change with the months picked. The trend line is each month's gross.</p>
                     </div>
                 @endif

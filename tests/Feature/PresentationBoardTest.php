@@ -731,6 +731,9 @@ class PresentationBoardTest extends TestCase
         $this->assertEqualsWithDelta(2200 / 3, $row['aov'], 0.01);
         $this->assertSame($board['totals']['orders'], $row['orders']);
         $this->assertEquals(20, $row['capacity']);
+        // Capacity's parts: no tracker contacts, 40 Pancake chats over the 2 days answered.
+        $this->assertEquals(0, $row['calls_per_day']);
+        $this->assertEquals(20, $row['chats_per_day']);
         $this->assertSame(2, $row['answered_days']);
         $this->assertEquals(2900, $cras->range($snapshot, '2026-01', '2026-11')['gross']);
     }
@@ -820,7 +823,7 @@ class PresentationBoardTest extends TestCase
         Cache::forever(PresentationBoardCras::CACHE_KEY, [
             'months' => [
                 '2026-10' => [$this->cra->id => ['gross' => 1000.0, 'orders' => 2, 'answered' => 60, 'answered_days' => 2, 'ni' => null]],
-                '2026-11' => [$this->cra->id => ['gross' => 2000.0, 'orders' => 2, 'answered' => 120, 'answered_days' => 2, 'ni' => -500.0]],
+                '2026-11' => [$this->cra->id => ['gross' => 2000.0, 'orders' => 2, 'answered' => 120, 'answered_days' => 2, 'calls' => 20, 'chats' => 100, 'ni' => -500.0]],
             ],
             'high_value' => [$this->cra->id => ['high_aov' => 7, 'vip' => 2]],
         ]);
@@ -835,7 +838,7 @@ class PresentationBoardTest extends TestCase
             // Each month's dot opens its gross, orders and AOV, and its change from the month before.
             ->assertSeeInOrder(['data-cra-dot="1"', 'Nov 1–6 2026', '₱2,000', '2 orders · AOV ₱1,000', 'vs Oct'], false)
             // The table: the last month vs the first with sales, AOV and capacity a day included.
-            ->assertSeeInOrder(['data-cra-compare="default"', 'Nov 1–6 vs Oct', 'AOV', '₱1,000', '₱500', 'Capacity a day', '60', '30', 'High AOV', '7'], false)
+            ->assertSeeInOrder(['data-cra-compare="default"', 'Nov 1–6 vs Oct', 'AOV', '₱1,000', '₱500', 'Capacity a day', '60', '30', 'Segmentation calls', '10', 'Pancake chats', '50', 'High AOV', '7'], false)
             ->assertDontSee('These figures appear after the next scheduled refresh.');
     }
 

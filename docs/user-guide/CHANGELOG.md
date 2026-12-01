@@ -7,6 +7,7 @@ never needs to re-read the whole PDF. Newest first.
 
 <!-- Add one line per user-facing change: `- YYYY-MM-DD · <Module> · <what changed> · shots: <screenshot names>` -->
 
+- 2026-12-02 · Presentation Board → CRA performance · Each CRA has their own colour (donut, ranked bars, card avatar ring, name, share bar, trend line, by-month grid), kept whatever months are picked; Capacity a day shows its parts under it: Segmentation calls (tracker contacts) and Pancake chats a day · shots: none
 - 2026-12-02 · Presentation Board · Sales and Orders follow Shecom's Retention sales: every CRA order but deleted ones, canceled and untagged too (untagged shown as its own slice); Orders now include canceled orders · shots: none
 - 2026-12-02 · Presentation Board · Sales, orders and CRA Performance count every CRA who worked in each month: a CRA who left (e.g. Rose-An, Aug–Nov) keeps her sales for the months she sold, as Shecom does · shots: none
 - 2026-12-02 · Presentation Board + Product Performance + Running Sales + Order Database → Product Report · An add-on Telesales processed (Shecom's child row) is TSD's sale and leaves the CRA's product split; a TSD add-on the CRA sold themselves counts, at its share of the CRA's Shecom sale. The Sales breakdown popup's Main + Upsell now equals gross (each item counted once); Conversion overall also counts customers not due yet who reordered early; cards fill their rows (no trend with one month) · shots: none
