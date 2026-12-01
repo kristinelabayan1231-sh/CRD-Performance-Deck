@@ -121,7 +121,7 @@
                                             <span class="hidden rounded-full bg-brand-100 px-1.5 text-[0.625rem] font-semibold text-brand-700 sm:inline">today</span><span class="size-1.5 rounded-full bg-brand-600 sm:hidden" title="Today"></span>
                                         @endif
                                     </span>
-                                    <span class="text-xs text-muted tabular-nums">{{ number_format($cell['new']) }} {{ \Illuminate\Support\Str::plural('lead', $cell['new']) }}</span>
+                                    <span class="text-xs text-muted tabular-nums" @if ($cell['day_leads'] !== $cell['new']) title="{{ number_format($cell['new']) }} new · {{ number_format($cell['day_leads'] - $cell['new']) }} carried over (they filled the day's list then)" @endif>{{ number_format($cell['day_leads']) }} {{ \Illuminate\Support\Str::plural('lead', $cell['day_leads']) }}</span>
                                     <span class="hidden text-xs text-muted tabular-nums sm:block">{{ number_format($cell['repeat']) }} repeat</span>
                                     <span class="hidden text-xs text-muted tabular-nums sm:block">{{ number_format($cell['retained']) }} retained</span>
                                     {{-- Confirmed already counts her normal orders on a day that counts them (November 2026); later days count exclusive only. --}}

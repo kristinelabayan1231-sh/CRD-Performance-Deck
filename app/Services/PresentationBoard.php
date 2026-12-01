@@ -355,18 +355,20 @@ class PresentationBoard
             'retained_base' => $sums['fsd_leads'],
             'repeat_base' => $sums['crd_leads'],
             'retained_rate' => self::rate($sums['retained'], $sums['fsd_leads']),
-            // Every FSD retained / CRD repeat customer: within 30 days of running out, late (after them, on the month they
-            // were due) and early (before running out, on the month they ordered).
+            // Every FSD retained / CRD repeat customer: within 30 days of running out, late (after them) and early (before
+            // running out); late and early count on the month they ordered.
             'retained_total' => $sums['retained'] + $sums['fsd_late'] + $sums['fsd_early'],
             'repeat_total' => $sums['repeat'] + $sums['crd_late'] + $sums['crd_early'],
             'repeat_rate' => self::rate($sums['repeat'], $sums['crd_leads']),
-            // Overall conversion also counts customers not due yet who reordered early, on both sides; due_ is leads due only.
+            // Overall conversion uses the cards' totals: due leads plus late and early customers, on both sides; due_ is leads due only.
             'due_conversion_customers' => $sums['retained'] + $sums['repeat'],
             'due_conversion_base' => $sums['fsd_leads'] + $sums['crd_leads'],
             'due_conversion_rate' => self::rate($sums['retained'] + $sums['repeat'], $sums['fsd_leads'] + $sums['crd_leads']),
-            'conversion_customers' => $sums['retained'] + $sums['repeat'] + $sums['early_customers'],
-            'conversion_base' => $sums['fsd_leads'] + $sums['crd_leads'] + $sums['early_customers'],
-            'conversion_rate' => self::rate($sums['retained'] + $sums['repeat'] + $sums['early_customers'], $sums['fsd_leads'] + $sums['crd_leads'] + $sums['early_customers']),
+            'late_customers' => $lateCustomers = $sums['fsd_late'] + $sums['crd_late'],
+            'early_total' => $earlyCustomers = $sums['fsd_early'] + $sums['crd_early'],
+            'conversion_customers' => $sums['retained'] + $sums['repeat'] + $lateCustomers + $earlyCustomers,
+            'conversion_base' => $sums['fsd_leads'] + $sums['crd_leads'] + $lateCustomers + $earlyCustomers,
+            'conversion_rate' => self::rate($sums['retained'] + $sums['repeat'] + $lateCustomers + $earlyCustomers, $sums['fsd_leads'] + $sums['crd_leads'] + $lateCustomers + $earlyCustomers),
             'aov' => $sums['orders'] ? $sums['gross'] / $sums['orders'] : null,
             'early_days_average' => $sums['orders_early'] ? $sums['early_days'] / $sums['orders_early'] : null,
             'orders_in_range' => $sums['orders_fsd'] + $sums['orders_crd'] + $sums['orders_within'],
@@ -636,8 +638,8 @@ class PresentationBoard
 
             // Each CRA order goes to one place: the latest lead whose 30 days it falls in, which then counts as ordered.
             $ordered = [];
-            // Leads whose customer ordered only after their 30 days: still retained / repeat, but late.
-            $orderedLate = [];
+            // Customers who ordered only after their 30 days: still retained / repeat, but late, once a month on the order's month.
+            $lateByTeam = [];
             // Early reorderers join Conversion once per customer per month, unless they are on that month's due list already.
             $earlyCounted = [];
             $earlyByTeam = [];
@@ -695,8 +697,13 @@ class PresentationBoard
                                 }
                             }
                             if ($lateLead !== null) {
-                                $days[$day]['orders_late_'.$listedLeads[$customer][$lateLead][1]]++;
-                                $orderedLate[$customer][$lateLead] = true;
+                                $lateTeam = $listedLeads[$customer][$lateLead][1];
+                                $days[$day]['orders_late_'.$lateTeam]++;
+                                $month = substr($day, 0, 7);
+                                if (! isset($lateByTeam[$customer][$month])) {
+                                    $lateByTeam[$customer][$month] = true;
+                                    $days[$day][$lateTeam.'_late']++;
+                                }
                             }
                         } else {
                             $source = $boughtBefore || (isset($firstDelivery[$customer]) && $firstDelivery[$customer][0] < $day) ? 'orders_reorder' : 'orders_new';
@@ -715,8 +722,6 @@ class PresentationBoard
                         $metric = $team === 'fsd' ? 'retained' : 'repeat';
                         $days[$ranOut][$metric]++;
                         $this->lists[$metric][substr($ranOut, 0, 7)][] = "{$customer}|{$orderId}|{$ranOut}";
-                    } elseif (isset($orderedLate[$customer][$index])) {
-                        $days[$ranOut][$team.'_late']++;
                     } elseif ($until($ranOut) > $last) {
                         $days[$ranOut][$team.'_open']++;
                     }
