@@ -6,6 +6,7 @@ use App\Models\PancakePage;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Client\Pool;
 use Illuminate\Http\Client\Response;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
@@ -330,6 +331,22 @@ class PancakeClient
     }
 
     /**
+     * The shop's current POS order tags (ids as keys), kept an hour; null when Pancake can't be read.
+     *
+     * @return array<int, true>|null
+     */
+    public function shopTagIds(): ?array
+    {
+        $tags = rescue(fn () => Cache::remember('pancake.shop-tag-ids', now()->addHour(), function () {
+            $response = Http::connectTimeout(10)->timeout(30)->get(str_replace('/orders?', '/orders/tags?', $this->posOrdersUrl([], [])));
+
+            return $response->successful() ? collect($response->json('data') ?? [])->pluck('id')->map(fn ($id) => (int) $id)->filter()->values()->all() : null;
+        }), null, false);
+
+        return $tags === null ? null : array_fill_keys($tags, true);
+    }
+
+    /**
      * One page of POS orders with only $fields, authenticated with the access token or API key.
      *
      * @param  array<string, mixed>  $query
@@ -535,7 +552,14 @@ class PancakeClient
         $after = $this->readOrder($url, $orderNumber);
         $tagsAfter = self::tagIds($after);
 
-        if (array_diff($tagsWanted, $tagsAfter) !== [] || array_diff($tagsAfter, $tagsWanted) !== []) {
+        // Pancake drops tags deleted from the shop whenever an order is saved: those may go missing, nothing else may change.
+        $missing = array_diff($tagsWanted, $tagsAfter);
+        $shopTags = $missing === [] ? null : $this->shopTagIds();
+        if ($shopTags !== null) {
+            $missing = array_filter($missing, fn (int $id) => isset($shopTags[$id]));
+        }
+
+        if ($missing !== [] || array_diff($tagsAfter, $tagsWanted) !== []) {
             throw new RuntimeException("Order #{$orderNumber}'s tags didn't save as expected. Check the order in Pancake: it had [".implode(', ', $tagsBefore).'] and now has ['.implode(', ', $tagsAfter).'].');
         }
 
@@ -571,7 +595,7 @@ class PancakeClient
      * @param  array<string, mixed>  $order
      * @return list<int>
      */
-    private static function tagIds(array $order): array
+    public static function tagIds(array $order): array
     {
         return collect($order['tags'] ?? [])
             ->map(fn ($tag) => (int) (is_array($tag) ? ($tag['id'] ?? 0) : $tag))

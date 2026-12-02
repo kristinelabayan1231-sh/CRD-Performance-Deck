@@ -338,7 +338,7 @@ class ExclusiveLeadPageTest extends TestCase
      * @param  list<array<string, mixed>>  $reads
      * @return array{0: User, 1: Lead}
      */
-    private function leadWithPancakeOrder(array $reads, ?array $put = null): array
+    private function leadWithPancakeOrder(array $reads, ?array $put = null, ?array $shopTags = null): array
     {
         config(['services.pancake.shop_id' => '99', 'services.pancake.access_token' => 'token']);
         $joanna = $this->user(Role::CRA, 'Joanna', '2026-10-02');
@@ -352,9 +352,13 @@ class ExclusiveLeadPageTest extends TestCase
         foreach ($reads as $read) {
             $reading->push(['success' => true, 'data' => ['id' => 555, 'display_id' => 1326186, 'status' => 3, 'total_price' => 300, 'bill_phone_number' => '09171234567', 'items' => [['id' => 1]], ...$read]]);
         }
-        Http::fake(function (ClientRequest $request) use ($reading, $put) {
+        Http::fake(function (ClientRequest $request) use ($reading, $put, $shopTags) {
             if ($request->method() === 'PUT') {
                 return Http::response($put ?? ['success' => true]);
+            }
+            // The shop's tag list (PancakeClient::shopTagIds): unreadable unless a test gives one.
+            if (str_contains($request->url(), '/orders/tags?')) {
+                return $shopTags === null ? Http::response([], 500) : Http::response(['data' => array_map(fn (int $id) => ['id' => $id], $shopTags)]);
             }
 
             return str_contains($request->url(), '/orders/555?')
@@ -419,6 +423,16 @@ class ExclusiveLeadPageTest extends TestCase
             ->assertUnprocessable()->assertJsonPath('message', 'Pancake refused the tag on order #1326186 (HTTP 200): No permission');
 
         $this->assertSame([398, 4], PancakeOrder::firstWhere('pancake_order_id', '1326186')->tags);
+    }
+
+    public function test_a_tag_deleted_from_the_shop_that_pancake_drops_on_save_is_not_a_failure(): void
+    {
+        // 299 was deleted from the shop: Pancake drops it when the order is saved.
+        [$joanna, $lead] = $this->leadWithPancakeOrder([['tags' => [4, 299]], ['tags' => [4, 749]]], null, [4, 749]);
+
+        $this->actingAs($joanna)->postJson(route('exclusive-leads.order-tag', $lead), ['order_tag' => '749'])->assertOk();
+
+        $this->assertSame([4, 749], PancakeOrder::firstWhere('pancake_order_id', '1326186')->tags);
     }
 
     public function test_a_read_back_that_lost_other_tags_is_reported_and_not_saved(): void
