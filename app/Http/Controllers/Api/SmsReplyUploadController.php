@@ -10,7 +10,10 @@ use App\Models\SmsReply;
 use App\Models\User;
 use App\Services\LeadGenerator;
 use App\Services\RestockReminders;
+use App\Services\SmsReplyFollowUps;
 use App\Services\SmsSender;
+use App\Support\SmsReplyReader;
+use App\Support\WorkingDate;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -18,11 +21,13 @@ use Illuminate\Http\Request;
  * POST /api/sms-replies from a CRA's phone (MacroDroid "Forward replies" macro, on every text received): the sender's
  * number and the text, with the phone's upload token (Settings → Call Recordings) as the Bearer token. Texts from
  * numbers with no restock text are ignored, so personal texts never reach the app. STOP puts the number on the
- * do-not-text list, takes it off any text still to go, and gets one confirmation.
+ * do-not-text list, takes it off any text still to go, and gets one confirmation. Other replies are read
+ * (SmsReplyReader) and change the customer's automatic follow-ups (SmsReplyFollowUps): already ordered or not
+ * interested stops them, still has stock or later moves the next one.
  */
 class SmsReplyUploadController extends Controller
 {
-    public function __invoke(Request $request, SmsSender $sender, RestockReminders $reminders): JsonResponse
+    public function __invoke(Request $request, SmsSender $sender, RestockReminders $reminders, SmsReplyFollowUps $followUps): JsonResponse
     {
         $phoneOwner = User::findByRecordingToken($request->bearerToken());
 
@@ -40,7 +45,7 @@ class SmsReplyUploadController extends Controller
             ->where(fn ($query) => $query->where('status', RestockReminder::SENT)->orWhereHas('manualMessages'))
             ->latest('id')->first();
 
-        $kind = SmsReply::kindOf($data['message']);
+        ['kind' => $kind, 'follow_up_on' => $followUpOn] = SmsReplyReader::read($data['message'], WorkingDate::realToday());
 
         if (! $reminder) {
             // A reply to a test text (Settings → SMS Reminders) within a day is saved too, so the setup can be checked;
@@ -64,8 +69,10 @@ class SmsReplyUploadController extends Controller
             'phone_number' => $data['number'],
             'body' => $data['message'],
             'kind' => $kind,
+            'follow_up_on' => $followUpOn?->toDateString(),
             'received_at' => now(),
         ]);
+        $followUps->apply($reply);
 
         if ($kind === SmsReply::STOP && ! DoNotText::has($phoneKey)) {
             DoNotText::create(['phone_key' => $phoneKey, 'reason' => 'Replied '.strtoupper(trim($data['message']))]);

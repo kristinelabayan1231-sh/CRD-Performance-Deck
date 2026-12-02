@@ -20,7 +20,7 @@ class ScheduleSmsFollowUps extends Command
         $day = $this->option('date') ? CarbonImmutable::parse($this->option('date')) : WorkingDate::realToday();
         $result = $reminders->scheduleFollowUps($day);
 
-        $summary = "Follow-ups for texts sent {$day->toDateString()}: {$result['follow_ups']} added, {$result['no_response']} moved to No response.";
+        $summary = "Follow-ups for texts sent {$day->toDateString()}: {$result['follow_ups']} added, {$result['no_response']} moved to No response, {$result['stopped']} stopped (said they ordered or aren't interested, or talked on the phone).";
         $this->info($summary);
         Log::info("reminders:follow-up {$summary}");
 

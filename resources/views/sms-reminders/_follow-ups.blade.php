@@ -1,5 +1,5 @@
 {{-- Conversations → Follow-ups: texts still to go after the restock reminder. Needs: $groups, $today, $craId, $phone, $query. --}}
-<p class="border-b border-line px-4 py-2 text-xs text-muted">Not reordered by 9 PM of the day they're texted: a follow-up goes out {{ \App\Models\RestockReminder::FOLLOW_UP_DAYS }} days later, up to {{ \App\Models\RestockReminder::MAX_FOLLOW_UPS }}; then they move to No response. They stop on a reorder, STOP or cancel.</p>
+<p class="border-b border-line px-4 py-2 text-xs text-muted">Not reordered by 9 PM of the day they're texted: a follow-up goes out {{ \App\Models\RestockReminder::FOLLOW_UP_DAYS }} days later, up to {{ \App\Models\RestockReminder::MAX_FOLLOW_UPS }}; then they move to No response. They stop on a reorder, STOP, cancel, a call with the customer, or a reply saying they already ordered or aren't interested; a reply saying they still have stock or "later" moves the next one.</p>
 @if ($groups->isEmpty())
     <p class="px-4 py-10 text-center text-sm text-muted">No follow-ups waiting.</p>
 @endif

@@ -70,6 +70,13 @@ class SendRestockSms extends Command
                 continue;
             }
 
+            // Orders sync every minute: a customer who ordered, said so, or talked to a CRA since isn't texted.
+            if ($reason = $reminders->reasonNotToSend($reminder)) {
+                $reminder->update(['status' => RestockReminder::SKIPPED, 'error' => $reason]);
+
+                continue;
+            }
+
             $message = $reminders->messageFor($reminder, $cra);
             $result = $sender->send($cra, $reminder->phone_number, $message, (string) $reminder->id);
             $attempts = $reminder->attempts + 1;

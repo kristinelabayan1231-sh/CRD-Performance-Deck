@@ -600,6 +600,7 @@ never needs to re-read the whole PDF. Newest first.
 - 2026-10-06 · Roles & Access · New permissions: productivity.view (CRA), productivity.view_all (CRA Supervisor) · shots: —
 - 2026-11-18 · Light / Dark theme · Full-view pop-ups (Segmentation full view, Exclusive Lead Tracker full view and its dashboard) now follow the Dark theme too · shots: none
 - 2026-12-02 · SMS Reminders · Typed texts: after 8:00 PM (or before 8:00 AM) a CRA can still answer a customer whose reply is unanswered; texting anyone else stays 8:00 AM–8:00 PM · shots: none
+- 2026-12-02 · SMS Reminders · Replies are read: new labels Still has stock, Says they ordered, Later · <day>, Not interested, Wrong number?; still has stock / later moves the next automatic follow-up (their day, else 14 / 7 days), ordered / not interested stops them; the chat shows "Read as … · Next follow-up moved to …"; the 9 PM check adds no follow-up after such a reply or a call of 20 s+; texts are checked right before sending (reordered, or talked on the phone) · shots: conversations, follow-ups
 
 ## Current version
 
