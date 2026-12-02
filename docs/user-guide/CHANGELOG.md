@@ -599,7 +599,7 @@ never needs to re-read the whole PDF. Newest first.
 - 2026-10-06 · User Access · New "Pancake account" field under the display name for CRA users · shots: 13-user-access
 - 2026-10-06 · Roles & Access · New permissions: productivity.view (CRA), productivity.view_all (CRA Supervisor) · shots: —
 - 2026-11-18 · Light / Dark theme · Full-view pop-ups (Segmentation full view, Exclusive Lead Tracker full view and its dashboard) now follow the Dark theme too · shots: none
-- 2026-12-02 · SMS Reminders · Typed texts: after 8:00 PM (or before 8:00 AM) a CRA can still answer a customer who texted in the last 12 hours; texting anyone else stays 8:00 AM–8:00 PM · shots: none
+- 2026-12-02 · SMS Reminders · Typed texts: after 8:00 PM (or before 8:00 AM) a CRA can still answer a customer whose reply is unanswered; texting anyone else stays 8:00 AM–8:00 PM · shots: none
 
 ## Current version
 

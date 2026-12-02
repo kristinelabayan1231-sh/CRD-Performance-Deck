@@ -851,20 +851,20 @@ class SmsRemindersTest extends TestCase
         $this->assertDatabaseCount('sms_messages', 0);
     }
 
-    public function test_after_8_pm_a_customer_who_texted_in_the_last_12_hours_can_still_be_answered(): void
+    public function test_after_8_pm_only_a_customer_whose_reply_is_still_unanswered_can_be_texted(): void
     {
         $this->turnOn();
         $this->travelTo(CarbonImmutable::parse('2026-11-20 20:30', 'Asia/Manila'));
-        $justTexted = $this->reply($this->anna, '09170000001', SmsReply::OTHER, 'Pila man mam')->phone_key;
-        $textedYesterday = $this->reply($this->anna, '09170000002', SmsReply::OTHER, 'Ok po');
-        $textedYesterday->update(['received_at' => now()->subHours(13)]);
+        $unanswered = $this->reply($this->anna, '09170000001', SmsReply::OTHER, 'Pila man mam');
+        $unanswered->update(['received_at' => now()->subDays(3)]);
+        $answered = $this->reply($this->anna, '09170000002', SmsReply::OTHER, 'Ok po', handled: true)->phone_key;
         Http::preventStrayRequests();
         Http::fake(['trigger.macrodroid.com/*' => Http::response('ok')]);
         $text = ['message' => 'Promo po kami ngayon 3+2 = 999'];
 
-        $this->actingAs($this->anna)->post(route('sms-reminders.conversations.text', $justTexted), $text)->assertSessionHasNoErrors();
-        $this->actingAs($this->anna)->post(route('sms-reminders.conversations.text', $textedYesterday->phone_key), $text)
-            ->assertSessionHasErrors(['message' => 'Texts can be sent between 8:00 AM and 8:00 PM, or at any hour to a customer who texted in the last 12 hours.']);
+        $this->actingAs($this->anna)->post(route('sms-reminders.conversations.text', $unanswered->phone_key), $text)->assertSessionHasNoErrors();
+        $this->actingAs($this->anna)->post(route('sms-reminders.conversations.text', $answered), $text)
+            ->assertSessionHasErrors(['message' => 'Texts can be sent between 8:00 AM and 8:00 PM, or at any hour to a customer whose reply is still unanswered.']);
 
         Http::assertSentCount(1);
         Http::assertSent(fn (Request $request) => $request['number'] === '09170000001');
