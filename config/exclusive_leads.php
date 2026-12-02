@@ -53,6 +53,10 @@ return [
     // Real day from which ownership rules may move leads between exclusive CRAs: a lead a CRA already had on their list
     // before it stays with them (Joanna's November leads, supervisor's request on Dec 1, 2026).
     'keep_listed_before' => '2026-12-01',
+    // Last real day her confirmed orders also count her normal (non-exclusive) orders: November 2026 counts every order of
+    // hers; from December only orders from her exclusive leads count (user's rule, Dec 2, 2026).
+    'normal_orders_count_until' => '2026-11-30',
+
     // A daily target: the month's is this × her working days (days off have none).
     'confirmed_orders_per_day' => 54,
 

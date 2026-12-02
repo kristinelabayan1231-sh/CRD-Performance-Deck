@@ -16,8 +16,9 @@ use Illuminate\Support\Collection;
  * Order Database → Product Report: the Pancake POS orders the seller accounts sold, by the day the order was
  * created, per product (Settings → Product Consumption); an item not on that list is its own row under its Pancake
  * name, after the listed ones ("Other products" in the filter shows them all). Deleted orders (status 7) are left out;
- * the rows also leave out a TSD add-on on an order with a CRD product (Shecom's sales and the Daily I.S. leave out that
- * child row; Product Performance's TSD tab still counts it), while an order of TSD products only counts them.
+ * the rows also leave out a TSD add-on on an order with a CRD product when TSD processed it (Shecom's child row, which
+ * Shecom's sales and the Daily I.S. leave out; Product Performance's TSD tab still counts it), or when that isn't known
+ * yet (synced before the child rows were saved). One the CRA sold themselves counts, as an order of TSD products only does.
  *
  * As Pancake's own Product Performance: Total qty is the pieces sold (a "5 Pterygium Drops" bundle is 5; 3 + 5 bottles
  * in two orders = 8) and sales are each item at its Pancake price. Product cost follows the Daily I.S.: from its
@@ -83,7 +84,7 @@ class ProductReport
         PancakeOrder::where(fn ($q) => $q->whereIn('seller_name', array_keys($sellers) ?: [''])->orWhereIn('pancake_order_id', $claimedHere ?: ['']))
             ->where('ordered_on', '>=', $from->toDateString())->where('ordered_on', '<', $to->addDay()->toDateString())
             ->where(fn ($q) => $q->whereNull('status')->orWhere('status', '!=', CraPerformance::DELETED))
-            ->toBase()->select(['id', 'pancake_order_id', 'seller_name', 'status', 'items', 'total_price', 'shecom_sales', 'total_discount', 'ordered_on', 'ordered_at'])
+            ->toBase()->select(['id', 'pancake_order_id', 'seller_name', 'status', 'items', 'total_price', 'shecom_sales', 'shecom_tsd_sales', 'total_discount', 'ordered_on', 'ordered_at'])
             ->lazyById(2000, 'id')
             ->each(function (object $order) use (&$lines, $costs, $shecom, $timezone, $claimed, $sellers) {
                 $seller = $claimed[$order->pancake_order_id] ?? null;
@@ -168,8 +169,10 @@ class ProductReport
         $day = isset($order->ordered_on) ? substr((string) $order->ordered_on, 0, 10) : null;
         // On the list (CRD or TSD upsell) on the order's day (a product added later counts from its day).
         $matched = array_map(fn (array $item) => [$item, $this->catalog->matchSold(trim((string) ($item['name'] ?? '')), $day)], json_decode((string) $order->items, true) ?? []);
-        // A TSD add-on riding on a CRD product: Shecom's sales and the Daily I.S. leave out that child row.
-        $hasCrdProduct = in_array(true, array_map(fn (array $line) => $line[1] !== null && ! $line[1]->is_tsd, $matched), true);
+        // A TSD add-on riding on a CRD product that TSD processed (Shecom's child row, left out of Shecom's sales and the
+        // Daily I.S.), or not known yet: an order synced before the child rows were saved.
+        $tsdProcessed = ! property_exists($order, 'shecom_tsd_sales') || $order->shecom_tsd_sales === null || (float) $order->shecom_tsd_sales > 0;
+        $hasCrdProduct = $tsdProcessed && in_array(true, array_map(fn (array $line) => $line[1] !== null && ! $line[1]->is_tsd, $matched), true);
         foreach ($matched as [$item, $product]) {
             $itemName = trim((string) ($item['name'] ?? ''));
             // Not on the list: its own row under its Pancake name.

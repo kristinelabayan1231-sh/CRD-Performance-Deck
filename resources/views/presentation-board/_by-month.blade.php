@@ -26,6 +26,9 @@
         @foreach ($gridRows as $gridRow)
             <div class="flex min-w-0 items-center gap-2" style="position: sticky; left: 0; z-index: 1; padding: 8px 4px; background: var(--pb-solid); {{ $rowLine }}">
                 <span class="flex items-center justify-center" style="width: 22px; height: 22px; flex: none; border-radius: 50%; font-size: 11px; font-weight: 700; {{ $medal($gridRow['rank']) }}">{{ $gridRow['rank'] }}</span>
+                @if ($gridRow['color'] ?? null)
+                    <span aria-hidden="true" style="width: 9px; height: 9px; flex: none; border-radius: 50%; background: {{ $gridRow['color'] }}"></span>
+                @endif
                 <span style="min-width: 0; font-size: 13px; font-weight: 600; overflow-wrap: anywhere">{{ $gridRow['name'] }}</span>
             </div>
             @foreach ($gridColumns as $index => $column)

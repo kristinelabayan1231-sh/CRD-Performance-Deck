@@ -433,7 +433,7 @@ class ExclusiveLeadController extends Controller
             }),
             'current' => $exclusiveCras,
             // Each CRA's FSA accounts (ExclusiveFsaCustomers), and the Pancake accounts to pick from.
-            'fsa' => ExclusiveFsaAccount::whereIn('user_id', $cras->pluck('id'))->orderBy('seller_name')->get()->groupBy('user_id'),
+            'fsa' => ExclusiveFsaAccount::whereIn('user_id', $cras->pluck('id'))->orderByDesc('is_main')->orderBy('seller_name')->get()->groupBy('user_id'),
             'sellers' => rescue(fn () => ExclusiveFsaAccountController::sellerNames(), []),
             'today' => WorkingDate::realToday(),
         ];

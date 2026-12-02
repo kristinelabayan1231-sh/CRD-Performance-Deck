@@ -105,7 +105,6 @@
                             @php($future = $cellDate->greaterThan($today))
                             @php($before = $cell['is_before_transfer'])
                             @php($selected = $cellDate->isSameDay($day))
-                            @php($smallDay = $cell['quota'] > 0 && $cell['quota'] < $standard)
                             @if ($future || $before)
                                 <div aria-disabled="true" @class(['flex min-h-20 flex-col gap-0.5 rounded-lg border border-dashed border-line px-2 py-1.5 text-muted', 'opacity-60' => $before])>
                                     <span class="text-sm font-bold tabular-nums">{{ $cellDate->day }}</span>
@@ -122,10 +121,12 @@
                                             <span class="hidden rounded-full bg-brand-100 px-1.5 text-[0.625rem] font-semibold text-brand-700 sm:inline">today</span><span class="size-1.5 rounded-full bg-brand-600 sm:hidden" title="Today"></span>
                                         @endif
                                     </span>
-                                    <span class="text-xs text-muted tabular-nums">{{ number_format($cell['new']) }}{{ $smallDay ? ' leads' : '/'.number_format($cell['quota']) }}</span>
+                                    <span class="text-xs text-muted tabular-nums" @if ($cell['day_leads'] !== $cell['new']) title="{{ number_format($cell['new']) }} new · {{ number_format($cell['day_leads'] - $cell['new']) }} carried over (they filled the day's list then)" @endif>{{ number_format($cell['day_leads']) }} {{ \Illuminate\Support\Str::plural('lead', $cell['day_leads']) }}</span>
                                     <span class="hidden text-xs text-muted tabular-nums sm:block">{{ number_format($cell['repeat']) }} repeat</span>
                                     <span class="hidden text-xs text-muted tabular-nums sm:block">{{ number_format($cell['retained']) }} retained</span>
-                                    <span class="hidden text-xs text-muted tabular-nums sm:block">{{ number_format($cell['confirmed']) }}{{ $cell['confirmed_goal'] > 0 ? '/'.number_format($cell['confirmed_goal']).' orders' : ' '.\Illuminate\Support\Str::plural('order', $cell['confirmed']) }}</span>
+                                    {{-- Confirmed already counts her normal orders on a day that counts them (November 2026); later days count exclusive only. --}}
+                                    @php($allOrders = $cell['confirmed'])
+                                    <span class="hidden text-xs text-muted tabular-nums sm:block" @if ($cell['counts_normal'] && $cell['outside_orders'] > 0) title="{{ number_format($cell['exclusive_orders']) }} from her exclusive leads · {{ number_format($cell['outside_orders']) }} from normal leads" @endif>{{ number_format($allOrders) }}{{ $cell['confirmed_goal'] > 0 ? '/'.number_format($cell['confirmed_goal']).' orders' : ' '.\Illuminate\Support\Str::plural('order', $allOrders) }}</span>
                                     @if ($cell['is_day_off'])
                                         <span class="hidden text-xs font-semibold text-muted sm:block">Day off</span>
                                     @endif
@@ -133,7 +134,7 @@
                             @endif
                         @endforeach
                     </div>
-                    <p class="border-t border-line px-4 py-2 text-xs text-muted">Each day: new leads out of the daily quota, then repeat (CRD) and retained (FSD) buyers and confirmed orders out of the daily target, counting only customers on that day's list. Dashed days have not started.
+                    <p class="border-t border-line px-4 py-2 text-xs text-muted">Each day: new leads, then repeat (CRD) and retained (FSD) buyers from her exclusive leads, and all her confirmed orders (outside her exclusive leads too) out of the daily target. Dashed days have not started.
                         <a href="{{ route('segmentation.index', ['cra' => $cra->id, 'date' => $cra->exclusive_from->subDay()->toDateString()]) }}" class="font-medium text-brand-600 hover:underline">Days before the transfer are in the Segmentation Tracker.</a></p>
                 </x-panel>
 

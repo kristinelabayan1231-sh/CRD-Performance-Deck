@@ -7,8 +7,6 @@
     $per = fn (callable $value) => array_map(fn (array $month) => isset($byMonth[$month['key']]) ? $value($byMonth[$month['key']]) : null, $months);
     $sum = fn (callable $value) => array_sum(array_map($value, $byMonth));
     $bought = fn (array $entry) => $entry['figures']['actual']['repeat'] + $entry['figures']['actual']['retained'];
-    $worked = fn (array $entry) => array_sum(array_column($entry['figures']['days'], 'worked'));
-    $listedDays = fn (array $entry) => array_sum(array_column($entry['figures']['days'], 'listed'));
     $latestKey = array_key_last($byMonth);
     $latest = $byMonth[$latestKey];
     $latestLabel = \Carbon\CarbonImmutable::parse($latestKey.'-01')->format('M');
@@ -18,35 +16,48 @@
     $ownLabels = array_values(array_column(array_intersect_key($months, $ownIndexes), 'label'));
     $ownVersus = count($ownLabels) > 1 ? ($latestRunning ? $monthName($lastMonth) : end($ownLabels)).' vs '.$ownLabels[0] : '';
     $leadsTotal = $sum(fn (array $entry) => $entry['figures']['actual']['unique_leads']);
-    $boughtTotal = $sum($bought);
     $exclusiveGross = $sum(fn (array $entry) => $entry['sales']['exclusive']['gross']);
     $exclusiveOrders = $sum(fn (array $entry) => $entry['sales']['exclusive']['orders']);
     $exTiles = [
         ['Leads on her list', 'Leads still hers on the month\'s lists, each once. Target '.$number($latest['figures']['targets']['leads']).' a month.',
             $per(fn (array $entry) => $entry['figures']['actual']['unique_leads']), $compact, true, false, $number($leadsTotal), 'of '.$number($sum(fn (array $entry) => $entry['figures']['targets']['leads'])).' target'],
-        ['Worked on the day', 'Leads processed while on that day\'s list ÷ leads listed.',
-            $per(fn (array $entry) => $listedDays($entry) ? $worked($entry) / $listedDays($entry) : null), $percent, false, true,
-            $percent($sum($listedDays) ? $sum($worked) / $sum($listedDays) : null), $number($sum($worked)).' of '.$number($sum($listedDays))],
-        ['Bought (Repeat + Retained)', 'Customers on her lists who bought again. Goal '.$number($latest['figures']['targets']['repeat']).' this month ('.$latest['figures']['targets']['repeat_percent'].'%).',
-            $per($bought), $compact, true, false, $number($boughtTotal), 'customers'],
-        ['Bought ÷ leads', 'Repeat + Retained ÷ leads on her list.',
-            $per(fn (array $entry) => $entry['figures']['actual']['unique_leads'] ? $bought($entry) / $entry['figures']['actual']['unique_leads'] : null), $percent, false, true,
-            $percent($leadsTotal ? $boughtTotal / $leadsTotal : null), 'across the range'],
-        ['Confirmed orders', 'From customers on her lists, POS sales included. Target '.$number($latest['figures']['targets']['confirmed_orders']).' this month.',
-            $per(fn (array $entry) => $entry['figures']['actual']['confirmed']), $compact, true, false, $number($sum(fn (array $entry) => $entry['figures']['actual']['confirmed'])), 'orders'],
+        ['Confirmed orders', 'From customers on her lists, POS sales included; November also counts her normal orders. Target '.$number($latest['figures']['targets']['confirmed_orders']).' this month.',
+            $per(fn (array $entry) => $entry['figures']['actual']['confirmed']), $compact, true, false, $number($sum(fn (array $entry) => $entry['figures']['actual']['confirmed'])),
+            // How many came from repeat (CRD) and retained (FSD) customers.
+            'orders · '.$number($sum(fn (array $entry) => $entry['figures']['actual']['confirmed_by_type']['repeat'] ?? 0)).' repeat · '.$number($sum(fn (array $entry) => $entry['figures']['actual']['confirmed_by_type']['retained'] ?? 0)).' retained'],
+        // How many of her leads ordered: confirmed orders ÷ leads on her list.
+        ['Conversion', 'Confirmed orders ÷ leads on her list: how many of her leads ordered.',
+            $per(fn (array $entry) => $entry['figures']['actual']['unique_leads'] ? $entry['figures']['actual']['confirmed'] / $entry['figures']['actual']['unique_leads'] : null), $percent, false, true,
+            $percent($leadsTotal ? $sum(fn (array $entry) => $entry['figures']['actual']['confirmed']) / $leadsTotal : null),
+            $number($sum(fn (array $entry) => $entry['figures']['actual']['confirmed'])).' orders of '.$number($leadsTotal).' leads'],
         ['Exclusive sales', 'Her sales to her exclusive leads (assigned or tagged in POS).',
             $per(fn (array $entry) => $entry['sales']['exclusive']['gross']), $millions, true, false, $peso($exclusiveGross), $number($exclusiveOrders).' '.Str::plural('order', $exclusiveOrders).' · AOV '.$peso($exclusiveOrders ? $exclusiveGross / $exclusiveOrders : null)],
     ];
     // Her latest month against the team.
     $craRow = collect($craPerformance['rows'] ?? [])->first(fn (array $row) => $row['user']->id === $cra->id);
-    $teamCapacities = collect($craPerformance['rows'] ?? [])->pluck('capacity')->filter(fn ($capacity) => $capacity !== null);
     $latestTeam = collect($months)->firstWhere('key', $latestKey);
-    $herAov = $latest['sales']['exclusive']['orders'] ? $latest['sales']['exclusive']['gross'] / $latest['sales']['exclusive']['orders'] : null;
+    // The Exclusive Lead Tracker's AOV for the month: her exclusive leads' gross ÷ their confirmed orders.
+    $herAov = $latest['figures']['actual']['aov'];
+    // [label, hers, the team's, format, what the chip compares with, lines under the figure]. Capacity's parts: Segmentation =
+    // tracker leads she reached, Broadcast = her Pancake chats.
+    // Her latest figures: [label, hers, the team's, format, what the chip compares with (null: no chip), lines under the
+    // figure, the figure shown (when not hers formatted), a note right under the figure].
     $versusTeam = array_values(array_filter([
-        ['Exclusive AOV · '.$latestLabel, $herAov, $latestTeam['aov'] ?? null, $peso, 'team AOV'],
-        ['Capacity a day', $craRow['capacity'] ?? null, $teamCapacities->isNotEmpty() ? $teamCapacities->avg() : null, fn ($value) => $value === null ? '—' : number_format($value), 'team average'],
-        ['Share of team gross', $craRow['share'] ?? null, ($craPerformance['rows'] ?? []) ? 1 / count($craPerformance['rows']) : null, $percent, 'an even share'],
-    ], fn (array $row) => $row[1] !== null && $row[2] !== null));
+        ['Exclusive AOV · '.$latestLabel, $herAov, $latestTeam['aov'] ?? null, $peso, 'team AOV', []],
+        // Capacity to convert: the customers she converted a day, out of her leads a day (both averages), split as the CVR Tracker labels the orders.
+        ['Average capacity to convert a day', $craRow['convert_per_day'] ?? null, null, fn ($value) => $value === null ? '—' : number_format($value), null,
+            ($craRow['convert_per_day'] ?? null) === null ? [] : [
+                ['Segmentation', number_format($craRow['segmentation_per_day'])],
+                ['Broadcast', number_format($craRow['broadcast_per_day'])],
+                ['Pancake engagements', $craRow['engagements_per_day'] === null ? '—' : number_format($craRow['engagements_per_day'])],
+            ],
+            null,
+            ($craRow['leads_per_day'] ?? null) ? ['customers out of an average of', number_format($craRow['leads_per_day']), 'leads a day · '.number_format($craRow['convert_per_day'] / $craRow['leads_per_day'] * 100).'% converted'] : null],
+        // Her gross ÷ every CRA's gross in the months picked: her revenue as the figure, the share under it.
+        ['CRA revenue share', $craRow['share'] ?? null, null, $percent, null,
+            $craRow ? [[$percent($craRow['share']).' of '.$pesoShort($craPerformance['gross']).' CRA revenue', '']] : [],
+            $craRow ? $peso($craRow['gross']) : null],
+    ], fn (array $row) => $row[1] !== null));
     // The latest month's days: leads added to her list so far against the month's target, and buyers on a second scale.
     $days = $latest['figures']['days'];
     $dayCount = count($days);
@@ -73,7 +84,6 @@
     }
     $ty = fn (float $leads) => round(200 - $leads / ($target * 1.2) * 180, 1);
     $mixParts = collect($latest['figures']['actual']['mix'])->filter()->map(fn (int $count, string $source) => [$sourceLabels[$source] ?? $source, $count, ['leftover' => 'var(--pb-bc)', 'tagged' => 'var(--pb-excl)', 'high_value' => 'var(--pb-crd)', 'handled' => 'var(--pb-added)', 'fsa' => 'var(--pb-accent)', 'random' => 'var(--pb-fsd)'][$source] ?? 'var(--pb-react)', $number($count)])->values()->all();
-    $splitPeak = max(1, ...array_values(array_map(fn (array $entry) => $entry['sales']['overall']['gross'], $byMonth)));
 @endphp
 
 <section @if ($isFirstExclusive) id="exclusive" @endif aria-labelledby="exclusive-title-{{ $cra->id }}" style="{{ $glass }}">
@@ -86,21 +96,66 @@
             <p style="margin: 0; padding: 8px 12px; border-radius: 8px; background: var(--pb-chip); font-size: 12px; color: var(--pb-soft)">Exclusive leads started in {{ \App\Support\WorkingDate::realDayFor($cra->exclusive_from)->format('F Y') }}. Earlier months in the range show — here.</p>
         @endif
 
+        @php
+            // Her month goals as the Exclusive Lead Tracker shows them: leads, repeat purchases, confirmed orders.
+            $goalTargets = $latest['figures']['targets'];
+            $goalActual = $latest['figures']['actual'];
+            $goals = [
+                ['Leads', $goalActual['unique_leads'], $goalTargets['leads'], $number($latest['figures']['limits']['daily_leads']).' a day', $exclusiveColor],
+                ['Repeat purchases', $goalActual['repeat'] + $goalActual['retained'], $goalTargets['repeat'], $number($goalActual['repeat']).' repeat · '.$number($goalActual['retained']).' retained', $added],
+                ['Confirmed orders', $goalActual['confirmed'], $goalTargets['confirmed_orders'], $number($goalTargets['confirmed_orders_per_day']).' a day × '.$number($goalTargets['working_days']).' working days', 'var(--pb-bc)'],
+            ];
+        @endphp
+        <div class="flex flex-col gap-3" style="{{ $cell }}; padding: 14px">
+            <div class="flex flex-wrap items-baseline justify-between gap-2">
+                <h3 style="margin: 0; font-size: 14px; font-weight: 700">Month goals · {{ $latestLabel }}{{ $latestRunning ? ' so far' : '' }}</h3>
+                <a href="{{ route('exclusive-leads.index', ['cra' => $cra->id, 'view' => 'month', 'month' => $latestKey]) }}" style="font-size: 13px; font-weight: 600; {{ $link }}">Open in the Exclusive Lead Tracker →</a>
+            </div>
+            <div class="grid gap-3" style="grid-template-columns: repeat(auto-fit, minmax(180px, 1fr))">
+                @foreach ($goals as [$goalName, $goalValue, $goalTarget, $goalNote, $goalColor])
+                    @php
+                        $goalShare = $goalTarget > 0 ? min(1, $goalValue / $goalTarget) : 0;
+                    @endphp
+                    <div class="flex items-center gap-3">
+                        <svg viewBox="0 0 42 42" role="img" aria-label="{{ $goalName }}: {{ $number($goalValue) }} of {{ $number($goalTarget) }}" style="display: block; width: 72px; height: 72px; flex: none">
+                            <circle cx="21" cy="21" r="15.9155" style="fill: none; stroke: var(--pb-track); stroke-width: 5"></circle>
+                            @if ($goalShare > 0)
+                                <circle cx="21" cy="21" r="15.9155" style="fill: none; stroke: {{ $goalColor }}; stroke-width: 5; stroke-linecap: round; stroke-dasharray: {{ round($goalShare * 100, 2) }} {{ round(100 - $goalShare * 100, 2) }}; stroke-dashoffset: 25"></circle>
+                            @endif
+                            <text x="21" y="23.5" style="fill: var(--pb-text); font-size: 8px; font-weight: 700; text-anchor: middle">{{ $goalTarget > 0 ? number_format($goalValue / $goalTarget * 100) : 0 }}%</text>
+                        </svg>
+                        <span class="flex min-w-0 flex-col gap-0.5">
+                            <strong style="font-size: 13px">{{ $goalName }}</strong>
+                            <span style="font-size: 13px"><strong>{{ $number($goalValue) }}</strong> <span style="{{ $muted }}">of {{ $number($goalTarget) }}</span></span>
+                            <span style="font-size: 11px; {{ $muted }}">{{ $goalNote }}</span>
+                        </span>
+                    </div>
+                @endforeach
+            </div>
+        </div>
+
         @if ($versusTeam)
             <div class="grid gap-2.5" style="grid-template-columns: repeat(auto-fit, minmax(200px, 1fr))">
-                @foreach ($versusTeam as [$label, $hers, $team, $format, $teamName])
+                @foreach ($versusTeam as $versusRow)
                     @php
-                        $scale = max($hers, $team) ?: 1;
-                        $teamChip = $chip($hers, $team);
+                        [$label, $hers, $team, $format, $teamName, $lines] = $versusRow;
+                        // The figure shown, when it isn't the value compared (CRA revenue share shows her revenue).
+                        $shown = $versusRow[6] ?? $format($hers);
+                        $underFigure = $versusRow[7] ?? null;
+                        $teamChip = $teamName !== null && $team !== null ? $chip($hers, $team) : null;
                     @endphp
                     <div class="flex flex-col gap-1.5" style="{{ $cell }}; padding: 12px 14px">
                         <span style="font-size: 12px; font-weight: 700; {{ $muted }}">{{ $label }}</span>
-                        <span class="flex items-baseline gap-2"><span style="font-size: 22px; font-weight: 700">{{ $format($hers) }}</span><span style="font-size: 12px; {{ $muted }}">vs {{ $teamName }} {{ $format($team) }}</span></span>
-                        <span aria-hidden="true" class="flex flex-col gap-1">
-                            <span style="display: block; height: 7px; border-radius: 999px; width: {{ round($hers / $scale * 100, 1) }}%; background: {{ $exclusiveColor }}"></span>
-                            <span style="display: block; height: 7px; border-radius: 999px; width: {{ round($team / $scale * 100, 1) }}%; background: var(--pb-react)"></span>
-                        </span>
-                        <span style="{{ $teamChip['style'] }}">{{ $teamChip['text'] }} vs {{ $teamName }}</span>
+                        <span style="font-size: 22px; font-weight: 700">{{ $shown }}</span>
+                        @if ($underFigure)
+                            <span style="margin-top: -4px; font-size: 12px; {{ $muted }}">{{ $underFigure[0] }} <strong style="color: var(--pb-soft)">{{ $underFigure[1] }}</strong> {{ $underFigure[2] }}</span>
+                        @endif
+                        @foreach ($lines as [$lineName, $lineValue])
+                            <span class="flex items-baseline justify-between gap-2" style="font-size: 12px; {{ $muted }}"><span>{{ $lineName }}</span><strong style="color: var(--pb-soft)">{{ $lineValue }}</strong></span>
+                        @endforeach
+                        @if ($teamChip)
+                            <span style="{{ $teamChip['style'] }}">{{ $teamChip['text'] }} vs {{ $teamName }}</span>
+                        @endif
                     </div>
                 @endforeach
             </div>
@@ -145,8 +200,9 @@
             <p style="{{ $note }}; font-size: 12px">{{ $number($addedSoFar) }} added by day {{ $lastDay }}{{ $lastDay ? ' ('.$percent($addedSoFar / $target).' of the target)' : '' }} · {{ $number($latest['figures']['planned']['leads']) }} planned for the month{{ $latest['figures']['planned']['short_of_target'] ? ', '.$number($latest['figures']['planned']['short_of_target']).' short of the target' : '' }}. Hover a day for its numbers.</p>
         </div>
 
-        {{-- Six tiles: 3 + 3 on a wide screen rather than 5 and one left over. --}}
-        <div class="grid gap-2.5" style="grid-template-columns: repeat(auto-fit, minmax(max(240px, calc((100% - 20px) / 3)), 1fr))">
+        {{-- The four tiles two by two, with where the month's leads came from beside them; they stack on a narrow screen. --}}
+        <div class="flex flex-wrap items-stretch" style="gap: 10px">
+        <div class="grid gap-2.5" style="flex: 1.6 1 520px; min-width: 0; align-content: start; grid-template-columns: repeat(auto-fit, minmax(max(220px, calc((100% - 10px) / 2)), 1fr))">
             @foreach ($exTiles as [$label, $about, $values, $format, $flow, $isRate, $total, $totalNote])
                 @php
                     // Only her own months (from her exclusive start): her latest against her first.
@@ -171,13 +227,12 @@
             @endforeach
         </div>
 
-        <div class="grid gap-3" style="grid-template-columns: repeat(auto-fit, minmax(320px, 1fr))">
             @if ($mixParts)
-                <div class="flex flex-col gap-2.5" style="{{ $cell }}; padding: 14px">
+                <div class="flex flex-col gap-2.5" style="flex: 1 1 300px; min-width: 0; {{ $cell }}; padding: 14px">
                     <h3 style="margin: 0; font-size: 14px; font-weight: 700">Where {{ $latestLabel }}'s leads came from</h3>
-                    <div class="flex flex-wrap items-center gap-4">
+                    <div class="flex flex-col items-center justify-center gap-4" style="flex: 1">
                         {!! $donut($mixParts, $number(array_sum(array_column($mixParts, 1))), 'leads listed', 'Donut: '.$latestLabel.' list by why each lead is on it') !!}
-                        <ul class="flex flex-col gap-1.5" style="flex: 1 1 150px; margin: 0; padding: 0; list-style: none; font-size: 12px">
+                        <ul class="flex flex-col gap-1.5" style="width: 100%; max-width: 260px; margin: 0; padding: 0; list-style: none; font-size: 12px">
                             @foreach ($mixParts as [$name, $count, $color])
                                 <li class="flex items-center gap-1.5"><span aria-hidden="true" style="{{ $swatch }}; background: {{ $color }}"></span><span style="flex: 1">{{ $name }}</span><strong>{{ $number($count) }}</strong></li>
                             @endforeach
@@ -185,27 +240,6 @@
                     </div>
                 </div>
             @endif
-            <div class="flex flex-col gap-2.5" style="{{ $cell }}; padding: 14px">
-                <h3 style="margin: 0; font-size: 14px; font-weight: 700">Her exclusive vs normal sales</h3>
-                <span style="font-size: 12px; {{ $muted }}">Exclusive = her exclusive leads (assigned or tagged in POS). Normal = customers she caters on Pancake.</span>
-                @foreach ($byMonth as $monthKey => $entry)
-                    @php
-                        $overall = $entry['sales']['overall']['gross'];
-                        $exclusiveShare = $overall ? $entry['sales']['exclusive']['gross'] / $overall : 0;
-                    @endphp
-                    <div class="grid items-center gap-2" title="Exclusive {{ $peso($entry['sales']['exclusive']['gross']) }} ({{ $number($entry['sales']['exclusive']['orders']) }} orders) · normal {{ $peso($entry['sales']['normal']['gross']) }} ({{ $number($entry['sales']['normal']['orders']) }} orders)" style="grid-template-columns: 48px minmax(0, 1fr) 76px; font-size: 12px">
-                        <span style="font-weight: 700; color: var(--pb-soft)">{{ \Carbon\CarbonImmutable::parse($monthKey.'-01')->format('M') }}</span>
-                        <span class="flex overflow-hidden" style="height: 22px; width: {{ round($overall / $splitPeak * 100, 1) }}%; min-width: 24px; border-radius: 6px; background: var(--pb-react)">
-                            <span class="flex items-center justify-center" style="width: {{ round($exclusiveShare * 100, 1) }}%; background: {{ $exclusiveColor }}; font-size: 11px; font-weight: 700; color: #111111">{{ $exclusiveShare >= .15 ? number_format($exclusiveShare * 100).'%' : '' }}</span>
-                        </span>
-                        <span style="text-align: right; font-weight: 700">{{ $millions($overall) }}</span>
-                    </div>
-                @endforeach
-                <span class="flex flex-wrap gap-3.5" style="font-size: 12px; color: var(--pb-soft)">
-                    <span class="flex items-center gap-1.5"><span aria-hidden="true" style="{{ $swatch }}; background: {{ $exclusiveColor }}"></span>Exclusive</span>
-                    <span class="flex items-center gap-1.5"><span aria-hidden="true" style="{{ $swatch }}; background: var(--pb-react)"></span>Normal</span>
-                </span>
-            </div>
         </div>
     </div>
 </section>

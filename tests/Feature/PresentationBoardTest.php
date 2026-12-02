@@ -16,14 +16,14 @@ use App\Models\User;
 use App\Services\ConversionBreakdown;
 use App\Services\CustomerChurn;
 use App\Services\DailyIncomeStatement;
-use App\Services\DeliveredRetention;
 use App\Services\HighValueCustomers;
 use App\Services\LeadGenerator;
 use App\Services\PancakePageBackfill;
 use App\Services\PresentationBoard;
 use App\Services\PresentationBoardCras;
-use App\Services\SegmentationStats;
 use App\Support\CustomerPrivacy;
+use App\Support\UpsellBreakdown;
+use App\Support\WorkingDate;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
@@ -222,71 +222,137 @@ class PresentationBoardTest extends TestCase
         $this->assertSame(1, $this->month($snapshot, '2026-01')['added']);
     }
 
-    public function test_months_before_the_tracker_match_the_dashboards_retained_and_repeat(): void
+    private function craOrder(string $phone, string $day, string $seller = self::CRD_SELLER, int $status = 3): void
     {
-        $this->delivery('0981', '2026-03-05', LogisticsOrder::TEAM_FSD);
-        $this->delivery('0981', '2026-03-20', LogisticsOrder::TEAM_FSD);
-        $this->delivery('0982', '2026-03-06', LogisticsOrder::TEAM_FSD);
-        $this->delivery('0983', '2026-03-07', LogisticsOrder::TEAM_CRD);
-        PancakeOrder::create(['pancake_order_id' => 'R1', 'ordered_on' => '2026-03-25', 'seller_name' => self::CRD_SELLER, 'phone_key' => '0981', 'status' => 3, 'total_price' => 500]);
-        PancakeOrder::create(['pancake_order_id' => 'R2', 'ordered_on' => '2026-04-02', 'seller_name' => self::CRD_SELLER, 'phone_key' => '0983', 'status' => 3, 'total_price' => 500]);
+        PancakeOrder::create([
+            'pancake_order_id' => 'C'.++$this->seq, 'ordered_on' => $day, 'seller_name' => $seller, 'phone_number' => $phone, 'phone_key' => $phone,
+            'status' => $status, 'total_price' => 500, 'conversion_type' => PancakeOrder::SEGMENTATION, 'items' => [['name' => 'Sinuxyl', 'qty' => 1]],
+        ]);
+    }
+
+    public function test_a_due_lead_counts_as_ordered_only_with_a_cra_order_within_30_days_of_running_out(): void
+    {
+        // Each runs out Mar 2.
+        $this->delivery('2001', '2026-02-01', LogisticsOrder::TEAM_FSD);
+        $this->craOrder('2001', '2026-03-20');
+        $this->delivery('2002', '2026-02-01', LogisticsOrder::TEAM_FSD);
+        $this->craOrder('2002', '2026-04-02');
+        $this->delivery('2003', '2026-02-01', LogisticsOrder::TEAM_FSD);
+        $this->craOrder('2003', '2026-03-10', self::FSD_SELLER);
+        $this->delivery('2004', '2026-02-01', LogisticsOrder::TEAM_CRD);
+        $this->craOrder('2004', '2026-04-01');
 
         $march = $this->month($this->snapshot(), '2026-03');
-        $dashboard = app(DeliveredRetention::class)->customers(CarbonImmutable::parse('2026-03-01'), CarbonImmutable::parse('2026-03-31'));
 
-        $this->assertSame('deliveries', $march['source']);
+        $this->assertSame(3, $march['fsd_leads']);
         $this->assertSame(1, $march['retained']);
-        $this->assertSame($dashboard['retained'], $march['retained']);
-        $this->assertSame($dashboard['repeat'], $march['repeat']);
-        $this->assertSame($dashboard['leads']['retained'], $march['retained_base']);
-        $this->assertSame($dashboard['leads']['repeat'], $march['repeat_base']);
+        $this->assertSame(3, $march['retained_base']);
+        $this->assertSame(1, $march['crd_leads']);
+        $this->assertSame(1, $march['repeat']);
+        $this->assertSame(2, $march['conversion_customers']);
+        $this->assertSame(0.5, $march['conversion_rate']);
+        $this->assertSame(['2001'], array_column(app(PresentationBoard::class)->listed('retained', '2026-03', '2026-03'), 0));
     }
 
-    public function test_tracker_months_match_the_dashboards_retained_and_repeat(): void
+    public function test_orders_split_by_when_they_came_against_running_out_and_add_up_to_orders(): void
     {
-        foreach ([['0991', Lead::TYPE_FSD, '2026-10-05', '2026-10-05'], ['0992', Lead::TYPE_CRD, '2026-10-06', '2026-10-20'], ['0993', Lead::TYPE_CRD, '2026-10-07', null]] as $i => [$phone, $type, $listed, $bought]) {
-            Lead::create([
-                'order_id' => "T{$i}", 'customer_name' => 'Buyer', 'phone_number' => $phone, 'product_name' => 'Sinuxyl', 'qty' => 1, 'delivered_date' => '2026-09-01', 'consumption_days' => 30,
-                'est_out_of_stock_date' => $listed, 'listed_on' => $listed, 'lead_type' => $type, 'assigned_to' => $this->cra->id,
-                'repeat_purchase' => $bought ? 'yes' : null, 'repeat_purchase_on' => $bought,
-            ]);
-        }
+        $this->delivery('2101', '2026-02-01', LogisticsOrder::TEAM_FSD);
+        $this->craOrder('2101', '2026-03-05');
+        // Ordered 10 days before running out (Mar 2): not a lead.
+        $this->delivery('2102', '2026-02-01', LogisticsOrder::TEAM_FSD);
+        $this->craOrder('2102', '2026-02-20');
+        // Ordered 39 days after running out (Mar 2).
+        $this->delivery('2107', '2026-02-01', LogisticsOrder::TEAM_FSD);
+        $this->craOrder('2107', '2026-04-10');
+        // 8 days after running out (Mar 2), on a page not counted for leads.
+        $this->delivery('2109', '2026-02-01', LogisticsOrder::TEAM_FSD, page: '999');
+        $this->craOrder('2109', '2026-03-10');
+        // Bought before, without a delivery on record.
+        $this->craOrder('2108', '2026-02-01');
+        $this->craOrder('2108', '2026-03-20');
+        // Ran out Dec 20, 2025: its 30 days still claim a January order.
+        $this->delivery('2103', '2025-11-21', LogisticsOrder::TEAM_FSD);
+        $this->craOrder('2103', '2026-01-10');
+        $this->craOrder('2104', '2026-03-15');
+        $this->craOrder('2105', '2026-03-16', status: PancakeOrder::CANCELED);
+        $this->craOrder('2106', '2026-03-17', self::FSD_SELLER);
 
-        $october = $this->month($this->snapshot(), '2026-10');
-        $from = CarbonImmutable::parse('2026-10-01');
-        $to = CarbonImmutable::parse('2026-10-31');
-        $dashboard = app(SegmentationStats::class)->customers(LeadGenerator::cras(), $from, $to, $from, $to);
+        $range = app(PresentationBoard::class)->range($this->snapshot(), '2026-01', '2026-04', 'monthly');
+        $totals = $range['totals'];
 
-        $this->assertSame('tracker', $october['source']);
-        $this->assertSame($dashboard['retained'], $october['retained']);
-        $this->assertSame($dashboard['repeat'], $october['repeat']);
-        $this->assertSame($dashboard['leads']['retained'], $october['retained_base']);
-        $this->assertSame($dashboard['leads']['repeat'], $october['repeat_base']);
-        $this->assertNotNull($october['conversion']);
+        $this->assertSame(1, $range['months'][0]['orders_fsd']);
+        $this->assertSame(0, $range['months'][0]['fsd_leads']);
+        $this->assertSame(2, $totals['orders_fsd']);
+        $this->assertSame(0, $totals['orders_crd']);
+        $this->assertSame(1, $totals['orders_within']);
+        $this->assertSame(3, $totals['orders_in_range']);
+        $this->assertSame(1, $totals['orders_early']);
+        $this->assertEquals(10, $totals['early_days_average']);
+        $this->assertSame(1, $totals['orders_late']);
+        // Late, but still the FSD lead they were due as (2107); 2102 ordered early on an FSD supply.
+        $this->assertSame(1, $totals['orders_late_fsd']);
+        $this->assertSame(0, $totals['orders_late_other']);
+        $this->assertSame(1, $totals['fsd_late']);
+        // Late counts on the month of the late order (2107 was due in March, ordered in April).
+        $this->assertSame(1, $range['months'][3]['fsd_late']);
+        $this->assertSame(0, $range['months'][2]['fsd_late']);
+        $this->assertSame(1, $totals['fsd_early']);
+        $this->assertSame(0, $totals['crd_early']);
+        // Every FSD retained customer: 2101 within 30 days, 2107 late, 2102 early.
+        $this->assertSame([1, 3], [$totals['retained'], $totals['retained_total']]);
+        $wins = collect(app(PresentationBoard::class)->wins($range['months'], $totals, CarbonImmutable::parse('2026-11-06')))->keyBy('kind');
+        $this->assertSame('3 customers', $wins['fsd']['value']);
+        $this->assertStringContainsString('1 within 30 days of running out', $wins['fsd']['line']);
+        $this->assertStringContainsString('+ 1 late + 1 early', $wins['fsd']['line']);
+        $this->assertSame(1, $totals['orders_reorder']);
+        // 2104, 2108's first order and the canceled 2105 (canceled orders count, as in Shecom).
+        $this->assertSame(3, $totals['orders_new']);
+        $this->assertSame($totals['orders'], array_sum(array_map(fn (string $source) => $totals[$source], array_keys(PresentationBoard::ORDER_SOURCES))));
+
+        // The card lists within range once, naming its parts on one line, so its rows add up to the total shown.
+        app(PresentationBoard::class)->refresh();
+        $this->actingAs($this->supervisor)->get(route('presentation-board.index', ['from' => '2026-01', 'to' => '2026-04']))->assertOk()
+            ->assertSeeInOrder(['Reordered within range', 'Of which: FSD leads 2 · CRD leads 0 · Not a due lead 1', 'Reordered early', 'Total orders', $totals['orders']]);
     }
 
-    public function test_conversion_splits_into_fsd_and_crd_leads_that_add_up_to_segmentation(): void
+    public function test_conversion_adds_late_and_early_customers_once_a_month(): void
     {
-        foreach ([['0981', Lead::TYPE_FSD, '2026-10-05', '2026-10-05'], ['0982', Lead::TYPE_CRD, '2026-10-06', '2026-10-20'], ['0983', Lead::TYPE_CRD, '2026-10-07', null]] as $i => [$phone, $type, $listed, $bought]) {
-            Lead::create([
-                'order_id' => "C{$i}", 'customer_name' => 'Buyer', 'phone_number' => $phone, 'product_name' => 'Sinuxyl', 'qty' => 1, 'delivered_date' => '2026-09-01', 'consumption_days' => 30,
-                'est_out_of_stock_date' => $listed, 'listed_on' => $listed, 'lead_type' => $type, 'assigned_to' => $this->cra->id,
-                'repeat_purchase' => $bought ? 'yes' : null, 'repeat_purchase_on' => $bought,
-            ]);
-        }
-        $board = app(PresentationBoard::class);
-        $board->refresh();
+        // Due Mar 2 (CRD lead), orders Mar 20: converted.
+        $this->delivery('2401', '2026-02-01', LogisticsOrder::TEAM_CRD);
+        $this->craOrder('2401', '2026-03-20');
+        // Supply runs to Apr 3; orders twice in March while not due: one early reorderer.
+        $this->delivery('2402', '2026-03-05', LogisticsOrder::TEAM_CRD);
+        $this->craOrder('2402', '2026-03-12');
+        $this->craOrder('2402', '2026-03-18');
+        // Due Mar 2 and orders a day early: early, but already on March's due list.
+        $this->delivery('2403', '2026-02-01', LogisticsOrder::TEAM_CRD);
+        $this->craOrder('2403', '2026-03-01');
 
-        $range = $board->range($board->snapshot(), '2026-01', '2026-10', 'monthly');
-        $leads = $range['totals']['conversion_leads'];
-        $segmentation = $range['months'][9]['conversion']['sc'];
+        $march = $this->month($this->snapshot(), '2026-03');
 
-        $this->assertSame(['customers' => 1, 'base' => 1, 'rate' => 1.0], $leads['fsd']);
-        $this->assertSame(['customers' => 1, 'base' => 2, 'rate' => 0.5], $leads['crd']);
-        $this->assertSame($segmentation['customers'], $leads['fsd']['customers'] + $leads['crd']['customers']);
-        $this->assertSame($segmentation['base'], $leads['fsd']['base'] + $leads['crd']['base']);
-        $this->actingAs($this->supervisor)->get(route('presentation-board.index', ['from' => '2026-01', 'to' => '2026-10']))
-            ->assertOk()->assertSeeInOrder(['Conversion', 'combined', 'FSD leads', '100.0%', '1 of 1', 'CRD leads', '50.0%', '1 of 2']);
+        $this->assertSame(3, $march['orders_early']);
+        $this->assertSame(1, $march['early_customers']);
+        $this->assertSame(2, $march['crd_leads']);
+        $this->assertSame(1, $march['repeat']);
+        $this->assertSame(0.5, $march['due_conversion_rate']);
+        // Conversion uses the cards' totals: 2401 repeat plus both early customers (2402, 2403), once each.
+        $this->assertSame(2, $march['crd_early']);
+        $this->assertSame(3, $march['repeat_total']);
+        $this->assertSame(3, $march['conversion_customers']);
+        $this->assertSame(4, $march['conversion_base']);
+        $this->assertEqualsWithDelta(3 / 4, $march['conversion_rate'], 1e-9);
+    }
+
+    public function test_a_lead_still_within_its_30_days_is_counted_as_open(): void
+    {
+        // Runs out Oct 30; the snapshot is taken Nov 6.
+        $this->delivery('2201', '2026-10-01', LogisticsOrder::TEAM_FSD);
+        $this->delivery('2202', '2026-08-01', LogisticsOrder::TEAM_FSD);
+
+        $snapshot = $this->snapshot();
+
+        $this->assertSame(1, $this->month($snapshot, '2026-10')['fsd_open']);
+        $this->assertSame(0, $this->month($snapshot, '2026-08')['fsd_open']);
     }
 
     public function test_churn_matches_customer_churn_and_adds_up_from_its_days(): void
@@ -305,12 +371,14 @@ class PresentationBoardTest extends TestCase
         $this->assertSame($churn['all']['reactivation'], $july['all_reactivation']);
     }
 
-    public function test_sales_are_conversion_breakdowns_gross_of_every_cra_split_over_products(): void
+    public function test_sales_are_every_cra_order_but_deleted_canceled_and_untagged_too_as_shecom_counts_them(): void
     {
         $this->sale('2026-08-03', 1000);
         $this->sale('2026-08-04', 400, status: PancakeOrder::CANCELED);
         $this->sale('2026-08-05', 300, status: 7);
         $this->sale('2026-08-06', 900, shecom: 800);
+        // Never tagged, after the tags started: Shecom still counts it as the CRA's sale.
+        $this->sale('2026-08-07', 250)->forceFill(['conversion_type' => null])->save();
         PancakeOrder::create(['pancake_order_id' => 'NOTCRA', 'ordered_on' => '2026-08-03', 'seller_name' => self::FSD_SELLER, 'phone_key' => '09', 'status' => 3, 'total_price' => 5000, 'conversion_type' => PancakeOrder::SEGMENTATION]);
 
         $board = app(PresentationBoard::class);
@@ -319,13 +387,15 @@ class PresentationBoardTest extends TestCase
         $to = CarbonImmutable::parse('2026-08-31');
         $breakdown = ConversionBreakdown::sum(app(ConversionBreakdown::class)->days(LeadGenerator::cras(), $from, $to)[$this->cra->id]);
 
-        $this->assertEquals(2200, $range['totals']['gross']);
-        $this->assertEquals($breakdown['gross'], $range['totals']['gross']);
-        $this->assertSame($breakdown['orders'], $range['totals']['orders']);
+        // Conversion Breakdown keeps tagged orders only and leaves canceled ones out of its order count.
+        $this->assertEquals($breakdown['gross'] + 250, $range['totals']['gross']);
+        $this->assertEquals(2450, $range['totals']['gross']);
+        $this->assertSame(4, $range['totals']['orders']);
+        $this->assertEquals(250, $range['totals']['untagged_gross']);
         $this->assertEquals(800, $range['totals']['shecom_gross']);
         $this->assertSame('Sinuxyl', $range['products'][0]['name']);
-        $this->assertEquals(2200, $range['products'][0]['sales']);
-        $this->assertSame(2, $range['products'][0]['orders']);
+        $this->assertEquals(2450, $range['products'][0]['sales']);
+        $this->assertSame(4, $range['products'][0]['orders']);
     }
 
     public function test_sales_split_into_segmentation_and_broadcast_by_tag_with_the_cvr_trackers_type_winning(): void
@@ -342,9 +412,10 @@ class PresentationBoardTest extends TestCase
 
         $this->assertEquals(1300, $totals['sc_gross']);
         $this->assertSame(2, $totals['sc_orders']);
+        // The canceled Broadcast order counts too, as in Shecom.
         $this->assertEquals(800, $totals['bc_gross']);
-        $this->assertSame(1, $totals['bc_orders']);
-        $this->assertEquals(800, $totals['bc_aov']);
+        $this->assertSame(2, $totals['bc_orders']);
+        $this->assertEquals(400, $totals['bc_aov']);
         $this->assertEquals(500, $totals['untagged_gross']);
         $this->assertEquals($totals['gross'], $totals['sc_gross'] + $totals['bc_gross'] + $totals['untagged_gross']);
         $this->assertEquals(500, $range['months'][0]['untagged_gross']);
@@ -430,6 +501,34 @@ class PresentationBoardTest extends TestCase
         $this->assertEquals(800, $products['Haplunas']['upsell_value']);
         $this->assertEquals(['Haplunas' => 800, 'Garlic Oil' => 600], array_column($products['Sinuxyl']['upsold'], 'value', 'name'));
         $this->assertEquals(1400, $products['Sinuxyl']['upsold_value']);
+    }
+
+    public function test_an_add_on_tsd_processed_is_left_out_and_one_the_cra_sold_takes_its_share_so_the_breakdown_is_gross(): void
+    {
+        Product::create(['name' => 'Haplunas', 'keywords' => 'Haplunas', 'consumption_days' => 30, 'srp' => 500, 'is_tsd' => true]);
+        $this->order('0986', '2026-07-10', ['Sinuxyl' => 1]);
+        $priced = fn (string $id, string $day, int $haplunas, float $shecom, float $tsd) => PancakeOrder::create([
+            'pancake_order_id' => $id, 'ordered_on' => $day, 'seller_name' => self::CRD_SELLER, 'phone_key' => '0986', 'status' => 3,
+            'total_price' => 1000 + $haplunas, 'conversion_type' => PancakeOrder::SEGMENTATION,
+            'items' => [['name' => 'Sinuxyl', 'qty' => 1, 'price' => 1000], ['name' => 'Haplunas', 'qty' => 1, 'price' => $haplunas]],
+        ])->forceFill(['shecom_sales' => $shecom, 'shecom_tsd_sales' => $tsd])->save();
+        // Telesales processed the Haplunas (Shecom's child row): TSD's sale, not the CRA's.
+        $priced('TSDS', '2026-08-05', 800, 1000, 800);
+        // The CRA sold the Haplunas: Shecom's 1,500 includes it, split by Pancake's prices.
+        $priced('CRAS', '2026-08-03', 500, 1500, 0);
+
+        $range = app(PresentationBoard::class)->range($this->snapshot(), '2026-08', '2026-08', 'monthly');
+        $products = array_column($range['products'], null, 'name');
+        $split = UpsellBreakdown::totals($range, ['Haplunas']);
+
+        $this->assertEquals(2000, $products['Sinuxyl']['sales']);
+        $this->assertEquals(500, $products['Haplunas']['sales']);
+        $this->assertSame(1, $products['Haplunas']['orders']);
+        $this->assertEquals(['Haplunas' => 500], array_column($products['Sinuxyl']['upsold'], 'value', 'name'));
+        $this->assertEquals(2500, $range['totals']['gross']);
+        $this->assertEquals(2000, $split['main']);
+        $this->assertEquals(500, $split['upsell']);
+        $this->assertEquals($range['totals']['gross'], $split['total']);
     }
 
     public function test_top_products_shows_its_own_dates_and_rejects_a_backwards_range(): void
@@ -629,7 +728,7 @@ class PresentationBoardTest extends TestCase
         $this->assertCount(61, $both['periods']);
     }
 
-    public function test_cra_performance_gross_matches_the_boards_sales_and_capacity_divides_by_days_answered(): void
+    public function test_cra_performance_gross_matches_the_boards_sales_and_engagements_divide_by_days_with_any(): void
     {
         $this->sale('2026-06-03', 700)->forceFill(['conversion_type' => null])->save();
         $this->sale('2026-08-03', 1000);
@@ -646,11 +745,76 @@ class PresentationBoardTest extends TestCase
 
         $this->assertEquals($board['totals']['gross'], $row['gross']);
         $this->assertEquals(2200, $row['gross']);
-        $this->assertSame(2, $row['orders']);
-        $this->assertEquals(1100, $row['aov']);
-        $this->assertEquals(20, $row['capacity']);
-        $this->assertSame(2, $row['answered_days']);
+        // The canceled order counts as an order too, as in Shecom.
+        $this->assertSame(3, $row['orders']);
+        $this->assertEqualsWithDelta(2200 / 3, $row['aov'], 0.01);
+        $this->assertSame($board['totals']['orders'], $row['orders']);
+        // Three customers on three days, all Segmentation: one a day; 40 Pancake engagements over the 2 days with any.
+        $this->assertEquals(1, $row['convert_per_day']);
+        $this->assertEquals(1, $row['segmentation_per_day']);
+        $this->assertEquals(0, $row['broadcast_per_day']);
+        $this->assertEquals(20, $row['engagements_per_day']);
+        $this->assertNull($row['leads_per_day']);
         $this->assertEquals(2900, $cras->range($snapshot, '2026-01', '2026-11')['gross']);
+    }
+
+    public function test_a_cra_who_left_counts_for_the_months_they_sold_on_the_board_and_in_cra_performance(): void
+    {
+        $left = User::create([
+            'email' => 'rose@example.com', 'display_name' => 'Rose', 'pancake_name' => 'CRD ROSE', 'role_id' => Role::firstWhere('slug', Role::CRA)->id,
+            'is_active' => false,
+        ]);
+        $left->forceFill(['deactivated_at' => '2026-09-20 03:00:00'])->save();
+        Setting::put('customers.crd_accounts', json_encode([self::CRD_SELLER, 'CRD ROSE']));
+        $sold = fn (string $id, string $day) => PancakeOrder::create([
+            'pancake_order_id' => $id, 'ordered_on' => $day, 'seller_name' => 'CRD ROSE', 'phone_key' => '09'.$id, 'status' => 3,
+            'total_price' => 600, 'conversion_type' => PancakeOrder::SEGMENTATION, 'items' => [['name' => 'Sinuxyl', 'qty' => 1]],
+        ]);
+        $sold('R1', '2026-08-10');
+        $sold('R2', '2026-09-10');
+        // After she left her account isn't a CRA's any more.
+        $sold('R3', '2026-10-10');
+        $this->sale('2026-08-03', 1000);
+        $this->mock(DailyIncomeStatement::class)->shouldReceive('netIncome')->andReturn([]);
+
+        $board = app(PresentationBoard::class)->range($this->snapshot(), '2026-08', '2026-10', 'monthly');
+        $cras = app(PresentationBoardCras::class);
+        $performance = $cras->range($cras->build(CarbonImmutable::parse('2026-11-06')), '2026-08', '2026-10');
+
+        $this->assertSame([2, 1, 0], array_column($board['months'], 'orders'));
+        $this->assertEquals(2200, $board['totals']['gross']);
+        $this->assertEquals($board['totals']['gross'], $performance['gross']);
+        $this->assertEquals(['Regina' => 1000, 'Rose' => 1200], collect($performance['rows'])->mapWithKeys(fn (array $row) => [$row['user']->display_name => $row['gross']])->all());
+    }
+
+    public function test_capacity_to_convert_counts_customers_a_day_out_of_the_leads_on_her_list(): void
+    {
+        $day = CarbonImmutable::parse('2026-08-10');
+        $listed = WorkingDate::leadDayFor($day)->toDateString();
+        foreach (['A1', 'A2', 'A3', 'A4'] as $orderId) {
+            Lead::create([
+                'order_id' => $orderId, 'customer_name' => 'Buyer', 'phone_number' => '09'.$orderId, 'product_name' => 'Sinuxyl', 'qty' => 1, 'delivered_date' => '2026-07-01',
+                'consumption_days' => 30, 'est_out_of_stock_date' => $listed, 'listed_on' => $listed, 'lead_type' => Lead::TYPE_CRD, 'assigned_to' => $this->cra->id,
+            ]);
+        }
+        $order = fn (string $phone, string $type) => PancakeOrder::create([
+            'pancake_order_id' => 'K'.++$this->seq, 'ordered_on' => '2026-08-10', 'seller_name' => self::CRD_SELLER, 'phone_key' => $phone,
+            'status' => 3, 'total_price' => 500, 'conversion_type' => $type, 'items' => [['name' => 'Sinuxyl', 'qty' => 1]],
+        ]);
+        // One Segmentation customer (twice in the day: once) and one Broadcast customer.
+        $order('0911', PancakeOrder::SEGMENTATION);
+        $order('0911', PancakeOrder::SEGMENTATION);
+        $order('0922', PancakeOrder::BROADCAST);
+        $this->mock(DailyIncomeStatement::class)->shouldReceive('netIncome')->andReturn([]);
+
+        $cras = app(PresentationBoardCras::class);
+        $row = $cras->range($cras->build(CarbonImmutable::parse('2026-11-06')), '2026-08', '2026-08')['rows'][0];
+
+        $this->assertEquals(2, $row['convert_per_day']);
+        $this->assertEquals(4, $row['leads_per_day']);
+        $this->assertEquals(1, $row['segmentation_per_day']);
+        $this->assertEquals(1, $row['broadcast_per_day']);
+        $this->assertSame(3, $row['orders']);
     }
 
     public function test_cra_performance_ni_shows_only_with_november_in_the_range_and_ranks_by_gross(): void
@@ -708,8 +872,8 @@ class PresentationBoardTest extends TestCase
 
         Cache::forever(PresentationBoardCras::CACHE_KEY, [
             'months' => [
-                '2026-10' => [$this->cra->id => ['gross' => 1000.0, 'orders' => 2, 'answered' => 60, 'answered_days' => 2, 'ni' => null]],
-                '2026-11' => [$this->cra->id => ['gross' => 2000.0, 'orders' => 2, 'answered' => 120, 'answered_days' => 2, 'ni' => -500.0]],
+                '2026-10' => [$this->cra->id => ['gross' => 1000.0, 'orders' => 2, 'converted' => 60, 'converted_days' => 2, 'converted_sc' => 60, 'converted_bc' => 0, 'converted_untagged' => 0, 'leads' => 200, 'lead_days' => 2, 'engagements' => 40, 'engagement_days' => 2, 'ni' => null]],
+                '2026-11' => [$this->cra->id => ['gross' => 2000.0, 'orders' => 2, 'converted' => 120, 'converted_days' => 2, 'converted_sc' => 100, 'converted_bc' => 20, 'converted_untagged' => 0, 'leads' => 200, 'lead_days' => 2, 'engagements' => 50, 'engagement_days' => 1, 'ni' => -500.0]],
             ],
             'high_value' => [$this->cra->id => ['high_aov' => 7, 'vip' => 2]],
         ]);
@@ -723,8 +887,10 @@ class PresentationBoardTest extends TestCase
             ->assertSee('100.0% of team gross')
             // Each month's dot opens its gross, orders and AOV, and its change from the month before.
             ->assertSeeInOrder(['data-cra-dot="1"', 'Nov 1–6 2026', '₱2,000', '2 orders · AOV ₱1,000', 'vs Oct'], false)
-            // The table: the last month vs the first with sales, AOV and capacity a day included.
-            ->assertSeeInOrder(['data-cra-compare="default"', 'Nov 1–6 vs Oct', 'AOV', '₱1,000', '₱500', 'Capacity a day', '60', '30', 'High AOV', '7'], false)
+                        // High AOV and VIP beside her name.
+            ->assertSeeInOrder(['Regina', 'High AOV', '7', 'VIP', '2'], false)
+            // Capacity to convert: 60 customers a day of 100 leads a day, then its parts for the month shown.
+            ->assertSeeInOrder(['data-cra-compare="default"', 'Nov 1–6 vs Oct', 'AOV', '₱1,000', '₱500', 'Average capacity to convert a day', 'of an average of 100 leads a day · 60%', '60', '30', 'Segmentation', '50', 'Broadcast', '10', 'Pancake engagements', '50'], false)
             ->assertDontSee('These figures appear after the next scheduled refresh.');
     }
 
@@ -743,8 +909,13 @@ class PresentationBoardTest extends TestCase
         $board()->assertOk()->assertDontSee('Leads on her list');
 
         app(PresentationBoardCras::class)->refresh();
-        $board()->assertOk()->assertSeeInOrder(['Exclusive leads · Regina', 'Leads on her list', 'Her exclusive vs normal sales']);
+        // The exclusive vs normal sales chart is gone.
+        $board()->assertOk()->assertSeeInOrder(['Exclusive leads · Regina', 'Leads on her list'])->assertDontSee('Her exclusive vs normal sales');
         $board()->assertOk()->assertSee(' quota) · running 0 of ');
+        // Her share of every CRA's revenue, with the amounts behind it.
+        $board()->assertOk()->assertSeeInOrder(['CRA revenue share', '₱1,000', '100.0% of ₱1,000 CRA revenue'])->assertDontSee('Share of team gross')->assertDontSee('vs an even share');
+        // Her month goals as the Exclusive Lead Tracker shows them, with a link to it.
+        $board()->assertOk()->assertSeeInOrder(['Month goals', 'Open in the Exclusive Lead Tracker', 'Leads', 'Repeat purchases', 'Confirmed orders']);
     }
 
     public function test_the_page_needs_its_permission_and_says_so_until_the_first_snapshot(): void
@@ -798,21 +969,6 @@ class PresentationBoardTest extends TestCase
             ->assertSee(route('customers.churn', ['from' => '2026-07-01', 'to' => '2026-11-06', 'status' => 'lost', 'list' => 'fsd']));
         $this->get(route('presentation-board.customers', ['metric' => 'fsd_leads', 'from' => '2026-03', 'to' => '2026-03']))
             ->assertOk()->assertSee('FSD leads')->assertSee('1 customer,')->assertSeeInOrder(['1301', 'Sinuxyl', 'L1', 'Feb 1, 2026', 'Mar 2, 2026']);
-    }
-
-    public function test_retained_and_repeat_open_their_customers_from_deliveries_and_the_tracker(): void
-    {
-        $this->delivery('1401', '2026-03-05', LogisticsOrder::TEAM_FSD);
-        PancakeOrder::create(['pancake_order_id' => 'R9', 'ordered_on' => '2026-03-25', 'seller_name' => self::CRD_SELLER, 'phone_key' => '1401', 'status' => 3, 'total_price' => 500]);
-        Lead::create([
-            'order_id' => 'T9', 'customer_name' => 'Buyer', 'phone_number' => '09171234567', 'product_name' => 'Sinuxyl', 'qty' => 1, 'delivered_date' => '2026-09-01', 'consumption_days' => 30,
-            'est_out_of_stock_date' => '2026-10-01', 'listed_on' => '2026-10-01', 'lead_type' => Lead::TYPE_CRD, 'assigned_to' => $this->cra->id, 'repeat_purchase' => 'yes', 'repeat_purchase_on' => '2026-10-20',
-        ]);
-        $board = app(PresentationBoard::class);
-        $board->refresh();
-
-        $this->assertSame(['1401'], array_column($board->listed('retained', '2026-03', '2026-03'), 0));
-        $this->assertSame([LeadGenerator::normalizePhone('09171234567')], array_column($board->listed('repeat', '2026-10', '2026-10'), 0));
     }
 
     /**
@@ -898,13 +1054,25 @@ class PresentationBoardTest extends TestCase
     {
         $this->delivery('1601', '2026-03-05', LogisticsOrder::TEAM_FSD);
         $this->delivery('1602', '2026-03-06', LogisticsOrder::TEAM_FSD);
-        PancakeOrder::create(['pancake_order_id' => 'R7', 'ordered_on' => '2026-03-25', 'seller_name' => self::CRD_SELLER, 'phone_key' => '1601', 'status' => 3, 'total_price' => 500]);
+        $this->craOrder('1601', '2026-04-10');
         app(PresentationBoard::class)->refresh();
 
-        $this->actingAs($this->supervisor)->get(route('presentation-board.index', ['from' => '2026-03', 'to' => '2026-03']))
+        $this->actingAs($this->supervisor)->get(route('presentation-board.index', ['from' => '2026-04', 'to' => '2026-04']))
             ->assertOk()
             ->assertSee('FSD retained 50.0% (1 of 2)')
             ->assertSee('of 2');
+    }
+
+    public function test_side_by_side_shows_what_each_rate_is_out_of(): void
+    {
+        $this->delivery('1611', '2026-03-05', LogisticsOrder::TEAM_FSD);
+        $this->delivery('1612', '2026-03-06', LogisticsOrder::TEAM_FSD);
+        $this->craOrder('1611', '2026-04-10');
+        app(PresentationBoard::class)->refresh();
+
+        $this->actingAs($this->supervisor)->get(route('presentation-board.index', ['from' => '2026-03', 'to' => '2026-04']))
+            ->assertOk()
+            ->assertSeeInOrder(['Side by side', 'FSD retained %', '50.0%', '1 of 2 FSD leads', 'Orders', 'Reordered within range', '100.0% of 1 orders']);
     }
 
     public function test_the_page_filters_by_month_range_and_rejects_a_backwards_one(): void
@@ -974,8 +1142,8 @@ class PresentationBoardTest extends TestCase
     {
         $board = app(PresentationBoard::class);
         $snapshot = $this->snapshot();
-        $snapshot['days']['2026-08-10'] = [...$snapshot['days']['2026-08-10'], 'gross' => 1000, 'repeat' => 1, 'repeat_base' => 4];
-        $snapshot['days']['2026-09-10'] = [...$snapshot['days']['2026-09-10'], 'gross' => 3000, 'repeat' => 1, 'repeat_base' => 2];
+        $snapshot['days']['2026-08-10'] = [...$snapshot['days']['2026-08-10'], 'gross' => 1000, 'repeat' => 1, 'crd_leads' => 4];
+        $snapshot['days']['2026-09-10'] = [...$snapshot['days']['2026-09-10'], 'gross' => 3000, 'repeat' => 1, 'crd_leads' => 2];
         $range = $board->range($snapshot, '2026-08', '2026-09', 'monthly');
 
         $wins = collect($board->wins($range['months'], $range['totals'], CarbonImmutable::parse('2026-11-06')))->keyBy('kind');

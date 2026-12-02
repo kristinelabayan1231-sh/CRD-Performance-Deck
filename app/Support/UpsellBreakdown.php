@@ -23,8 +23,9 @@ class UpsellBreakdown
     }
 
     /**
-     * The dates' main and upsell: main = the non-TSD products' own sales (Others too); upsold = what was upsold on their
-     * orders; tsd = the TSD products' own sales and what was upsold on theirs, with tsd_products those products.
+     * The dates' main and upsell, each item once at its share of gross, so they add up to the dates' gross: main = the
+     * non-TSD products' own sales, less what they sold as an upsell; upsold = what was upsold on their orders; tsd = the
+     * TSD products' own sales (not as an upsell) and what was upsold on theirs, with tsd_products those products.
      *
      * @param  array{products: list<array<string, mixed>>}  $top  PresentationBoard::products()
      * @param  list<string>  $tsdNames
@@ -36,19 +37,24 @@ class UpsellBreakdown
         $upsold = 0.0;
         $tsdProducts = [];
         foreach ($top['products'] as $product) {
+            $own = (float) $product['sales'] - (float) ($product['upsell_sales'] ?? 0);
+            $upsoldOnIt = (float) collect($product['upsold'] ?? [])->sum(fn (array $item) => (float) ($item['sales'] ?? $item['value'] ?? 0));
+
             if (in_array($product['name'], $tsdNames, true)) {
                 $tsdProducts[] = [
                     'name' => $product['name'],
-                    'value' => (float) $product['sales'] + (float) ($product['upsold_value'] ?? 0),
+                    'value' => $own + $upsoldOnIt,
                     'orders' => (int) $product['orders'],
                     'qty' => (int) $product['qty'],
                 ];
 
                 continue;
             }
-            $main += (float) $product['sales'];
-            $upsold += (float) ($product['upsold_value'] ?? 0);
+
+            $main += $own;
+            $upsold += $upsoldOnIt;
         }
+
         $tsdProducts = collect($tsdProducts)->filter(fn (array $product) => $product['value'] > 0)->sortByDesc('value')->values()->all();
         $tsd = (float) array_sum(array_column($tsdProducts, 'value'));
 

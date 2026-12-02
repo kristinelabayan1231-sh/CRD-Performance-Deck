@@ -745,12 +745,14 @@ class ExclusiveLeadTrackerTest extends TestCase
         $order('2026-11-04', '9178889999', extra: ['tags' => [config('exclusive_leads.order_tag.id')]]);
 
         $month = app(ExclusiveLeads::class)->month($this->joanna, CarbonImmutable::parse('2026-11-01'));
-        $day = fn (string $date) => array_intersect_key(collect($month['days'])->firstWhere('date', $date), array_flip(['repeat', 'retained', 'confirmed']));
+        $day = fn (string $date) => array_intersect_key(collect($month['days'])->firstWhere('date', $date), array_flip(['repeat', 'retained', 'confirmed', 'exclusive_orders', 'outside_orders']));
 
-        $this->assertSame(['repeat' => 1, 'retained' => 1, 'confirmed' => 3], $day('2026-11-03'));
-        $this->assertSame(['repeat' => 2, 'retained' => 1, 'confirmed' => 3], $day('2026-11-04'));
+        $this->assertSame(['repeat' => 1, 'retained' => 1, 'confirmed' => 3, 'exclusive_orders' => 3, 'outside_orders' => 0], $day('2026-11-03'));
+        // Dina (not yet listed) and the unlisted customer: her orders outside the exclusive leads. November counts them in
+        // her confirmed orders too.
+        $this->assertSame(['repeat' => 2, 'retained' => 1, 'confirmed' => 5, 'exclusive_orders' => 3, 'outside_orders' => 2], $day('2026-11-04'));
         // Each customer once in the month: Ana and Cora Repeat, Bea and the tagged customer Retained.
-        $this->assertSame([2, 2, 6], [$month['actual']['repeat'], $month['actual']['retained'], $month['actual']['confirmed']]);
+        $this->assertSame([2, 2, 8, 6], [$month['actual']['repeat'], $month['actual']['retained'], $month['actual']['confirmed'], $month['actual']['exclusive_orders']]);
     }
 
     public function test_a_real_day_shows_its_results_with_the_paired_lead_days_list(): void
@@ -782,7 +784,30 @@ class ExclusiveLeadTrackerTest extends TestCase
             ->assertSee($listed->customer_name);
     }
 
-    public function test_confirmed_orders_leave_canceled_out_gross_keeps_them_and_normal_customers_stay_out(): void
+    public function test_the_calendar_shows_a_shared_lead_day_on_the_day_she_worked_it_and_old_rule_days_count_carried_leads(): void
+    {
+        WorkingDate::startTomorrow(CarbonImmutable::parse('2026-10-08'));
+        // The gap grew on Nov 13: Nov 12 and Nov 13 both pair with lead day Oct 13.
+        $this->travelTo(CarbonImmutable::parse('2026-11-13 09:00', 'Asia/Manila'));
+        WorkingDate::startTomorrow(CarbonImmutable::parse('2026-10-14'));
+        $this->travelTo(CarbonImmutable::parse('2026-11-14 09:00', 'Asia/Manila'));
+        $this->joanna->update(['exclusive_from' => '2026-10-02']);
+        config(['exclusive_leads' => require config_path('exclusive_leads.php')]);
+        foreach ([['2026-10-08', ExclusiveLeads::HIGH_VALUE], ['2026-10-08', ExclusiveLeads::LEFTOVER], ['2026-10-13', ExclusiveLeads::HANDLED]] as [$listDay, $source]) {
+            $lead = $this->lead($listDay, $this->joanna);
+            ExclusiveListLead::create(['user_id' => $this->joanna->id, 'list_date' => $listDay, 'lead_id' => $lead->id, 'source' => $source]);
+        }
+        DutySchedule::create(['user_id' => $this->joanna->id, 'date' => '2026-11-12', 'type' => DutySchedule::REST]);
+
+        $days = collect(app(ExclusiveLeads::class)->month($this->joanna, CarbonImmutable::parse('2026-11-01'))['days'])->keyBy('date');
+
+        // Nov 12 was her day off, so lead day Oct 13 shows on Nov 13.
+        $this->assertSame([0, 1], [$days['2026-11-12']['day_leads'], $days['2026-11-13']['day_leads']]);
+        // Before the flat month (lead day Oct 9) carried-over leads filled the day's list, so they count on the calendar.
+        $this->assertSame([1, 2], [$days['2026-11-07']['new'], $days['2026-11-07']['day_leads']]);
+    }
+
+    public function test_confirmed_orders_leave_canceled_out_gross_keeps_them_and_normal_customers_count_only_until_the_cutoff(): void
     {
         $listed = $this->lead('2026-11-03', $this->joanna);
         ExclusiveListLead::create(['user_id' => $this->joanna->id, 'list_date' => '2026-11-03', 'lead_id' => $listed->id, 'source' => ExclusiveLeads::HANDLED]);
@@ -796,8 +821,14 @@ class ExclusiveLeadTrackerTest extends TestCase
         $month = app(ExclusiveLeads::class)->month($this->joanna, CarbonImmutable::parse('2026-11-01'));
         $day = collect($month['days'])->firstWhere('date', '2026-11-03');
 
-        $this->assertSame([2, 6800.0, 3400.0], [$day['confirmed'], $day['gross'], $day['aov']]);
-        $this->assertSame([2, 6800.0, 3400.0], [$month['actual']['confirmed'], $month['actual']['gross'], $month['actual']['aov']]);
+        // November counts her normal order in confirmed orders; gross and AOV stay her exclusive leads'.
+        $this->assertSame([3, 2, 6800.0, 3400.0], [$day['confirmed'], $day['exclusive_orders'], $day['gross'], $day['aov']]);
+        $this->assertSame([3, 6800.0, 3400.0], [$month['actual']['confirmed'], $month['actual']['gross'], $month['actual']['aov']]);
+
+        // After the cutoff (December on) only her exclusive leads' orders count.
+        config(['exclusive_leads.normal_orders_count_until' => '2026-11-02']);
+        $later = collect(app(ExclusiveLeads::class)->month($this->joanna, CarbonImmutable::parse('2026-11-01'))['days'])->firstWhere('date', '2026-11-03');
+        $this->assertSame([2, 1], [$later['confirmed'], $later['outside_orders']]);
     }
 
     public function test_the_month_counts_a_carried_lead_on_each_list_and_once_as_a_unique_lead(): void

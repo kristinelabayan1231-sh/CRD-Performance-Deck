@@ -427,13 +427,16 @@ class PancakeSync
     /**
      * Save Shecom's sales and product cost on the orders dated $from–$to, from the Logistics dashboard's orders (Shecom
      * v2). Shecom's order id is Pancake's display_id, which pancake_order_id holds. An order with a child (TSD) row takes
-     * the CRA's own Retention row for both, so the child's sale stays out. An order Shecom doesn't list keeps Pancake's total.
+     * the CRA's own Retention row for both, so the child's sale stays out; the child's is saved apart (shecom_tsd_sales),
+     * so the CRA's product split knows those add-ons were TSD's. An order Shecom doesn't list keeps Pancake's total.
      *
      * @return array{sales: int, costs: int} orders given a Shecom amount / product cost
      */
     public function syncShecom(CarbonImmutable $from, CarbonImmutable $to): array
     {
         $orders = $this->shecom->orders($from, $to);
+
+        $this->saveAmounts('shecom_tsd_sales', $orders['tsd'] ?? []);
 
         return ['sales' => $this->saveAmounts('shecom_sales', $orders['sales']), 'costs' => $this->saveAmounts('shecom_product_cost', $orders['costs'])];
     }

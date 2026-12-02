@@ -2,13 +2,9 @@
 
 namespace App\Services;
 
-use App\Models\Lead;
-use App\Models\LeadMove;
 use App\Models\LogisticsOrder;
 use App\Models\PancakeOrder;
 use App\Models\PancakePage;
-use App\Models\User;
-use App\Support\DashboardRange;
 use App\Support\MonthWeeks;
 use App\Support\PancakeAccounts;
 use App\Support\WorkingDate;
@@ -25,9 +21,16 @@ use Illuminate\Support\Facades\DB;
  * CRD = sold by a CRD team account (Settings → Pancake Accounts); FSD = not yet handled by a CRA by then (no earlier CRD
  * order, no lead assigned). In both in one month, they count under CRD. Orders whose page isn't known yet are kept apart
  * as waiting until PancakePageBackfill finishes their month. Acquired leads (added) = a customer's first delivery ever, from FSD.
- * Retained, Repeat and Conversion are the Dashboard's, month by month; churned and for reactivation are Customer
- * Churn's, by the end of each customer's reorder window; Sales are Conversion Breakdown's gross sales of every CRA,
- * also split Segmentation / Broadcast by tag (untagged = before the tags existed).
+ * Retained (FSD) and Repeat (CRD) = those leads with a CRA order (the Orders figure's orders) 0–30 days after their
+ * out-of-stock date, on the lead's day; Conversion = those plus customers not due yet who reordered early (once a month)
+ * ÷ the leads due plus those customers; due_conversion_ = leads due only. Each CRA order goes to one place (ORDER_SOURCES),
+ * so they add up to Orders. Within range = 0–30 days after an est. out-of-stock date: the latest FSD or CRD lead's, else
+ * any delivery's (not a due lead, e.g. a page not counted). Else early = a delivery's supply still running on the order
+ * day (early_days = days left on it); else late = 31+ days after their last supply ran out; else bought before without a
+ * delivery on record; else no earlier order on record (records start mid-2025). Churned and for reactivation are Customer Churn's, by the end of each customer's reorder
+ * window; Sales are every order (canceled too, deleted not; tagged or not, as Shecom's Retention sales) of every CRA who worked that month (one who left still counts for
+ * the months they sold, as in Shecom), also split Segmentation / Broadcast by tag
+ * (untagged = before the tags existed).
  * Top products splits each product's sales into main / reorder and upsell: a product the customer hasn't bought before
  * (in any earlier Pancake order, its items named as on the new order's day) on an order with one they have, filed
  * under that product as upsold on its orders.
@@ -43,6 +46,23 @@ class PresentationBoard
 
     public const OTHERS = 'Others';
 
+    /** Days after the out-of-stock date a CRA order still counts for the lead (retained / repeat). */
+    public const ORDER_WINDOW_DAYS = 30;
+
+    /** How the Orders figure splits, by when each order came against the customer's est. out-of-stock date: figure => name. They add up to orders. */
+    public const ORDER_SOURCES = [
+        'orders_fsd' => 'Within range · FSD leads',
+        'orders_crd' => 'Within range · CRD leads',
+        'orders_within' => 'Within range · not a due lead',
+        'orders_early' => 'Reordered early',
+        'orders_late' => 'Reordered late',
+        'orders_reorder' => 'Bought before, no supply record',
+        'orders_new' => 'No earlier order on record',
+    ];
+
+    /** Marks a CRA order's line in a batch file; a delivery line starts with its customer. */
+    private const ORDER_LINE = '#order';
+
     /** Deliveries are split into this many files, so only one file's customers are in memory at a time. */
     private const LEAD_BATCHES = 64;
 
@@ -54,8 +74,8 @@ class PresentationBoard
         'crd_waiting' => ['CRD leads waiting for page check', 'Est. out of stock'],
         'added' => ['Acquired leads from FSD', 'First delivery'],
         'added_waiting' => ['Acquired leads waiting for page check', 'First delivery'],
-        'retained' => ['FSD customers retained', 'Delivered or bought'],
-        'repeat' => ['CRD customers who repeated', 'Delivered or bought'],
+        'retained' => ['FSD leads who ordered through a CRA', 'Est. out of stock'],
+        'repeat' => ['CRD leads who ordered through a CRA again', 'Est. out of stock'],
     ];
 
     /** @var array<string, array<string, list<string>>> metric => Y-m => "customer|order id|day", as strings because a year has about 200,000 of them */
@@ -66,7 +86,7 @@ class PresentationBoard
     private const SUMMED = [
         'fsd_leads', 'crd_leads', 'fsd_waiting', 'crd_waiting', 'added', 'added_waiting',
         'fsd_due', 'fsd_lost', 'fsd_reactivation', 'crd_due', 'crd_lost', 'crd_reactivation', 'all_due', 'all_lost', 'all_reactivation',
-        'retained', 'retained_base', 'repeat', 'repeat_base', 'gross', 'shecom_gross', 'orders', 'upsell_value', 'upsell_orders',
+        'retained', 'repeat', 'fsd_open', 'crd_open', 'fsd_late', 'crd_late', 'fsd_early', 'crd_early', 'orders_fsd', 'orders_crd', 'orders_within', 'orders_early', 'early_days', 'early_customers', 'orders_late', 'orders_late_fsd', 'orders_late_crd', 'orders_reorder', 'orders_new', 'gross', 'shecom_gross', 'orders', 'upsell_value', 'upsell_orders',
         'sc_gross', 'sc_orders', 'bc_gross', 'bc_orders', 'untagged_gross', 'untagged_orders',
     ];
 
@@ -76,10 +96,7 @@ class PresentationBoard
     public function __construct(
         private ProductCatalog $catalog,
         private CraProductSales $productSales,
-        private DeliveredRetention $deliveredRetention,
-        private SegmentationStats $stats,
         private CustomerChurn $churn,
-        private SalesGoalProgress $goals,
         private PancakePageBackfill $backfill,
     ) {}
 
@@ -120,24 +137,19 @@ class PresentationBoard
         }
         $months = [];
         for ($month = $yearStart; $month->lessThanOrEqualTo($today); $month = $month->addMonth()) {
-            $months[$month->format('Y-m')] = ['conversion' => null, 'source' => null];
+            $months[$month->format('Y-m')] = [];
         }
 
         $this->addLeads($days, $yearStart, $today);
-        $this->saveLists(['fsd_leads', 'crd_leads', 'fsd_waiting', 'crd_waiting', 'added', 'added_waiting'], array_keys($months));
-        $cras = LeadGenerator::cras();
+        $this->saveLists(['fsd_leads', 'crd_leads', 'fsd_waiting', 'crd_waiting', 'added', 'added_waiting', 'retained', 'repeat'], array_keys($months));
 
         foreach (array_keys($months) as $key) {
             $from = CarbonImmutable::parse($key.'-01');
-            $to = $from->endOfMonth()->startOfDay()->min($today);
-            $months[$key]['source'] = $this->addRetention($days, $cras, $from, $to);
-            $this->saveLists(['retained', 'repeat'], [$key]);
-            $months[$key]['conversion'] = $this->conversion($cras, $from, $to);
-            $this->addChurn($days, $from, $to);
+            $this->addChurn($days, $from, $from->endOfMonth()->startOfDay()->min($today));
         }
 
         $productDays = [];
-        $this->addSales($days, $productDays, $cras, $yearStart, $today);
+        $this->addSales($days, $productDays, $yearStart, $today);
 
         return ['built_at' => now()->toIso8601String(), 'today' => $today->toDateString(), 'days' => $days, 'months' => $months, 'product_days' => $productDays];
     }
@@ -228,45 +240,21 @@ class PresentationBoard
             ->filter(fn (array $day, string $date) => substr($date, 0, 7) >= $from && substr($date, 0, 7) <= $to)
             ->groupBy(fn (array $day, string $date) => substr($date, 0, 7), preserveKeys: true);
 
-        $months = $byMonth->map(function (Collection $days, string $key) use ($snapshot) {
-            $conversion = $snapshot['months'][$key]['conversion'];
+        $months = $byMonth->map(fn (Collection $days, string $key) => [
+            ...$this->summed($days),
+            'key' => $key,
+            'label' => CarbonImmutable::parse($key.'-01')->format('M'),
+            'churn_partial' => $key < self::CHURN_COMPLETE_FROM,
+        ])->values();
 
-            return [
-                ...$this->summed($days),
-                'key' => $key,
-                'label' => CarbonImmutable::parse($key.'-01')->format('M'),
-                'source' => $snapshot['months'][$key]['source'],
-                'conversion' => $conversion,
-                'conversion_rate' => self::rate($conversion['all']['customers'] ?? 0, $conversion['all']['base'] ?? 0),
-                'churn_partial' => $key < self::CHURN_COMPLETE_FROM,
-            ];
-        })->values();
-
-        $withConversion = $months->filter(fn (array $month) => $month['conversion'] !== null);
         $top = $this->products($snapshot, $from.'-01', CarbonImmutable::parse($to.'-01')->endOfMonth()->toDateString());
 
         return [
             'months' => $months->all(),
             'totals' => [
                 ...$this->summed($months),
-                'conversion_customers' => $withConversion->sum(fn (array $month) => $month['conversion']['all']['customers']),
-                'conversion_base' => $withConversion->sum(fn (array $month) => $month['conversion']['all']['base']),
-                'conversion_rate' => self::rate(
-                    $withConversion->sum(fn (array $month) => $month['conversion']['all']['customers']),
-                    $withConversion->sum(fn (array $month) => $month['conversion']['all']['base']),
-                ),
                 ...$this->overallChurn($months),
                 'churn_partial' => $months->contains('churn_partial', true),
-                'conversion_tabs' => collect(['sc', 'bc'])->mapWithKeys(fn (string $tab) => [$tab => self::rate(
-                    $withConversion->sum(fn (array $month) => $month['conversion'][$tab]['customers']),
-                    $withConversion->sum(fn (array $month) => $month['conversion'][$tab]['base']),
-                )])->all(),
-                // Segmentation conversion by lead type, over the same months: in those (tracker) months Retained is
-                // FSD leads that bought ÷ FSD leads given and Repeat the same for CRD, together the Segmentation rate.
-                'conversion_leads' => [
-                    'fsd' => ['customers' => $withConversion->sum('retained'), 'base' => $withConversion->sum('retained_base'), 'rate' => self::rate($withConversion->sum('retained'), $withConversion->sum('retained_base'))],
-                    'crd' => ['customers' => $withConversion->sum('repeat'), 'base' => $withConversion->sum('repeat_base'), 'rate' => self::rate($withConversion->sum('repeat'), $withConversion->sum('repeat_base'))],
-                ],
             ],
             'periods' => $this->periods($byMonth, $period),
             'products' => $top['products'],
@@ -308,7 +296,7 @@ class PresentationBoard
         $days = collect($snapshot['days'])->filter(fn (array $day, string $date) => $date >= $from && $date <= $to);
         $gross = (float) $days->sum('gross');
         $row = fn (array $figures, string $name) => [
-            'value' => $figures['sales'], 'upsell_value' => 0.0, 'upsell_orders' => 0, 'upsell_qty' => 0, ...$figures,
+            'value' => $figures['sales'], 'upsell_value' => 0.0, 'upsell_sales' => 0.0, 'upsell_orders' => 0, 'upsell_qty' => 0, ...$figures,
             'name' => $name, 'share' => $gross ? $figures['sales'] / $gross : 0.0,
         ];
 
@@ -363,9 +351,29 @@ class PresentationBoard
             'churn_rate' => self::rate($sums['all_lost'], $sums['all_due']),
             'fsd_churn_rate' => self::rate($sums['fsd_lost'], $sums['fsd_due']),
             'crd_churn_rate' => self::rate($sums['crd_lost'], $sums['crd_due']),
-            'retained_rate' => self::rate($sums['retained'], $sums['retained_base']),
-            'repeat_rate' => self::rate($sums['repeat'], $sums['repeat_base']),
+            // Retained and Repeat are out of the leads due that month: their bases are those leads.
+            'retained_base' => $sums['fsd_leads'],
+            'repeat_base' => $sums['crd_leads'],
+            'retained_rate' => self::rate($sums['retained'], $sums['fsd_leads']),
+            // Every FSD retained / CRD repeat customer: within 30 days of running out, late (after them) and early (before
+            // running out); late and early count on the month they ordered.
+            'retained_total' => $sums['retained'] + $sums['fsd_late'] + $sums['fsd_early'],
+            'repeat_total' => $sums['repeat'] + $sums['crd_late'] + $sums['crd_early'],
+            'repeat_rate' => self::rate($sums['repeat'], $sums['crd_leads']),
+            // Overall conversion uses the cards' totals: due leads plus late and early customers, on both sides; due_ is leads due only.
+            'due_conversion_customers' => $sums['retained'] + $sums['repeat'],
+            'due_conversion_base' => $sums['fsd_leads'] + $sums['crd_leads'],
+            'due_conversion_rate' => self::rate($sums['retained'] + $sums['repeat'], $sums['fsd_leads'] + $sums['crd_leads']),
+            'late_customers' => $lateCustomers = $sums['fsd_late'] + $sums['crd_late'],
+            'early_total' => $earlyCustomers = $sums['fsd_early'] + $sums['crd_early'],
+            'conversion_customers' => $sums['retained'] + $sums['repeat'] + $lateCustomers + $earlyCustomers,
+            'conversion_base' => $sums['fsd_leads'] + $sums['crd_leads'] + $lateCustomers + $earlyCustomers,
+            'conversion_rate' => self::rate($sums['retained'] + $sums['repeat'] + $lateCustomers + $earlyCustomers, $sums['fsd_leads'] + $sums['crd_leads'] + $lateCustomers + $earlyCustomers),
             'aov' => $sums['orders'] ? $sums['gross'] / $sums['orders'] : null,
+            'early_days_average' => $sums['orders_early'] ? $sums['early_days'] / $sums['orders_early'] : null,
+            'orders_in_range' => $sums['orders_fsd'] + $sums['orders_crd'] + $sums['orders_within'],
+            // Late orders not from a due lead (e.g. a page or product not counted as a lead).
+            'orders_late_other' => $sums['orders_late'] - $sums['orders_late_fsd'] - $sums['orders_late_crd'],
             'sc_aov' => $sums['sc_orders'] ? $sums['sc_gross'] / $sums['sc_orders'] : null,
             'bc_aov' => $sums['bc_orders'] ? $sums['bc_gross'] / $sums['bc_orders'] : null,
         ];
@@ -419,8 +427,8 @@ class PresentationBoard
         if (collect($months)->filter(fn (array $month) => $month['repeat_rate'] !== null)->count() > 1) {
             $lines[] = 'Recent repeat rates read lower: newer customers had less time to rebuy.';
         }
-        if (collect($months)->pluck('source')->unique()->count() > 1) {
-            $lines[] = 'Rates change source in October: deliveries before, tracker after.';
+        if ($totals['fsd_open'] + $totals['crd_open'] > 0) {
+            $lines[] = $count($totals['fsd_open'] + $totals['crd_open']).' leads are still within their '.self::ORDER_WINDOW_DAYS.' days to order: recent rates can still go up.';
         }
         if ($top) {
             $lines[] = $top['name'].' is '.number_format($top['share'] * 100).'% of sales.';
@@ -476,34 +484,39 @@ class PresentationBoard
                 'change' => $growth !== null && $growth > .05 ? '▲ +'.number_format($growth, 1).'% since '.$first['label'] : null,
             ];
         }
-        if ($totals['repeat'] > 0) {
+        // CRD repeat and FSD retained: every such customer (within 30 days, late and early), with the parts.
+        $parts = fn (int $onTime, float $rate, int $due, int $late, int $early) => number_format($onTime).' within '.self::ORDER_WINDOW_DAYS.' days of running out ('
+            .$percent($rate).' of '.number_format($due).' due) + '.number_format($late).' late + '.number_format($early).' early.';
+        if (($totals['repeat_total'] ?? $totals['repeat']) > 0) {
+            $total = $totals['repeat_total'] ?? $totals['repeat'];
             $wins[] = [
                 'kind' => 'crd',
                 'title' => 'CRD repeat',
-                'value' => number_format($totals['repeat']).' '.($totals['repeat'] === 1 ? 'customer' : 'customers'),
-                'line' => 'ordered through a CRA again (2+ orders), '.$percent($totals['repeat_rate']).' of '.number_format($totals['repeat_base']).' CRD customers.',
+                'value' => number_format($total).' '.($total === 1 ? 'customer' : 'customers'),
+                'line' => 'ordered through a CRA again: '.$parts($totals['repeat'], (float) $totals['repeat_rate'], $totals['repeat_base'], $totals['crd_late'] ?? 0, $totals['crd_early'] ?? 0),
                 'change' => $rise('repeat_rate'),
             ];
         }
-        if ($totals['retained'] > 0) {
+        if (($totals['retained_total'] ?? $totals['retained']) > 0) {
+            $total = $totals['retained_total'] ?? $totals['retained'];
             $wins[] = [
                 'kind' => 'fsd',
                 'title' => 'FSD retained',
-                'value' => number_format($totals['retained']).' '.($totals['retained'] === 1 ? 'customer' : 'customers'),
-                'line' => 'placed their first order through a CRA, '.$percent($totals['retained_rate']).' of '.number_format($totals['retained_base']).' FSD customers.',
+                'value' => number_format($total).' '.($total === 1 ? 'customer' : 'customers'),
+                'line' => 'placed their first order through a CRA: '.$parts($totals['retained'], (float) $totals['retained_rate'], $totals['retained_base'], $totals['fsd_late'] ?? 0, $totals['fsd_early'] ?? 0),
                 'change' => $rise('retained_rate'),
             ];
         }
-        // In tracker months CRD leads' conversion is the Repeat rate (CRD leads who bought ÷ CRD leads given).
-        $converted = collect($months)->filter(fn (array $month) => $month['conversion'] !== null && $month['repeat_rate'] !== null);
+        $converted = collect($months)->filter(fn (array $month) => $month['conversion_rate'] !== null);
         if ($converted->isNotEmpty()) {
-            $top = $converted->sortByDesc('repeat_rate')->first();
+            $top = $converted->sortByDesc('conversion_rate')->first();
+            $isLatest = $converted->count() > 1 && $top['key'] === $converted->last()['key'];
             $wins[] = [
                 'kind' => 'conversion',
                 'title' => 'Conversion',
-                'value' => $percent($top['repeat_rate']),
-                'line' => 'of CRD leads contacted in '.$top['label'].' bought'.($converted->count() > 1 && $top['key'] === $converted->last()['key'] ? ', the highest so far' : '').'. Combined conversion that month: '.$percent($top['conversion_rate']).'.',
-                'change' => $converted->count() > 1 && $top['key'] === $converted->last()['key'] ? '▲ Best month so far' : null,
+                'value' => $percent($top['conversion_rate']),
+                'line' => 'of leads due in '.$top['label'].' plus customers who ordered late or early that month ordered through a CRA'.($isLatest ? ', the highest so far.' : '.'),
+                'change' => $isLatest ? '▲ Best month so far' : null,
             ];
         }
 
@@ -556,21 +569,36 @@ class PresentationBoard
     }
 
     /**
-     * Leads and acquired leads, from every delivery on record.
+     * Leads, acquired leads, which leads ordered (retained / repeat) and where each CRA order came from, from every
+     * delivery on record and every CRA order of the year.
      *
      * @param  array<string, array<string, int|float>>  $days
      */
     private function addLeads(array &$days, CarbonImmutable $yearStart, CarbonImmutable $today): void
     {
         $batches = $this->sortDeliveriesIntoBatches($yearStart, $today);
+        $last = $today->toDateString();
+        $windowEnd = [];
+        $until = function (string $ranOut) use (&$windowEnd) {
+            return $windowEnd[$ranOut] ??= gmdate('Y-m-d', strtotime($ranOut.' 00:00:00 UTC') + self::ORDER_WINDOW_DAYS * 86400);
+        };
 
         foreach ($batches as $batch) {
             rewind($batch);
             $firstDelivery = [];
             $leads = [];
+            $orders = [];
+            $supplies = [];
 
             while (($line = fgets($batch)) !== false) {
-                [$customer, $team, $page, $delivered, $ranOut, $orderId] = explode("\t", rtrim($line, "\n"));
+                if (str_starts_with($line, self::ORDER_LINE)) {
+                    [, $customer, $day, $orderId, $boughtBefore] = explode("\t", rtrim($line, "\n"));
+                    $orders[$customer][] = [$day, $orderId, $boughtBefore === '1'];
+
+                    continue;
+                }
+                [$customer, $team, $page, $delivered, $ranOut, $orderId, $supplyUntil] = explode("\t", rtrim($line, "\n"));
+                $supplies[$customer][] = [$delivered, $supplyUntil, $team];
 
                 if (! isset($firstDelivery[$customer]) || $delivered < $firstDelivery[$customer][0]) {
                     $firstDelivery[$customer] = [$delivered, $team, $page, $orderId];
@@ -585,16 +613,117 @@ class PresentationBoard
             }
             fclose($batch);
 
+            // The leads an order can belong to: listed FSD and CRD leads, including those that ran out in the 30 days
+            // before the year (not counted themselves). customer => list of [out-of-stock day, team, order id].
+            $listedLeads = [];
             foreach ($leads as $month => $customers) {
                 foreach ($customers as $customer => $slots) {
                     // One customer, one lead per month: confirmed pages first, then CRD over FSD.
                     foreach (['crd_listed' => 'crd_leads', 'fsd_listed' => 'fsd_leads', 'crd_waiting' => 'crd_waiting', 'fsd_waiting' => 'fsd_waiting'] as $slot => $metric) {
                         if (isset($slots[$slot])) {
                             [$ranOut, $orderId] = $slots[$slot];
-                            $days[$ranOut][$metric]++;
-                            $this->lists[$metric][$month][] = "{$customer}|{$orderId}|{$ranOut}";
+                            if (isset($days[$ranOut])) {
+                                $days[$ranOut][$metric]++;
+                                $this->lists[$metric][$month][] = "{$customer}|{$orderId}|{$ranOut}";
+                            }
+                            if ($slot === 'crd_listed' || $slot === 'fsd_listed') {
+                                $listedLeads[$customer][] = [$ranOut, substr($slot, 0, 3), $orderId];
+                            }
                             break;
                         }
+                    }
+                }
+            }
+            unset($leads);
+
+            // Each CRA order goes to one place: the latest lead whose 30 days it falls in, which then counts as ordered.
+            $ordered = [];
+            // Customers who ordered only after their 30 days: still retained / repeat, but late, once a month on the order's month.
+            $lateByTeam = [];
+            // Early reorderers join Conversion once per customer per month, unless they are on that month's due list already.
+            $earlyCounted = [];
+            $earlyByTeam = [];
+            foreach ($orders as $customer => $customerOrders) {
+                foreach ($customerOrders as [$day, $orderId, $boughtBefore]) {
+                    $match = null;
+                    foreach ($listedLeads[$customer] ?? [] as $index => $lead) {
+                        if ($lead[0] <= $day && $day <= $until($lead[0]) && ($match === null || $lead[0] > $listedLeads[$customer][$match][0])) {
+                            $match = $index;
+                        }
+                    }
+
+                    if ($match !== null) {
+                        $ordered[$customer][$match] = true;
+                        $source = 'orders_'.$listedLeads[$customer][$match][1];
+                    } else {
+                        // The last supply that ran out before the order day, and the latest-ending one still running.
+                        $runsOutOn = null;
+                        $runningTeam = null;
+                        $ranOutOn = null;
+                        foreach ($supplies[$customer] ?? [] as [$delivered, $supplyUntil, $supplyTeam]) {
+                            if ($delivered < $day && $day < $supplyUntil) {
+                                if ($runsOutOn === null || $supplyUntil > $runsOutOn) {
+                                    $runningTeam = $supplyTeam;
+                                }
+                                $runsOutOn = max($runsOutOn ?? $supplyUntil, $supplyUntil);
+                            } elseif ($supplyUntil < $day) {
+                                $ranOutOn = max($ranOutOn ?? $supplyUntil, $supplyUntil);
+                            }
+                        }
+
+                        if ($ranOutOn !== null && $day <= $until($ranOutOn)) {
+                            $source = 'orders_within';
+                        } elseif ($runsOutOn !== null) {
+                            $source = 'orders_early';
+                            $days[$day]['early_days'] += (int) round((strtotime($runsOutOn) - strtotime($day)) / 86400);
+                            $month = substr($day, 0, 7);
+                            $isDueThisMonth = collect($listedLeads[$customer] ?? [])->contains(fn (array $lead) => str_starts_with($lead[0], $month));
+                            if (! $isDueThisMonth && ! isset($earlyCounted[$customer][$month])) {
+                                $earlyCounted[$customer][$month] = true;
+                                $days[$day]['early_customers']++;
+                            }
+                            // Early customers by the team of the supply they were still using, once a month.
+                            if (! isset($earlyByTeam[$customer][$month])) {
+                                $earlyByTeam[$customer][$month] = true;
+                                $days[$day][$runningTeam.'_early']++;
+                            }
+                        } elseif ($ranOutOn !== null) {
+                            $source = 'orders_late';
+                            // Late, but still the FSD or CRD lead it was: the latest time they were due before the order.
+                            $lateLead = null;
+                            foreach ($listedLeads[$customer] ?? [] as $index => $lead) {
+                                if ($lead[0] < $day && ($lateLead === null || $lead[0] > $listedLeads[$customer][$lateLead][0])) {
+                                    $lateLead = $index;
+                                }
+                            }
+                            if ($lateLead !== null) {
+                                $lateTeam = $listedLeads[$customer][$lateLead][1];
+                                $days[$day]['orders_late_'.$lateTeam]++;
+                                $month = substr($day, 0, 7);
+                                if (! isset($lateByTeam[$customer][$month])) {
+                                    $lateByTeam[$customer][$month] = true;
+                                    $days[$day][$lateTeam.'_late']++;
+                                }
+                            }
+                        } else {
+                            $source = $boughtBefore || (isset($firstDelivery[$customer]) && $firstDelivery[$customer][0] < $day) ? 'orders_reorder' : 'orders_new';
+                        }
+                    }
+                    $days[$day][$source]++;
+                }
+            }
+
+            foreach ($listedLeads as $customer => $customerLeads) {
+                foreach ($customerLeads as $index => [$ranOut, $team, $orderId]) {
+                    if (! isset($days[$ranOut])) {
+                        continue;
+                    }
+                    if (isset($ordered[$customer][$index])) {
+                        $metric = $team === 'fsd' ? 'retained' : 'repeat';
+                        $days[$ranOut][$metric]++;
+                        $this->lists[$metric][substr($ranOut, 0, 7)][] = "{$customer}|{$orderId}|{$ranOut}";
+                    } elseif ($until($ranOut) > $last) {
+                        $days[$ranOut][$team.'_open']++;
                     }
                 }
             }
@@ -612,14 +741,16 @@ class PresentationBoard
     /**
      * Read every delivery on record, a chunk at a time, and write what the leads need to temporary files, each customer always
      * in the same file. A year has too many customers to hold at once; a file's worth is small. Each line is customer, team,
-     * page (listed, waiting or other), delivered day, out-of-stock day (empty when it isn't a lead) and order id.
+     * page (listed, waiting or other), delivered day, out-of-stock day (empty when it isn't a lead) and order id. The
+     * year's CRA orders follow as ORDER_LINE lines (writeCraOrders()).
      *
      * @return list<resource>
      */
     private function sortDeliveriesIntoBatches(CarbonImmutable $yearStart, CarbonImmutable $today): array
     {
         $last = $today->toDateString();
-        $yearFrom = $yearStart->toDateString();
+        // Leads that ran out shortly before the year still claim the year's first orders.
+        $yearFrom = $yearStart->subDays(self::ORDER_WINDOW_DAYS)->toDateString();
         $handled = $this->firstHandledByCra();
         $accounts = PancakeOrder::crdAccounts();
         $pages = PancakePage::whereNotNull('page_id')->get(['page_id', 'counts_from'])
@@ -647,18 +778,20 @@ class PresentationBoard
             $page = $row->page_id === null || $row->page_id === ''
                 ? (isset($completeMonths[substr($orderedOn, 0, 7)]) || $orderedOn > PancakePageBackfill::LAST_MONTH.'-31' ? 'other' : 'waiting')
                 : (array_key_exists((string) $row->page_id, $pages) && ($pages[(string) $row->page_id] === null || $pages[(string) $row->page_id] <= $orderedOn) ? 'listed' : 'other');
+            $qty = $row->qty ?? $this->qtyFromItems($row->items ?? null, $listed, $product, $orderedOn);
+            // The est. out-of-stock date of every delivery, a lead or not: orders before it were placed with supply left.
+            $supplyUntil = gmdate('Y-m-d', strtotime($delivered.' 00:00:00 UTC') + (max(1, (int) $qty) * $listed->consumption_days - 1) * 86400);
             $ranOut = '';
 
             if ($page !== 'other') {
-                $qty = $row->qty ?? $this->qtyFromItems($row->items ?? null, $listed, $product, $orderedOn);
-                $ranOut = gmdate('Y-m-d', strtotime($delivered.' 00:00:00 UTC') + (max(1, (int) $qty) * $listed->consumption_days - 1) * 86400);
+                $ranOut = $supplyUntil;
 
                 if ($ranOut < $yearFrom || $ranOut > $last || ($team === LogisticsOrder::TEAM_FSD && isset($handled[$customer]) && $handled[$customer] < $ranOut)) {
                     $ranOut = '';
                 }
             }
 
-            fwrite($batches[crc32($customer) % self::LEAD_BATCHES], "{$customer}\t{$team}\t{$page}\t{$delivered}\t{$ranOut}\t{$row->order_id}\n");
+            fwrite($batches[crc32($customer) % self::LEAD_BATCHES], "{$customer}\t{$team}\t{$page}\t{$delivered}\t{$ranOut}\t{$row->order_id}\t{$supplyUntil}\n");
         };
 
         DB::table('logistics_orders')
@@ -704,7 +837,46 @@ class PresentationBoard
                 }
             });
 
+        $this->writeCraOrders($batches, $yearStart, $today);
+
         return $batches;
+    }
+
+    /**
+     * The year's CRA orders, the same ones the Orders figure counts (every one but deleted, tagged or not), into each
+     * customer's batch: ORDER_LINE, customer, day, order id and 1 when they had a confirmed Pancake order on an earlier day.
+     *
+     * @param  list<resource>  $batches
+     */
+    private function writeCraOrders(array $batches, CarbonImmutable $from, CarbonImmutable $to): void
+    {
+        // A month at a time: the database driver holds a whole result in memory.
+        for ($start = $from; $start->lessThanOrEqualTo($to); $start = $start->addMonth()) {
+            $end = $start->endOfMonth()->startOfDay()->min($to);
+            $accounts = self::monthsAccounts($start, $end);
+            if ($accounts->isEmpty()) {
+                continue;
+            }
+            $orders = ConversionBreakdown::craOrders($accounts, $start, $end)
+                ->select(['pancake_orders.pancake_order_id', 'pancake_orders.phone_key', 'pancake_orders.ordered_on', 'pancake_orders.status'])
+                ->get();
+            $firstOrdered = [];
+            foreach ($orders->pluck('phone_key')->filter()->unique()->chunk(1000) as $phones) {
+                PancakeOrder::counted()->whereIn('phone_key', $phones->values()->all())
+                    ->where('ordered_on', '<', $end->addDay()->toDateString())
+                    ->selectRaw('phone_key, min(ordered_on) as first_on')->groupBy('phone_key')->toBase()->get()
+                    ->each(function (object $row) use (&$firstOrdered) {
+                        $firstOrdered[$row->phone_key] = substr((string) $row->first_on, 0, 10);
+                    });
+            }
+
+            foreach ($orders as $order) {
+                $customer = (string) ($order->phone_key ?: 'order:'.$order->pancake_order_id);
+                $day = $order->ordered_on->toDateString();
+                $boughtBefore = isset($firstOrdered[$customer]) && $firstOrdered[$customer] < $day ? '1' : '0';
+                fwrite($batches[crc32($customer) % self::LEAD_BATCHES], self::ORDER_LINE."\t{$customer}\t{$day}\t{$order->pancake_order_id}\t{$boughtBefore}\n");
+            }
+        }
     }
 
     /**
@@ -766,78 +938,6 @@ class PresentationBoard
     }
 
     /**
-     * Retained and Repeat for one month, as the Dashboard's tiles show that month.
-     *
-     * @param  array<string, array<string, int|float>>  $days
-     * @param  Collection<int, User>  $cras
-     */
-    private function addRetention(array &$days, Collection $cras, CarbonImmutable $from, CarbonImmutable $to): string
-    {
-        if (DeliveredRetention::covers($to)) {
-            $boughtAgain = [];
-            foreach ($this->deliveredRetention->perDay($from, $to, $boughtAgain) as $day => $counts) {
-                foreach ($counts as $metric => $count) {
-                    $days[$day][$metric] += $count;
-                }
-            }
-
-            foreach ($boughtAgain as $metric => $rows) {
-                $this->lists[$metric][$from->format('Y-m')] = array_map(fn (array $row) => implode('|', $row), $rows);
-            }
-
-            return DeliveredRetention::SOURCE;
-        }
-
-        foreach (['retained', 'repeat'] as $segment) {
-            foreach ($this->stats->repeatPurchases($cras, $segment, $from, $to) as $lead) {
-                $day = $lead->repeat_purchase_on->toDateString();
-                $days[$day][$segment]++;
-                $this->lists[$segment][$from->format('Y-m')][] = LeadGenerator::normalizePhone((string) $lead->phone_number).'|'.$lead->order_id.'|'.$day;
-            }
-        }
-
-        $leadFrom = WorkingDate::leadDayFor($from);
-        $leadTo = WorkingDate::leadDayFor($to);
-        $metricOf = [Lead::TYPE_FSD => 'retained_base', Lead::TYPE_CRD => 'repeat_base'];
-        $ids = $cras->pluck('id');
-        $add = function (string $leadDay, string $type, int $count) use (&$days, $metricOf, $from, $to) {
-            // On the real day paired with the lead day; a month's first and last days keep to the month.
-            $real = WorkingDate::realDayFor(CarbonImmutable::parse($leadDay), $from, $to)->max($from)->min($to)->toDateString();
-            if (isset($metricOf[$type], $days[$real])) {
-                $days[$real][$metricOf[$type]] += $count;
-            }
-        };
-
-        Lead::whereIn('assigned_to', $ids)->whereDate('listed_on', '>=', $leadFrom)->whereDate('listed_on', '<=', $leadTo)
-            ->selectRaw('lead_type, date(listed_on) as day, count(*) as total')->groupBy('lead_type', 'day')->toBase()->get()
-            ->each(fn (object $row) => $add(substr((string) $row->day, 0, 10), $row->lead_type, (int) $row->total));
-        LeadMove::departed($leadFrom, $leadTo, $ids)
-            ->selectRaw('leads.lead_type, date(lead_moves.listed_on) as day, count(*) as total')->groupBy('leads.lead_type', 'day')->toBase()->get()
-            ->each(fn (object $row) => $add(substr((string) $row->day, 0, 10), $row->lead_type, (int) $row->total));
-
-        return 'tracker';
-    }
-
-    /**
-     * The Dashboard's Conversion rate tabs for one month; null before the tracker recorded purchases.
-     *
-     * @param  Collection<int, User>  $cras
-     * @return array<string, array{customers: int, base: int}>|null
-     */
-    private function conversion(Collection $cras, CarbonImmutable $from, CarbonImmutable $to): ?array
-    {
-        if (DeliveredRetention::covers($to)) {
-            return null;
-        }
-
-        $daily = $this->goals->for($cras, new DashboardRange($from, $to, $from, false))['daily'];
-
-        return collect($this->stats->conversion($cras, $from, $to, $daily))
-            ->map(fn (array $tab) => ['customers' => $tab['customers'], 'base' => $tab['base']])
-            ->all();
-    }
-
-    /**
      * @param  array<string, array<string, int|float>>  $days
      */
     private function addChurn(array &$days, CarbonImmutable $from, CarbonImmutable $to): void
@@ -859,26 +959,24 @@ class PresentationBoard
      *
      * @param  array<string, array<string, int|float>>  $days
      * @param  array<string, array<string, mixed>>  $productDays
-     * @param  Collection<int, User>  $cras
      */
-    private function addSales(array &$days, array &$productDays, Collection $cras, CarbonImmutable $from, CarbonImmutable $to): void
+    private function addSales(array &$days, array &$productDays, CarbonImmutable $from, CarbonImmutable $to): void
     {
-        $accounts = ConversionBreakdown::accounts($cras);
-
-        if ($accounts->isEmpty()) {
-            return;
-        }
-
         // A month at a time: the database driver holds a whole result in memory.
         for ($start = $from; $start->lessThanOrEqualTo($to); $start = $start->addMonth()) {
             $end = $start->endOfMonth()->startOfDay()->min($to);
-            $phones = ConversionBreakdown::taggedOrders($accounts, $start, $end)
+            $accounts = self::monthsAccounts($start, $end);
+            if ($accounts->isEmpty()) {
+                continue;
+            }
+            $phones = ConversionBreakdown::craOrders($accounts, $start, $end)
                 ->select('pancake_orders.phone_key')->distinct()->whereNotNull('pancake_orders.phone_key')->pluck('phone_key');
             $firstBought = $this->firstBought($phones, $end);
 
-            foreach (ConversionBreakdown::taggedOrders($accounts, $start, $end)->cursor() as $order) {
+            foreach (ConversionBreakdown::craOrders($accounts, $start, $end)->cursor() as $order) {
                 $day = $order->ordered_on->toDateString();
-                $counted = $order->isCounted();
+                // Every CRA order but a deleted one counts, canceled too, as in Shecom's Retention sales.
+                $counted = true;
                 $days[$day]['gross'] += $order->sales();
                 $days[$day]['shecom_gross'] += (float) ($order->shecom_sales ?? 0);
                 $days[$day]['orders'] += $counted ? 1 : 0;
@@ -924,8 +1022,20 @@ class PresentationBoard
     }
 
     /**
+     * The Pancake accounts of the CRAs who worked in $from–$to: today's CRAs and those disabled after $from, so a CRA
+     * who left still counts for the months they sold (as Shecom does).
+     *
+     * @return Collection<string, int>
+     */
+    private static function monthsAccounts(CarbonImmutable $from, CarbonImmutable $to): Collection
+    {
+        return ConversionBreakdown::accounts(LeadGenerator::crasBetween($from, $to));
+    }
+
+    /**
      * Add an item to a product's figures: its share of gross (sales), what it sold for (value), qty and orders (an order
-     * once per row, by $seenKey), and its value, qty and orders again under upsell_ when it was an upsell. Qty and orders
+     * once per row, by $seenKey), and its value, qty and orders again under upsell_ when it was an upsell, with its
+     * share of gross as upsell_sales. Qty and orders
      * count confirmed orders only, as the sales card does.
      *
      * @param  array<string, int|float>|null  $row
@@ -936,6 +1046,9 @@ class PresentationBoard
     {
         $row ??= ['sales' => 0.0, 'value' => 0.0, 'orders' => 0, 'qty' => 0];
         $row['sales'] += $item['sales'];
+        if ($upsell) {
+            $row['upsell_sales'] = ($row['upsell_sales'] ?? 0.0) + $item['sales'];
+        }
 
         foreach ($upsell ? ['', 'upsell_'] : [''] as $prefix) {
             $row[$prefix.'value'] = ($row[$prefix.'value'] ?? 0.0) + $item['value'];

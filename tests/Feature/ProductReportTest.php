@@ -118,6 +118,19 @@ class ProductReportTest extends TestCase
         $this->assertEqualsWithDelta(1499.0, ProductReport::total($rows)['sales'], 0.001);
     }
 
+    public function test_a_tsd_add_on_the_cra_sold_themselves_counts(): void
+    {
+        Product::create(['name' => 'Lumicare', 'is_tsd' => true, 'counts_from' => '2026-10-01']);
+        // No Telesales row in Shecom: the CRA sold the Lumicare, inside Shecom's ₱1,999.
+        PancakeOrder::create(['pancake_order_id' => '1', 'ordered_on' => '2026-10-05', 'seller_name' => 'CRD LHEI', 'status' => 2, 'total_price' => 1999, 'shecom_sales' => 1999,
+            'items' => [['name' => 'Sinuxyl', 'qty' => 1, 'price' => 999], ['name' => 'LUMICARE OIL', 'qty' => 1, 'price' => 1000]]])
+            ->forceFill(['shecom_tsd_sales' => 0])->save();
+
+        $rows = app(ProductReport::class)->rows(['CRD LHEI' => 'CRD Lhei'], CarbonImmutable::parse('2026-10-05'), CarbonImmutable::parse('2026-10-05'));
+
+        $this->assertEqualsCanonicalizing(['Sinuxyl' => 999.0, 'Lumicare' => 1000.0], $rows->pluck('sales', 'product')->all());
+    }
+
     public function test_items_not_on_the_list_are_left_out_with_their_share_of_the_price(): void
     {
         // Sinuxyl + an oil for ₱800: Shecom's ₱300 is the Sinuxyl's, the other ₱500 the oil's (left out, as logistics does).
