@@ -4,6 +4,7 @@ namespace App\Support;
 
 use App\Models\RestockReminder;
 use App\Models\Setting;
+use App\Models\SmsReply;
 use App\Models\User;
 use Carbon\CarbonImmutable;
 
@@ -258,6 +259,27 @@ class SmsSettings
         $hours = config('sms_reminders.manual_hours');
 
         return $time >= $hours['from'] && $time < $hours['until'];
+    }
+
+    /**
+     * Whether a text typed by hand may go to the customer now: within manual_hours, or at any hour while the customer
+     * texted in the last reply_anytime_hours (a customer who wrote in the evening can be answered).
+     */
+    public static function mayTextByHand(string $phoneKey): bool
+    {
+        return self::withinManualHours() || SmsReply::where('phone_key', $phoneKey)->whereNotNull('restock_reminder_id')
+            ->where('received_at', '>=', now()->subHours(config('sms_reminders.reply_anytime_hours')))->exists();
+    }
+
+    /**
+     * Why a text typed by hand can't go out now: outside manual_hours to a customer who hasn't texted lately.
+     */
+    public static function textByHandHoursMessage(): string
+    {
+        $hours = config('sms_reminders.manual_hours');
+
+        return 'Texts can be sent between '.self::timeLabel($hours['from']).' and '.self::timeLabel($hours['until'])
+            .', or at any hour to a customer who texted in the last '.config('sms_reminders.reply_anytime_hours').' hours.';
     }
 
     /**

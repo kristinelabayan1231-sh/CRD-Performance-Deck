@@ -289,7 +289,7 @@ class SmsReminderController extends Controller
 
     /**
      * A follow-up text typed by hand, sent right away from the customer's CRA's phone (so replies come back to them).
-     * Allowed outside the sending windows (manual_hours), not counted against the phone's daily cap, never to a number on
+     * Allowed outside the sending windows (manual_hours, or any hour to a customer who texted lately), not counted against the phone's daily cap, never to a number on
      * the do-not-text list.
      */
     public function text(Request $request, RestockReminder $restockReminder, SmsSender $sender): RedirectResponse
@@ -297,14 +297,11 @@ class SmsReminderController extends Controller
         $this->authorizeCra($request->user(), $restockReminder->user_id);
         $data = $request->validate(['message' => ['required', 'string', 'max:480']], [], ['message' => 'text']);
         $cra = $restockReminder->cra;
-        $hours = config('sms_reminders.manual_hours');
-
         $problem = match (true) {
             ! SmsSettings::enabled() => 'SMS Reminders is turned off in Settings → SMS Reminders, so nothing is sent.',
             ! $cra => 'This customer has no CRA, so there\'s no phone to text from.',
             DoNotText::has($restockReminder->phone_key) => 'This customer asked not to be texted.',
-            ! SmsSettings::withinManualHours() => 'Texts can be sent between '.CarbonImmutable::createFromFormat('H:i', $hours['from'])->format('g:i A')
-                .' and '.CarbonImmutable::createFromFormat('H:i', $hours['until'])->format('g:i A').'.',
+            ! SmsSettings::mayTextByHand($restockReminder->phone_key) => SmsSettings::textByHandHoursMessage(),
             default => null,
         };
 

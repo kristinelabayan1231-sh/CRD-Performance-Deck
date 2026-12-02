@@ -28,6 +28,9 @@ return [
     // the sending windows too: a customer who replied shouldn't wait for the next window.
     'manual_hours' => ['from' => '08:00', 'until' => '20:00'],
 
+    // Outside manual_hours, a customer who texted within this many hours can still be answered by hand.
+    'reply_anytime_hours' => 12,
+
     // Defaults until set in Settings → SMS Reminders. The daily cap is shared between the windows, each window half list
     // texts and half follow-ups (a kind with nothing waiting leaves its share to the other); what isn't sent carries over.
     'send_time' => '08:30',

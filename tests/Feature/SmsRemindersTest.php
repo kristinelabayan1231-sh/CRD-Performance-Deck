@@ -851,6 +851,25 @@ class SmsRemindersTest extends TestCase
         $this->assertDatabaseCount('sms_messages', 0);
     }
 
+    public function test_after_8_pm_a_customer_who_texted_in_the_last_12_hours_can_still_be_answered(): void
+    {
+        $this->turnOn();
+        $this->travelTo(CarbonImmutable::parse('2026-11-20 20:30', 'Asia/Manila'));
+        $justTexted = $this->reply($this->anna, '09170000001', SmsReply::OTHER, 'Pila man mam')->phone_key;
+        $textedYesterday = $this->reply($this->anna, '09170000002', SmsReply::OTHER, 'Ok po');
+        $textedYesterday->update(['received_at' => now()->subHours(13)]);
+        Http::preventStrayRequests();
+        Http::fake(['trigger.macrodroid.com/*' => Http::response('ok')]);
+        $text = ['message' => 'Promo po kami ngayon 3+2 = 999'];
+
+        $this->actingAs($this->anna)->post(route('sms-reminders.conversations.text', $justTexted), $text)->assertSessionHasNoErrors();
+        $this->actingAs($this->anna)->post(route('sms-reminders.conversations.text', $textedYesterday->phone_key), $text)
+            ->assertSessionHasErrors(['message' => 'Texts can be sent between 8:00 AM and 8:00 PM, or at any hour to a customer who texted in the last 12 hours.']);
+
+        Http::assertSentCount(1);
+        Http::assertSent(fn (Request $request) => $request['number'] === '09170000001');
+    }
+
     public function test_the_text_box_offers_every_active_template_starting_on_the_customers_reminder_template(): void
     {
         $this->delivered('09170000001', cra: $this->anna);
