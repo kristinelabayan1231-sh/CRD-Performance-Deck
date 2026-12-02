@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\CallRecording;
 use App\Models\CustomerClaim;
 use App\Models\DeliveredOrder;
 use App\Models\Lead;
@@ -14,11 +15,13 @@ use App\Models\SmsMessage;
 use App\Models\SmsReply;
 use App\Models\User;
 use App\Services\RestockReminders;
+use App\Support\SmsReplyReader;
 use App\Support\SmsSettings;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class SmsFollowUpsTest extends TestCase
@@ -195,5 +198,147 @@ class SmsFollowUpsTest extends TestCase
         $this->travelTo(CarbonImmutable::parse('2026-11-20 21:00', 'Asia/Manila'));
         $this->artisan('reminders:follow-up');
         $this->assertSame(1, RestockReminder::where('phone_key', $phoneKey)->where('kind', RestockReminder::FOLLOW_UP)->count());
+    }
+
+    /**
+     * Replies the way customers write them (spellings and fillers varied) => what they mean.
+     *
+     * @return array<string, array{string, string}>
+     */
+    public static function replies(): array
+    {
+        return [
+            'still has stock, meron' => ['Yes po mayron pa po', SmsReply::HAS_STOCK],
+            'still has stock, may roon' => ['Salamat po may roon pa po ako', SmsReply::HAS_STOCK],
+            'still has stock, my stock p' => ['My stock p ako..', SmsReply::HAS_STOCK],
+            'still has stock, not half used' => ['Hnd pa nga nangalahati ung Isa maam', SmsReply::HAS_STOCK],
+            'still has stock, not used yet' => ['D ko pa nga nagagamit', SmsReply::HAS_STOCK],
+            'still has stock, a long way' => ['Hello maam medyo matagal pa po', SmsReply::HAS_STOCK],
+            'still has stock, just started' => ['Ngayun plng genamit sa aking partner', SmsReply::HAS_STOCK],
+            'still has stock, pass' => ['Pass lng muna may stocks pa Ako.', SmsReply::HAS_STOCK],
+            'already ordered' => ['nakabili na po ako', SmsReply::ORDERED],
+            'already delivered' => ['Mayroon n po aq nadelever n', SmsReply::ORDERED],
+            'later, no money yet' => ['Good morning mam wala pa ang pera ko. Mag order talaga ako', SmsReply::LATER],
+            'later, a day' => ['sa 15 na lang po', SmsReply::LATER],
+            'not interested' => ['Hindi na ako oorder sa inyo', SmsReply::NOT_INTERESTED],
+            'not interested, buys elsewhere' => ['MAY SUKI NA AKO KINUKUHAAN', SmsReply::NOT_INTERESTED],
+            'wrong number' => ['Wrong number po', SmsReply::WRONG_NUMBER],
+            'wants to order' => ['Oorder po ako', SmsReply::YES],
+            'wants a call' => ['O patawag ako po', SmsReply::YES],
+            'yes with fillers' => ['Opo sige po', SmsReply::YES],
+            'stop in a sentence' => ['Stop txt po wala po akong sinabi', SmsReply::STOP],
+            'asks the shop about stock' => ['May stock pa?', SmsReply::OTHER],
+            'asks if there is still some' => ['Meron pa ba kayo ng 3+2 promo', SmsReply::OTHER],
+            'price question' => ['Mam magkano 3 pcs', SmsReply::OTHER],
+            'just ok' => ['Ok, po', SmsReply::OTHER],
+        ];
+    }
+
+    #[DataProvider('replies')]
+    public function test_replies_are_read_the_way_customers_write_them(string $body, string $kind): void
+    {
+        $this->assertSame($kind, SmsReplyReader::kindOf($body));
+    }
+
+    public function test_the_day_to_text_again_is_the_customers_own_or_14_days_with_stock_and_7_for_later(): void
+    {
+        $friday = CarbonImmutable::parse('2026-11-20');
+        $dayOf = fn (string $body) => SmsReplyReader::read($body, $friday)['follow_up_on']?->toDateString();
+
+        $this->assertSame('2026-12-04', $dayOf('Meron pa po'));
+        $this->assertSame('2026-11-27', $dayOf('Saka na lang po'));
+        $this->assertSame('2026-12-15', $dayOf('sa 15 na lang po'));
+        $this->assertSame('2026-11-30', $dayOf('Pag sahod na lang'));
+        $this->assertSame('2026-11-21', $dayOf('Bukas na lang po'));
+        $this->assertSame('2026-12-20', $dayOf('Meron pa, sa Dec 20 na lang'));
+        $this->assertNull($dayOf('nakabili na po ako'));
+    }
+
+    public function test_a_reply_moves_or_stops_the_customers_automatic_follow_ups_and_shows_in_the_chat(): void
+    {
+        $token = $this->anna->issueRecordingToken();
+        $hasStock = $this->delivered('09170000001', cra: $this->anna);
+        $ordered = $this->delivered('09170000002', cra: $this->anna);
+        $later = $this->delivered('09170000003', cra: $this->anna);
+        $this->artisan('reminders:build');
+        $this->sent($hasStock, '2026-11-20');
+        $this->sent($ordered, '2026-11-20');
+        $this->sent($later, '2026-11-20');
+
+        // The one saying "later" replies before 9 PM: a follow-up is added on her day and the 9 PM check adds no other.
+        $this->travelTo(CarbonImmutable::parse('2026-11-20 15:00', 'Asia/Manila'));
+        $this->withToken($token)->postJson(route('api.sms-replies.store'), ['number' => '09170000003', 'message' => 'sa 15 na lang po'])->assertCreated();
+        $this->travelTo(CarbonImmutable::parse('2026-11-20 21:00', 'Asia/Manila'));
+        $this->artisan('reminders:follow-up');
+        $this->assertSame(['2026-12-15'], RestockReminder::where('phone_key', $later)->followUpsToSend()->get()->map(fn ($text) => $text->remind_on->toDateString())->all());
+
+        $this->travelTo(CarbonImmutable::parse('2026-11-21 10:00', 'Asia/Manila'));
+        $this->withToken($token)->postJson(route('api.sms-replies.store'), ['number' => '09170000001', 'message' => 'Meron pa po ako'])->assertCreated();
+        $this->withToken($token)->postJson(route('api.sms-replies.store'), ['number' => '09170000002', 'message' => 'Nakabili na po ako'])->assertCreated();
+
+        $moved = RestockReminder::where('phone_key', $hasStock)->where('kind', RestockReminder::FOLLOW_UP)->sole();
+        $this->assertSame(['2026-12-05', RestockReminder::PENDING, 'Said they still have stock'], [$moved->remind_on->toDateString(), $moved->status, $moved->note]);
+        $stopped = RestockReminder::where('phone_key', $ordered)->where('kind', RestockReminder::FOLLOW_UP)->sole();
+        $this->assertSame([RestockReminder::SKIPPED, 'Said they already ordered'], [$stopped->status, $stopped->error]);
+        $this->assertSame(['kind' => SmsReply::HAS_STOCK, 'action' => 'Next follow-up moved to Dec 5'], SmsReply::where('phone_key', $hasStock)->sole()->only(['kind', 'action']));
+        // Still waiting for the CRA's answer.
+        $this->assertSame(3, SmsReply::needsAnswer()->count());
+
+        $this->actingAs($this->anna)->get(route('sms-reminders.conversations.index', ['phone' => $hasStock]))->assertOk()
+            ->assertSee('Still has stock')->assertSee('Read as Still has stock · Next follow-up moved to Dec 5');
+    }
+
+    public function test_at_9_pm_no_follow_up_is_added_after_an_already_ordered_reply_or_a_call_with_the_cra(): void
+    {
+        $ordered = $this->delivered('09170000001', cra: $this->anna);
+        $called = $this->delivered('09170000002', cra: $this->anna);
+        $shortCall = $this->delivered('09170000003', cra: $this->anna);
+        $this->artisan('reminders:build');
+        foreach ([$ordered, $called, $shortCall] as $phoneKey) {
+            $this->sent($phoneKey, '2026-11-20');
+        }
+        $this->travelTo(CarbonImmutable::parse('2026-11-20 15:00', 'Asia/Manila'));
+        $this->withToken($this->anna->issueRecordingToken())->postJson(route('api.sms-replies.store'), ['number' => '09170000001', 'message' => 'Hindi nakabili na ako'])->assertCreated();
+        $call = fn (string $phoneKey, int $seconds) => CallRecording::create(['user_id' => $this->anna->id, 'phone_number' => '0'.$phoneKey, 'phone_key' => $phoneKey,
+            'direction' => 'out', 'called_at' => CarbonImmutable::parse('2026-11-20 14:00', 'Asia/Manila')->utc(), 'duration_seconds' => $seconds,
+            'drive_file_id' => 'f-'.$phoneKey, 'mime_type' => 'audio/mp4', 'size_bytes' => 1000]);
+        $call($called, 10);
+        // A call that didn't get through (a few seconds) doesn't count.
+        $call($shortCall, 9);
+
+        $this->travelTo(CarbonImmutable::parse('2026-11-20 21:00', 'Asia/Manila'));
+        $this->assertSame(['follow_ups' => 1, 'no_response' => 0, 'stopped' => 2], app(RestockReminders::class)->scheduleFollowUps(CarbonImmutable::parse('2026-11-20')));
+
+        $this->assertSame([$shortCall], RestockReminder::where('kind', RestockReminder::FOLLOW_UP)->pluck('phone_key')->all());
+    }
+
+    public function test_right_before_sending_a_text_is_skipped_when_the_customer_reordered_or_talked_to_the_cra(): void
+    {
+        $reordered = $this->delivered('09170000001', cra: $this->anna);
+        $this->artisan('reminders:build');
+        $this->sent($reordered, '2026-11-20');
+        $this->travelTo(CarbonImmutable::parse('2026-11-20 21:00', 'Asia/Manila'));
+        $this->artisan('reminders:follow-up');
+
+        // A week later: the follow-up is due, but the order the customer placed this morning came in with the orders sync.
+        $this->travelTo(CarbonImmutable::parse('2026-11-27 07:00', 'Asia/Manila'));
+        $called = $this->delivered('09170000002', '2026-11-20', cra: $this->anna);
+        $this->artisan('reminders:build');
+        PancakeOrder::create(['pancake_order_id' => 'P1', 'ordered_on' => '2026-11-27', 'phone_key' => $reordered, 'items' => [['name' => 'Clear Sight 3.0', 'qty' => 1]]]);
+        CallRecording::create(['user_id' => $this->anna->id, 'phone_number' => '09170000002', 'phone_key' => $called, 'direction' => 'out',
+            'called_at' => CarbonImmutable::parse('2026-11-27 09:00', 'Asia/Manila')->utc(), 'duration_seconds' => 45,
+            'drive_file_id' => 'f-1', 'mime_type' => 'audio/mp4', 'size_bytes' => 1000]);
+        RestockReminder::whereDate('remind_on', '2026-11-27')->update(['status' => RestockReminder::QUEUED, 'queued_at' => now()]);
+        Http::preventStrayRequests();
+        Http::fake(['trigger.macrodroid.com/*' => Http::response('ok')]);
+
+        $this->travelTo(CarbonImmutable::parse('2026-11-27 10:00', 'Asia/Manila'));
+        $this->artisan('reminders:send')->assertSuccessful();
+        $this->travel(1)->minutes();
+        $this->artisan('reminders:send')->assertSuccessful();
+
+        Http::assertNothingSent();
+        $this->assertSame([RestockReminder::SKIPPED, 'Already reordered'], array_values(RestockReminder::where('phone_key', $reordered)->where('kind', RestockReminder::FOLLOW_UP)->sole()->only(['status', 'error'])));
+        $this->assertSame([RestockReminder::SKIPPED, 'Talked on the phone Nov 27'], array_values(RestockReminder::where('phone_key', $called)->sole()->only(['status', 'error'])));
     }
 }

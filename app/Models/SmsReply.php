@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Support\SmsReplyReader;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -10,9 +11,11 @@ use Illuminate\Support\Facades\Cache;
 
 /**
  * A text a customer sent to a CRA's phone, passed on by its "Forward replies" macro (POST /api/sms-replies).
- * YES means they want to reorder, STOP puts the number on the do-not-text list.
+ * YES means they want to reorder, STOP puts the number on the do-not-text list. Other replies are read by
+ * SmsReplyReader (still has stock, already ordered, later, not interested, wrong number) and their follow-ups changed by
+ * SmsReplyFollowUps: follow_up_on is the day the customer asked to be texted again, action what the app did.
  */
-#[Fillable(['user_id', 'restock_reminder_id', 'phone_key', 'phone_number', 'body', 'kind', 'received_at', 'handled_at', 'handled_by'])]
+#[Fillable(['user_id', 'restock_reminder_id', 'phone_key', 'phone_number', 'body', 'kind', 'follow_up_on', 'action', 'received_at', 'handled_at', 'handled_by'])]
 class SmsReply extends Model
 {
     public const YES = 'yes';
@@ -21,11 +24,29 @@ class SmsReply extends Model
 
     public const OTHER = 'other';
 
+    public const HAS_STOCK = 'has_stock';
+
+    public const ORDERED = 'ordered';
+
+    public const LATER = 'later';
+
+    public const NOT_INTERESTED = 'not_interested';
+
+    public const WRONG_NUMBER = 'wrong_number';
+
+    /** Replies after which no automatic follow-up goes out. */
+    public const STOPS_FOLLOW_UPS = [self::ORDERED, self::NOT_INTERESTED];
+
     /** Kind => [label, badge classes]. */
     public const KINDS = [
         self::YES => ['Wants to reorder', 'bg-[#d4edbc] text-[#11734b]'],
         self::STOP => ['Opted out', 'bg-[#e6e6e6] text-[#3d3d3d]'],
         self::OTHER => ['Needs an answer', 'bg-[#dde9f7] text-[#1a4f8c]'],
+        self::HAS_STOCK => ['Still has stock', 'bg-[#fff4cc] text-[#5c4100]'],
+        self::ORDERED => ['Says they ordered', 'bg-[#d4edbc] text-[#11734b]'],
+        self::LATER => ['Later', 'bg-[#fff4cc] text-[#5c4100]'],
+        self::NOT_INTERESTED => ['Not interested', 'bg-[#e6e6e6] text-[#3d3d3d]'],
+        self::WRONG_NUMBER => ['Wrong number?', 'bg-[#fde0e0] text-[#a3271f]'],
     ];
 
     protected function casts(): array
@@ -33,6 +54,7 @@ class SmsReply extends Model
         return [
             'received_at' => 'datetime',
             'handled_at' => 'datetime',
+            'follow_up_on' => 'immutable_date',
         ];
     }
 
@@ -89,22 +111,22 @@ class SmsReply extends Model
     }
 
     /**
-     * What a reply means: STOP and YES words count only as the whole message (any case, punctuation ignored).
+     * What a reply means (SmsReplyReader): STOP, YES, still has stock, already ordered, later, not interested, wrong
+     * number, or other (needs the CRA's answer).
      */
     public static function kindOf(string $body): string
     {
-        $word = strtoupper(trim(preg_replace('/[^\p{L}\s]+/u', '', $body)));
-
-        return match (true) {
-            in_array($word, config('sms_reminders.stop_words'), true) => self::STOP,
-            in_array($word, config('sms_reminders.yes_words'), true) => self::YES,
-            default => self::OTHER,
-        };
+        return SmsReplyReader::kindOf($body);
     }
 
+    /**
+     * The reply's label: "Still has stock", "Later · Dec 15".
+     */
     public function kindLabel(): string
     {
-        return self::KINDS[$this->kind][0] ?? $this->kind;
+        $label = self::KINDS[$this->kind][0] ?? $this->kind;
+
+        return $this->kind === self::LATER && $this->follow_up_on ? $label.' · '.$this->follow_up_on->format('M j') : $label;
     }
 
     public function kindClasses(): string

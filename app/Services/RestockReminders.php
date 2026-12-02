@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\CallRecording;
 use App\Models\CustomerLink;
 use App\Models\DeliveredOrder;
 use App\Models\DoNotText;
@@ -37,6 +38,9 @@ class RestockReminders
 
     /** How far back a reorder of the product is looked for. */
     private const LOOKBACK_DAYS = 400;
+
+    /** A recorded call this long or longer means the CRA talked to the customer. */
+    public const TALK_SECONDS = 10;
 
     /** @var Collection<int, SmsTemplate>|null */
     private ?Collection $templates = null;
@@ -195,7 +199,7 @@ class RestockReminders
                 ->orWhere(fn ($q) => $q->where('status', RestockReminder::SKIPPED)->where('error', self::OPTED_OUT)->whereIn('phone_key', $optedOut->keys())))
             ->orderBy('remind_on')->orderBy('id')->get(['id', 'lead_ids', 'status', 'sent_at', 'phone_key', 'user_id']);
         // A YES wins over any other reply to the same text.
-        $replies = SmsReply::whereIn('restock_reminder_id', $texts->modelKeys())->whereIn('kind', [SmsReply::YES, SmsReply::OTHER])
+        $replies = SmsReply::whereIn('restock_reminder_id', $texts->modelKeys())->where('kind', '!=', SmsReply::STOP)
             ->orderByRaw('case when kind = ? then 0 else 1 end', [SmsReply::YES])->get(['restock_reminder_id', 'kind'])
             ->unique('restock_reminder_id')->pluck('kind', 'restock_reminder_id');
         $tz = config('segmentation.timezone');
@@ -398,9 +402,10 @@ class RestockReminders
      * The 9 PM check (reminders:follow-up): every customer texted on $day (their latest text that day) who hasn't
      * reordered since gets a follow-up FOLLOW_UP_DAYS later, for the same products, with their CRA now, unless one is
      * already waiting. After the last automatic follow-up (MAX_FOLLOW_UPS) they go on No response instead. A follow-up
-     * the CRA scheduled doesn't use up one of the automatic ones.
+     * the CRA scheduled doesn't use up one of the automatic ones. A customer who, after the text, replied that they
+     * already ordered or aren't interested, or talked to a CRA on the phone, gets none (stopped).
      *
-     * @return array{follow_ups: int, no_response: int}
+     * @return array{follow_ups: int, no_response: int, stopped: int}
      */
     public function scheduleFollowUps(CarbonImmutable $day): array
     {
@@ -410,18 +415,25 @@ class RestockReminders
             ->orderByDesc('sent_at')->get()->unique('phone_key')->values();
 
         if ($texted->isEmpty()) {
-            return ['follow_ups' => 0, 'no_response' => 0];
+            return ['follow_ups' => 0, 'no_response' => 0, 'stopped' => 0];
         }
 
         $reordered = $this->reorderedSince($texted);
+        $stopped = $this->stoppedSince($texted, fn (RestockReminder $text) => CarbonImmutable::parse($text->sent_at));
         $waiting = RestockReminder::whereIn('phone_key', $texted->pluck('phone_key'))->whereIn('status', [RestockReminder::PENDING, RestockReminder::QUEUED])
             ->whereDate('remind_on', '>', $day->toDateString())->pluck('phone_key')->flip();
         $optedOut = DoNotText::whereIn('phone_key', $texted->pluck('phone_key'))->pluck('phone_key')->flip();
         $craFor = $this->craPicker($texted->pluck('phone_key')->all(), $day->addDays(RestockReminder::FOLLOW_UP_DAYS));
-        $counts = ['follow_ups' => 0, 'no_response' => 0];
+        $counts = ['follow_ups' => 0, 'no_response' => 0, 'stopped' => 0];
 
         foreach ($texted as $text) {
             if (isset($reordered[$text->id]) || isset($waiting[$text->phone_key]) || isset($optedOut[$text->phone_key]) || $text->no_response_at) {
+                continue;
+            }
+
+            if (isset($stopped[$text->id])) {
+                $counts['stopped']++;
+
                 continue;
             }
 
@@ -452,13 +464,14 @@ class RestockReminders
     }
 
     /**
-     * Which of these texts' customers reordered on or after the text's day: a Pancake order or delivery of a product it
-     * covers, a tracker lead of theirs marked Repeat Purchase = Yes, or marked reordered by the CRA.
+     * Which of these texts' customers reordered on or after the text's day (or $afterOf's day, Y-m-d): a Pancake order or
+     * delivery of a product it covers, a tracker lead of theirs marked Repeat Purchase = Yes, or marked reordered by the CRA.
      *
      * @param  Collection<int, RestockReminder>  $texts
+     * @param  (Closure(RestockReminder): string)|null  $afterOf
      * @return array<int, true> text id => true
      */
-    public function reorderedSince(Collection $texts): array
+    public function reorderedSince(Collection $texts, ?Closure $afterOf = null): array
     {
         if ($texts->isEmpty()) {
             return [];
@@ -467,7 +480,8 @@ class RestockReminders
         $members = $this->members($texts->pluck('phone_key')->unique()->values()->all());
         $numbersOf = fn (RestockReminder $text) => $members[$text->phone_key] ?? [$text->phone_key];
         $numbers = $texts->flatMap($numbersOf)->unique()->values()->all();
-        $since = CarbonImmutable::parse($texts->min('remind_on'));
+        $afterOf ??= fn (RestockReminder $text) => $text->remind_on->toDateString();
+        $since = CarbonImmutable::parse($texts->map($afterOf)->min());
         $ordered = $this->lastPancakeOrder($numbers, $since);
         $delivered = $this->latestDeliveries($numbers, $since);
         $markedReordered = RestockReminder::whereIn('phone_key', $texts->pluck('phone_key'))->whereNotNull('reordered_at')
@@ -485,7 +499,7 @@ class RestockReminders
 
         $reordered = [];
         foreach ($texts as $text) {
-            $after = $text->remind_on->toDateString();
+            $after = $afterOf($text);
             $products = collect($text->coveredItems())->pluck('product_id')->filter()->all();
             $hit = collect($numbersOf($text))->contains(fn (string $number) => ($repeat[$number] ?? '') >= $after
                 || collect($products)->contains(fn (int $id) => ($ordered[$number][$id] ?? '') >= $after || ($delivered[$number][$id] ?? '') >= $after))
@@ -496,6 +510,79 @@ class RestockReminders
         }
 
         return $reordered;
+    }
+
+    /**
+     * Texts whose customer, after $sinceOf (a moment), replied that they already ordered or aren't interested, or talked
+     * to a CRA on the phone (a recorded call of TALK_SECONDS or more, on any of their numbers): no automatic follow-up.
+     *
+     * @param  Collection<int, RestockReminder>  $texts
+     * @param  Closure(RestockReminder): CarbonImmutable  $sinceOf
+     * @return array<int, string> text id => why ("Said they already ordered", "Talked on the phone Dec 3")
+     */
+    public function stoppedSince(Collection $texts, Closure $sinceOf): array
+    {
+        if ($texts->isEmpty()) {
+            return [];
+        }
+
+        $members = $this->members($texts->pluck('phone_key')->unique()->values()->all());
+        $numbersOf = fn (RestockReminder $text) => $members[$text->phone_key] ?? [$text->phone_key];
+        $since = $texts->map($sinceOf)->min();
+        $replies = SmsReply::whereIn('phone_key', $texts->pluck('phone_key')->unique())->whereIn('kind', SmsReply::STOPS_FOLLOW_UPS)
+            ->where('received_at', '>=', $since)->get(['phone_key', 'kind', 'received_at']);
+        $calls = CallRecording::whereIn('phone_key', $texts->flatMap($numbersOf)->unique())->where('called_at', '>=', $since)
+            ->where('duration_seconds', '>=', self::TALK_SECONDS)->get(['phone_key', 'called_at']);
+        $tz = config('segmentation.timezone');
+
+        $stopped = [];
+        foreach ($texts as $text) {
+            $after = $sinceOf($text);
+            $numbers = $numbersOf($text);
+            $reply = $replies->first(fn (SmsReply $reply) => $reply->phone_key === $text->phone_key && $reply->received_at->gte($after));
+            $call = $calls->first(fn (CallRecording $call) => in_array($call->phone_key, $numbers, true) && $call->called_at->gte($after));
+
+            $why = match (true) {
+                $reply?->kind === SmsReply::ORDERED => 'Said they already ordered',
+                $reply !== null => 'Said they\'re not interested',
+                $call !== null => 'Talked on the phone '.$call->called_at->timezone($tz)->format('M j'),
+                default => null,
+            };
+            if ($why) {
+                $stopped[$text->id] = $why;
+            }
+        }
+
+        return $stopped;
+    }
+
+    /**
+     * Checked right before a text goes to the phone: why it shouldn't go out any more, or null. Skipped when the customer
+     * reordered since the text before it (a follow-up) or since its day (a list text); an automatic follow-up also when,
+     * since the text before it, they replied that they already ordered or aren't interested, or talked to a CRA on the
+     * phone; a list text when a CRA already talked to them on the phone that day or after.
+     */
+    public function reasonNotToSend(RestockReminder $text): ?string
+    {
+        $tz = config('segmentation.timezone');
+        $previous = $text->isFollowUp()
+            ? RestockReminder::where('phone_key', $text->phone_key)->where('status', RestockReminder::SENT)->whereKeyNot($text->id)
+                ->whereNotNull('sent_at')->latest('sent_at')->first(['id', 'sent_at'])
+            : null;
+        $since = $previous
+            ? CarbonImmutable::parse($previous->sent_at)
+            : CarbonImmutable::parse($text->remind_on->toDateString(), $tz)->utc();
+        $texts = collect([$text]);
+
+        if (isset($this->reorderedSince($texts, fn () => $since->timezone($tz)->toDateString())[$text->id])) {
+            return 'Already reordered';
+        }
+
+        if ($text->scheduled_by) {
+            return null;
+        }
+
+        return $this->stoppedSince($texts, fn () => $since)[$text->id] ?? null;
     }
 
     /**

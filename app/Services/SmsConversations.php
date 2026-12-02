@@ -89,7 +89,7 @@ class SmsConversations
         $pageKeys = $keys->forPage($page, self::PER_PAGE)->values()->all();
         $openCounts = (clone $open)->whereIn('phone_key', $pageKeys)->selectRaw('phone_key, count(*) as n')->groupBy('phone_key')->pluck('n', 'phone_key');
         $latestReminder = RestockReminder::whereIn('phone_key', $pageKeys)->orderByDesc('remind_on')->get(['phone_key', 'customer_name', 'phone_number', 'products'])->unique('phone_key')->keyBy('phone_key');
-        $latestReply = SmsReply::whereIn('phone_key', $pageKeys)->latest('received_at')->get(['phone_key', 'body', 'kind', 'received_at'])->unique('phone_key')->keyBy('phone_key');
+        $latestReply = SmsReply::whereIn('phone_key', $pageKeys)->latest('received_at')->get(['phone_key', 'body', 'kind', 'follow_up_on', 'received_at'])->unique('phone_key')->keyBy('phone_key');
         $latestSent = RestockReminder::whereIn('phone_key', $pageKeys)->where('status', RestockReminder::SENT)->latest('sent_at')->get(['phone_key', 'message', 'sent_at'])->unique('phone_key')->keyBy('phone_key');
 
         $rows = collect($pageKeys)->map(function (string $key) use ($last, $openCounts, $latestReminder, $latestReply, $latestSent) {
@@ -163,6 +163,10 @@ class SmsConversations
             if ($text->isFollowUp() && $text->scheduled_by) {
                 $items->push(['type' => 'event', 'body' => ($text->scheduler?->displayName() ?? 'A CRA').' scheduled a follow-up for '.$text->remind_on->format('M j').($text->note ? ' · note: '.$text->note : ''),
                     'at' => CarbonImmutable::parse($text->created_at), 'meta' => '']);
+            } elseif ($text->isFollowUp() && $text->note) {
+                // Added or moved by the customer's reply ("Said they still have stock").
+                $items->push(['type' => 'event', 'body' => 'Follow-up '.$text->follow_up_number.' of '.RestockReminder::MAX_FOLLOW_UPS.' for '.$text->remind_on->format('M j').' · '.$text->note,
+                    'at' => CarbonImmutable::parse($text->created_at), 'meta' => '']);
             } elseif ($text->isFollowUp()) {
                 $items->push(['type' => 'event', 'body' => 'No reorder by 9 PM · follow-up '.$text->follow_up_number.' of '.RestockReminder::MAX_FOLLOW_UPS.' added for '.$text->remind_on->format('M j'),
                     'at' => CarbonImmutable::parse($text->created_at), 'meta' => '']);
@@ -179,9 +183,15 @@ class SmsConversations
             ->each(fn (SmsMessage $message) => $items->push(['type' => 'out', 'body' => $message->body, 'at' => CarbonImmutable::parse($message->sent_at),
                 'meta' => 'Typed by '.($message->sender?->displayName() ?? 'a CRA').' · '.$message->sent_at->timezone($tz)->format('g:i A')]));
         $replies = SmsReply::where('phone_key', $phoneKey)->orderBy('received_at')->get();
-        $replies
-            ->each(fn (SmsReply $reply) => $items->push(['type' => 'in', 'body' => $reply->body, 'at' => CarbonImmutable::parse($reply->received_at),
-                'meta' => $reply->received_at->timezone($tz)->format('g:i A')]));
+        $replies->each(function (SmsReply $reply) use ($items, $tz) {
+            $items->push(['type' => 'in', 'body' => $reply->body, 'at' => CarbonImmutable::parse($reply->received_at),
+                'meta' => $reply->received_at->timezone($tz)->format('g:i A')]);
+            // What the app read in it and did: "Read as Still has stock · Next follow-up moved to Dec 16".
+            if ($reply->action) {
+                $items->push(['type' => 'event', 'body' => 'Read as '.$reply->kindLabel().' · '.$reply->action,
+                    'at' => CarbonImmutable::parse($reply->received_at)->addSecond(), 'meta' => '']);
+            }
+        });
 
         $items = $items->sortBy(fn (array $item) => $item['at']->getTimestamp())->values();
         // The latest day only, unless asked: earlier days are a click away.
@@ -241,7 +251,8 @@ class SmsConversations
         // The next automatic follow-up, not added yet: 7 days after the last text sent, if they still haven't reordered.
         $lastSent = $texts->filter(fn (RestockReminder $text) => $text->status === RestockReminder::SENT && $text->remind_on->gte($reminder->remind_on))->last();
         $waiting = $followUps->contains(fn (RestockReminder $text) => in_array($text->status, [RestockReminder::PENDING, RestockReminder::QUEUED], true));
-        $stopped = $texts->contains(fn (RestockReminder $text) => $text->reordered_at || $text->no_response_at);
+        $stopped = $texts->contains(fn (RestockReminder $text) => $text->reordered_at || $text->no_response_at)
+            || ($lastSent && $replies->contains(fn (SmsReply $reply) => in_array($reply->kind, SmsReply::STOPS_FOLLOW_UPS, true) && $reply->received_at->gte($lastSent->sent_at)));
         if ($lastSent && ! $waiting && ! $stopped && $lastSent->follow_up_number < RestockReminder::MAX_FOLLOW_UPS) {
             $steps[] = ['id' => null, 'label' => $ordinal($lastSent->follow_up_number + 1).' follow-up', 'day' => CarbonImmutable::parse($lastSent->sent_at)->timezone(config('segmentation.timezone'))->addDays(RestockReminder::FOLLOW_UP_DAYS)->format('M j'), 'state' => 'If no reorder', 'reason' => null, 'reason_from' => null];
         }
