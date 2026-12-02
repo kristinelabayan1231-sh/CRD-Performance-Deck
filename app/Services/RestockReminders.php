@@ -40,7 +40,7 @@ class RestockReminders
     private const LOOKBACK_DAYS = 400;
 
     /** A recorded call this long or longer means the CRA talked to the customer. */
-    public const TALK_SECONDS = 20;
+    public const TALK_SECONDS = 10;
 
     /** @var Collection<int, SmsTemplate>|null */
     private ?Collection $templates = null;

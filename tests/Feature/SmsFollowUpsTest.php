@@ -302,9 +302,9 @@ class SmsFollowUpsTest extends TestCase
         $call = fn (string $phoneKey, int $seconds) => CallRecording::create(['user_id' => $this->anna->id, 'phone_number' => '0'.$phoneKey, 'phone_key' => $phoneKey,
             'direction' => 'out', 'called_at' => CarbonImmutable::parse('2026-11-20 14:00', 'Asia/Manila')->utc(), 'duration_seconds' => $seconds,
             'drive_file_id' => 'f-'.$phoneKey, 'mime_type' => 'audio/mp4', 'size_bytes' => 1000]);
-        $call($called, 90);
+        $call($called, 10);
         // A call that didn't get through (a few seconds) doesn't count.
-        $call($shortCall, 5);
+        $call($shortCall, 9);
 
         $this->travelTo(CarbonImmutable::parse('2026-11-20 21:00', 'Asia/Manila'));
         $this->assertSame(['follow_ups' => 1, 'no_response' => 0, 'stopped' => 2], app(RestockReminders::class)->scheduleFollowUps(CarbonImmutable::parse('2026-11-20')));
