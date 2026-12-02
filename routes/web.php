@@ -327,6 +327,7 @@ Route::middleware(['auth', EnsureUserIsActive::class])->group(function () {
         Route::prefix('exclusive-leads')->name('exclusive-leads.')->middleware('can:exclusive_leads.manage')->group(function () {
             Route::post('/{user}/fsa-accounts', [ExclusiveFsaAccountController::class, 'store'])->name('fsa-accounts.store');
             Route::delete('/fsa-accounts/{account}', [ExclusiveFsaAccountController::class, 'destroy'])->name('fsa-accounts.destroy');
+            Route::put('/fsa-accounts/{account}/main', [ExclusiveFsaAccountController::class, 'main'])->name('fsa-accounts.main');
             Route::post('/move-all', [ExclusiveLeadSettingController::class, 'storeAll'])->name('store-all');
             Route::put('/{user}/tag', [ExclusiveLeadSettingController::class, 'tag'])->name('tag');
             Route::post('/{user}', [ExclusiveLeadSettingController::class, 'store'])->name('store');

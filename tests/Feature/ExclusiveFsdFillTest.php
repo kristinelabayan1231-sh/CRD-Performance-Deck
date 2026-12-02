@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\CustomerAccount;
+use App\Models\ExclusiveFsaAccount;
 use App\Models\ExclusiveListLead;
 use App\Models\ExclusiveReservedLead;
 use App\Models\Lead;
@@ -148,5 +149,22 @@ class ExclusiveFsdFillTest extends TestCase
 
         $this->assertSame($this->joanna->id, $lead->fresh()->assigned_to);
         $this->assertSame(ExclusiveLeads::RANDOM, ExclusiveListLead::where('lead_id', $lead->id)->value('source'));
+    }
+
+    public function test_with_the_buddy_system_only_her_buddy_accounts_customers_are_added(): void
+    {
+        config(['exclusive_leads.fsd_accounts_only_from' => '2026-11-01']);
+        ExclusiveFsaAccount::create(['user_id' => $this->joanna->id, 'seller_name' => 'KIM GAN']);
+        $buddys = $this->delivery('9170000001');
+        $this->order('9170000001', '2026-08-01', 'KIM GAN');
+        $this->delivery('9170000002');
+        $this->order('9170000002', '2026-08-01', 'SOMEONE ELSE');
+        $this->delivery('9170000003');
+
+        $this->artisan('leads:fill-exclusive-fsd', ['--apply' => true])->assertSuccessful();
+
+        $lead = Lead::sole();
+        $this->assertSame($buddys->order_id, $lead->order_id);
+        $this->assertSame(ExclusiveLeads::FSA, ExclusiveReservedLead::where('lead_id', $lead->id)->value('source'));
     }
 }

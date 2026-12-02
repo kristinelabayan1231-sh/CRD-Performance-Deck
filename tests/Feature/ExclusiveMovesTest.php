@@ -234,6 +234,27 @@ class ExclusiveMovesTest extends TestCase
         $this->assertSame($this->joanna->id, $randomBefore->fresh()->assigned_to);
     }
 
+    public function test_the_buddy_system_set_up_removes_accounts_with_no_leads_and_marks_each_main_buddy(): void
+    {
+        $july = $this->cra('July Ann', 'CRD JULY ANN');
+        foreach ([[$this->joanna, ['KIM GAN', 'E JAY FACUN', 'SH PIO', 'FRANCIS GONZALES']], [$july, ['RONATO RUSSELL', 'QUEENCESS RECTO', 'JOANA MONTECILLO']],
+            [$this->regina, ['BRIE DLPRD', 'ANGEL MIRADOR']], [$this->lhea, ['CLARICE DALONDONAN', 'BRYAN INSIGNE', 'MANLAPAZ BRYAN']]] as [$cra, $sellers]) {
+            foreach ($sellers as $seller) {
+                ExclusiveFsaAccount::create(['user_id' => $cra->id, 'seller_name' => $seller]);
+            }
+        }
+
+        $migration = require database_path('migrations/2026_12_02_102540_set_up_exclusive_buddy_system.php');
+        $migration->up();
+        $migration->up();
+
+        $this->assertEqualsCanonicalizing(['KIM GAN', 'FRANCIS GONZALES', 'RONATO RUSSELL', 'JOANA MONTECILLO', 'ANGEL MIRADOR', 'ALDEN DIMAYUGA2', 'CLARICE DALONDONAN', 'MANLAPAZ BRYAN'],
+            ExclusiveFsaAccount::pluck('seller_name')->all());
+        $this->assertSame([
+            $this->joanna->id => 'KIM GAN', $this->regina->id => 'ALDEN DIMAYUGA2', $this->lhea->id => 'CLARICE DALONDONAN', $july->id => 'RONATO RUSSELL',
+        ], ExclusiveFsaAccount::where('is_main', true)->orderBy('user_id')->pluck('seller_name', 'user_id')->all());
+    }
+
     public function test_the_dec_1_set_up_gives_each_cra_their_tag_and_fsd_accounts_and_moves_them_in(): void
     {
         $july = $this->cra('July Ann', 'CRD JULY ANN');

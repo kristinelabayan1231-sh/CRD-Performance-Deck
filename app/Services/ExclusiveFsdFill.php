@@ -18,7 +18,8 @@ use Illuminate\Support\Facades\DB;
 /**
  * Tops up an exclusive CRA's month when the leads in the tracker can't reach the target: FSD deliveries from the Customer
  * Database that never became leads become new unassigned FSD leads, held for that CRA so no other CRA gets them. Only
- * customers no CRA has handled, past their out-of-stock date, with no order since, newest deliveries first.
+ * customers no CRA has handled, past their out-of-stock date, with no order since, newest deliveries first. From
+ * exclusive_leads.fsd_accounts_only_from (buddy system) only customers whose latest order the CRA's buddy accounts sold.
  */
 class ExclusiveFsdFill
 {
@@ -41,6 +42,8 @@ class ExclusiveFsdFill
         $niches = NicheRules::current();
         $highValue = app(HighValueCustomers::class);
         $generator = app(LeadGenerator::class);
+        // Buddy system: from fsd_accounts_only_from only customers of the CRA's own buddy accounts, never random ones.
+        $buddyOnly = ExclusiveLeads::fsdFromAccountsOnly($day);
 
         foreach ($this->latestFsdDeliveries()->chunk(self::CHUNK) as $deliveries) {
             $orderIds = $deliveries->pluck('order_id')->all();
@@ -55,7 +58,7 @@ class ExclusiveFsdFill
 
                 if ($days <= 0
                     || isset($owners['high_value'][$delivery->phone_key]) || isset($owners['handled'][$delivery->phone_key])
-                    || ($owners['fsa'][$delivery->phone_key] ?? $cra->id) !== $cra->id
+                    || ($owners['fsa'][$delivery->phone_key] ?? ($buddyOnly ? null : $cra->id)) !== $cra->id
                     || ! $niches->allows($cra->id, $product->name)) {
                     continue;
                 }
@@ -105,19 +108,20 @@ class ExclusiveFsdFill
      */
     public function add(User $cra, CarbonImmutable $day, Collection $leads): int
     {
+        $source = ExclusiveLeads::fsdFromAccountsOnly($day) ? ExclusiveLeads::FSA : ExclusiveLeads::RANDOM;
         $month = WorkingDate::realDayFor($day)->startOfMonth()->toDateString();
         $now = now();
         $added = 0;
 
         foreach ($leads->chunk(500) as $chunk) {
-            DB::transaction(function () use ($chunk, $cra, $month, $now, &$added) {
+            DB::transaction(function () use ($chunk, $cra, $month, $now, $source, &$added) {
                 $orderIds = $chunk->pluck('order_id')->values()->all();
                 $added += Lead::insertOrIgnore($chunk->map(fn (array $lead) => [...$lead, 'created_at' => $now, 'updated_at' => $now])->values()->all());
 
                 ExclusiveReservedLead::insertOrIgnore(
                     Lead::whereIn('order_id', $orderIds)->whereNull('assigned_to')->pluck('id')
                         ->map(fn (int $id) => [
-                            'user_id' => $cra->id, 'month' => $month, 'lead_id' => $id, 'source' => ExclusiveLeads::RANDOM,
+                            'user_id' => $cra->id, 'month' => $month, 'lead_id' => $id, 'source' => $source,
                             'created_at' => $now, 'updated_at' => $now,
                         ])->all()
                 );
