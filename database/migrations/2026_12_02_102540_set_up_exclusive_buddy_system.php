@@ -22,14 +22,14 @@ return new class extends Migration
 
     /**
      * Buddy accounts with no leads, taken off every CRA (supervisor's list of Dec 2, 2026): Queencess, Dexter, Husse,
-     * Jhon Calixtro, Ejay, Mhavie Yari, Ombrosa Mhavie, SH Pio, Jericho Balacano, James Christian, Bryan Insigne,
+     * Jhon Calixtro, Marsha, Ejay, Mhavie Yari, Ombrosa Mhavie, SH Pio, Jericho Balacano, James Christian, Bryan Insigne,
      * Kimberly Ramos, Aly Abad, Alliah, Borrico, April Milan and Brie del Prado (each with their old accounts). Tura has
      * no Pancake account.
      *
      * @var list<string>
      */
     private const NO_LEADS = [
-        'QUEENCESS RECTO', 'DEXTER LLOYD GENIZA', 'HUSSE LUZ', 'JHON CALIXTRO',
+        'QUEENCESS RECTO', 'DEXTER LLOYD GENIZA', 'HUSSE LUZ', 'JHON CALIXTRO', 'ARNECILLA MARSHA ANGELA JOY',
         'E JAY FACUN', 'MHAVIE YARI', 'OMBROSA MHAVIE', 'SH PIO',
         'JERICHO BALACANO', 'JERICHO PATALINGHUG BALACANO', 'JAMES CHRISTIAN', 'SIGREST JAMES CHRISTIAN', 'BRYAN INSIGNE', 'KIMBERLY RAMOS',
         'ABAD SH ALY', 'ALIAH MAE DARANG', 'JOHN MICHAEL BORRICO', 'APRIL MILAN', 'BRIE DLPRD', 'BRIE DEL PRADO',

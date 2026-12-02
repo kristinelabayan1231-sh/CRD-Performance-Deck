@@ -237,7 +237,7 @@ class ExclusiveMovesTest extends TestCase
     public function test_the_buddy_system_set_up_removes_accounts_with_no_leads_and_marks_each_main_buddy(): void
     {
         $july = $this->cra('July Ann', 'CRD JULY ANN');
-        foreach ([[$this->joanna, ['KIM GAN', 'E JAY FACUN', 'SH PIO', 'FRANCIS GONZALES']], [$july, ['RONATO RUSSELL', 'QUEENCESS RECTO', 'JOANA MONTECILLO']],
+        foreach ([[$this->joanna, ['KIM GAN', 'E JAY FACUN', 'SH PIO', 'FRANCIS GONZALES']], [$july, ['RONATO RUSSELL', 'QUEENCESS RECTO', 'ARNECILLA MARSHA ANGELA JOY', 'JOANA MONTECILLO']],
             [$this->regina, ['BRIE DLPRD', 'ANGEL MIRADOR']], [$this->lhea, ['CLARICE DALONDONAN', 'BRYAN INSIGNE', 'MANLAPAZ BRYAN']]] as [$cra, $sellers]) {
             foreach ($sellers as $seller) {
                 ExclusiveFsaAccount::create(['user_id' => $cra->id, 'seller_name' => $seller]);
