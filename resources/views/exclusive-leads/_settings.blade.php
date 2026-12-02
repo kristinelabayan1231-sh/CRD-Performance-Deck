@@ -1,10 +1,10 @@
-{{-- Settings: the page's limits ($canSetLimits), which tracker each CRA works on from which day, and each CRA's POS tag and FSD accounts ($settingsCras). --}}
+{{-- Settings: the page's limits ($canSetLimits), which tracker each CRA works on from which day, and each CRA's POS tag and buddy accounts ($settingsCras). --}}
 @php($button = 'flex h-9 cursor-pointer list-none items-center rounded-lg border border-line bg-white px-3 text-sm font-semibold hover:border-brand-400 hover:text-brand-600 [&::-webkit-details-marker]:hidden')
 <dialog id="exclusive-settings" aria-labelledby="exclusive-settings-title" class="m-auto w-[min(64rem,calc(100%-2rem))] rounded-2xl p-0 shadow-2xl backdrop:bg-ink/40">
     <div class="flex items-start justify-between gap-4 border-b border-line px-5 py-4">
         <div>
             <h2 id="exclusive-settings-title" class="text-base font-semibold">Settings · Exclusive Lead Tracker</h2>
-            <p class="text-sm text-muted">{{ $settingsCras ? 'Which tracker each CRA works on, from which day, and each one\'s POS tag and FSD accounts. Earlier days stay as they were.' : 'The leads and orders each exclusive CRA aims for.' }}</p>
+            <p class="text-sm text-muted">{{ $settingsCras ? 'Which tracker each CRA works on, from which day, and each one\'s POS tag and buddy accounts. Earlier days stay as they were.' : 'The leads and orders each exclusive CRA aims for.' }}</p>
         </div>
         <button type="button" data-dialog-close aria-label="Close" class="rounded-lg p-1.5 text-muted hover:bg-canvas hover:text-ink">
             <svg class="size-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" d="M6 6l12 12M18 6 6 18"/></svg>
@@ -128,10 +128,10 @@
                 </div>
             </section>
 
-            {{-- Each CRA's own POS tag and FSD accounts; set ahead of a move too. --}}
+            {{-- Each CRA's own POS tag and buddy accounts; set ahead of a move too. --}}
             <section aria-labelledby="exclusive-cras-title" class="border-t border-line px-5 py-4">
-                <h3 id="exclusive-cras-title" class="text-sm font-semibold">POS tag and FSD accounts</h3>
-                <p class="text-xs text-muted">On the Exclusive Lead Tracker a CRA's FSD leads come only from their FSD accounts: a customer no CRA has handled whose latest order one of these accounts sold. Their POS tag goes on their leads' orders, and a supervisor tagging an open lead gives it to them.</p>
+                <h3 id="exclusive-cras-title" class="text-sm font-semibold">POS tag and buddy system</h3>
+                <p class="text-xs text-muted">A customer goes to the CRA who handled the most of their orders, the latest one when tied; High AOV / VIP customers keep their CRA. New leads and customers no CRA has handled go by the buddy system: to the CRA whose buddy account sold their latest order. No random leads. Their POS tag goes on their leads' orders, and a supervisor tagging an open lead gives it to them.</p>
                 @error('seller_name') <p role="alert" class="mt-2 text-sm font-semibold text-coral-700">{{ $message }}</p> @enderror
                 @error('exclusive_tag_id') <p role="alert" class="mt-2 text-sm font-semibold text-coral-700">{{ $message }}</p> @enderror
                 <div class="mt-3 grid gap-3 md:grid-cols-2">
@@ -161,12 +161,22 @@
                             </form>
 
                             <div class="grid gap-1.5">
-                                <p class="text-xs font-semibold tracking-wide text-muted uppercase">FSD accounts ({{ $fsaAccounts->count() }})</p>
+                                <p class="text-xs font-semibold tracking-wide text-muted uppercase">Buddy accounts ({{ $fsaAccounts->count() }})</p>
                                 @if ($fsaAccounts->isNotEmpty())
                                     <ul class="flex flex-wrap gap-1.5">
                                         @foreach ($fsaAccounts as $account)
-                                            <li class="flex items-center gap-1 rounded-full border border-line bg-white py-0.5 pr-1 pl-2.5 text-xs font-semibold">
+                                            <li class="flex items-center gap-1 rounded-full border py-0.5 pr-1 pl-2.5 text-xs font-semibold {{ $account->is_main ? 'border-brand-400 bg-brand-50' : 'border-line bg-white' }}">
                                                 {{ $account->seller_name }}
+                                                @if ($account->is_main)
+                                                    <span class="rounded-full bg-brand-600 px-1.5 text-[10px] font-bold tracking-wide text-white uppercase">Main</span>
+                                                @else
+                                                    <form method="POST" action="{{ route('settings.exclusive-leads.fsa-accounts.main', $account) }}">
+                                                        @csrf @method('PUT')
+                                                        <button type="submit" aria-label="Make {{ $account->seller_name }} {{ $member->displayName() }}'s main buddy" title="Make main buddy" class="flex size-5 cursor-pointer items-center justify-center rounded-full text-muted hover:bg-brand-100 hover:text-brand-700">
+                                                            <svg class="size-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path stroke-linejoin="round" d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9L12 3Z"/></svg>
+                                                        </button>
+                                                    </form>
+                                                @endif
                                                 <form method="POST" action="{{ route('settings.exclusive-leads.fsa-accounts.destroy', $account) }}">
                                                     @csrf @method('DELETE')
                                                     <button type="submit" aria-label="Remove {{ $account->seller_name }} from {{ $member->displayName() }}" title="Remove" class="flex size-5 cursor-pointer items-center justify-center rounded-full text-muted hover:bg-coral/20 hover:text-coral-700">
@@ -179,7 +189,7 @@
                                 @endif
                                 <form method="POST" action="{{ route('settings.exclusive-leads.fsa-accounts.store', $member) }}" class="flex gap-2">
                                     @csrf
-                                    <label class="sr-only" for="fsa-account-{{ $member->id }}">FSD account to add for {{ $member->displayName() }}</label>
+                                    <label class="sr-only" for="fsa-account-{{ $member->id }}">Buddy account to add for {{ $member->displayName() }}</label>
                                     <input id="fsa-account-{{ $member->id }}" name="seller_name" list="fsa-sellers" required autocomplete="off" placeholder="Pancake seller, e.g. KIM GAN" class="{{ $field }} min-w-0 flex-1">
                                     <button type="submit" class="{{ $button }}">Add</button>
                                 </form>
@@ -192,6 +202,6 @@
     </div>
 </dialog>
 @if ($errors->hasAny(['seller_name', 'exclusive_tag_id', 'exclusive_tag_name', 'effective_on']))
-    {{-- A refused move, tag or FSD account: the settings open again with the reason. --}}
+    {{-- A refused move, tag or buddy account: the settings open again with the reason. --}}
     <script>document.addEventListener('DOMContentLoaded', () => document.getElementById('exclusive-settings')?.showModal());</script>
 @endif

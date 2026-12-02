@@ -216,6 +216,22 @@ class ExclusiveFsaLeadsTest extends TestCase
     {
         $this->actingAs($this->supervisor)->get(route('exclusive-leads.index'))
             ->assertOk()
-            ->assertSeeInOrder(['FSD accounts (1)', self::FSA, 'Add']);
+            ->assertSeeInOrder(['Buddy accounts (1)', self::FSA, 'Add']);
+    }
+
+    public function test_a_supervisor_makes_an_account_her_main_buddy_and_she_has_only_one(): void
+    {
+        $first = ExclusiveFsaAccount::firstOrFail();
+        $second = ExclusiveFsaAccount::create(['user_id' => $this->joanna->id, 'seller_name' => self::OTHER_FSA]);
+        $reginas = ExclusiveFsaAccount::create(['user_id' => $this->regina->id, 'seller_name' => 'ALDEN DIMAYUGA2', 'is_main' => true]);
+
+        $this->actingAs($this->joanna)->put(route('settings.exclusive-leads.fsa-accounts.main', $first))->assertForbidden();
+        $this->actingAs($this->supervisor)->put(route('settings.exclusive-leads.fsa-accounts.main', $first))->assertRedirect()->assertSessionHas('status');
+        $this->put(route('settings.exclusive-leads.fsa-accounts.main', $second))->assertRedirect();
+
+        $this->assertFalse($first->fresh()->is_main);
+        $this->assertTrue($second->fresh()->is_main);
+        $this->assertTrue($reginas->fresh()->is_main);
+        $this->get(route('exclusive-leads.index'))->assertSeeInOrder([self::OTHER_FSA, 'Main', self::FSA]);
     }
 }

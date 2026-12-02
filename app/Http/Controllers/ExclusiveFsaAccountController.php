@@ -9,11 +9,13 @@ use App\Services\LeadGenerator;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 
 /**
- * Exclusive Lead Tracker → Settings: the FSA Pancake accounts whose customers belong to an exclusive CRA while no CRA
- * has sold to them (ExclusiveFsaCustomers). A change applies from the next list build; leads already handed out stay.
+ * Exclusive Lead Tracker → Settings → Buddy system: the FSA Pancake accounts whose customers belong to an exclusive CRA
+ * while no CRA has sold to them (ExclusiveFsaCustomers), one of them the CRA's main buddy. A change applies from the next
+ * list build; leads already handed out stay.
  */
 class ExclusiveFsaAccountController extends Controller
 {
@@ -40,14 +42,27 @@ class ExclusiveFsaAccountController extends Controller
             ['set_by' => $request->user()->id],
         );
 
-        return back()->with('status', "{$data['seller_name']}'s customers now go to {$user->displayName()} while no CRA has handled them.");
+        return back()->with('status', "{$data['seller_name']} is now {$user->displayName()}'s buddy: its customers go to them while no CRA has handled them.");
+    }
+
+    /**
+     * Make the account its CRA's main buddy (the CRA's other accounts stop being main).
+     */
+    public function main(ExclusiveFsaAccount $account): RedirectResponse
+    {
+        DB::transaction(function () use ($account) {
+            ExclusiveFsaAccount::where('user_id', $account->user_id)->where('id', '!=', $account->id)->update(['is_main' => false]);
+            $account->update(['is_main' => true]);
+        });
+
+        return back()->with('status', "{$account->seller_name} is now {$account->user->displayName()}'s main buddy.");
     }
 
     public function destroy(ExclusiveFsaAccount $account): RedirectResponse
     {
         $account->delete();
 
-        return back()->with('status', "{$account->seller_name}'s customers no longer go to {$account->user->displayName()}. Leads already on their list stay.");
+        return back()->with('status', "{$account->seller_name} is no longer a buddy: its customers no longer go to {$account->user->displayName()}. Leads already on their list stay.");
     }
 
     /**
