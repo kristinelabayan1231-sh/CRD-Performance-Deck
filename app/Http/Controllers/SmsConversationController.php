@@ -14,7 +14,6 @@ use App\Services\RestockReminders;
 use App\Services\SmsConversations;
 use App\Services\SmsSender;
 use App\Support\SmsSettings;
-use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -72,21 +71,18 @@ class SmsConversationController extends Controller
 
     /**
      * A text typed in the chat, sent right away from the customer's CRA's phone. Not counted in the daily limit; only in
-     * manual_hours, never to a number on the do-not-text list. Their open replies count as answered.
+     * manual_hours (or any hour to a customer who texted lately), never to a number on the do-not-text list. Their open replies count as answered.
      */
     public function text(Request $request, string $phoneKey, SmsSender $sender): RedirectResponse
     {
         $latest = $this->latestFor($request->user(), $phoneKey);
         $data = $request->validate(['message' => ['required', 'string', 'max:480']], [], ['message' => 'text']);
         $cra = $latest->cra;
-        $hours = config('sms_reminders.manual_hours');
-
         $problem = match (true) {
             ! SmsSettings::enabled() => 'SMS Reminders is turned off in Settings → SMS Reminders, so nothing is sent.',
             ! $cra => 'This customer has no CRA, so there\'s no phone to text from.',
             DoNotText::has($phoneKey) => 'This customer asked not to be texted.',
-            ! SmsSettings::withinManualHours() => 'Texts can be sent between '.CarbonImmutable::createFromFormat('H:i', $hours['from'])->format('g:i A')
-                .' and '.CarbonImmutable::createFromFormat('H:i', $hours['until'])->format('g:i A').'.',
+            ! SmsSettings::mayTextByHand($phoneKey) => SmsSettings::textByHandHoursMessage(),
             default => null,
         };
 
