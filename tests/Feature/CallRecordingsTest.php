@@ -259,6 +259,33 @@ class CallRecordingsTest extends TestCase
         Http::assertSent(fn (Request $request) => $request->url() === "{$webhook}?number=09171234567&lead={$mine->id}");
     }
 
+    public function test_the_leads_own_cra_calling_fills_the_date_and_time_of_contact_and_caters_it(): void
+    {
+        $this->regina->forceFill(['call_webhook_url' => 'https://trigger.macrodroid.com/regina-phone/call'])->save();
+        Http::fake(['trigger.macrodroid.com/*' => Http::response('ok')]);
+        $lead = $this->lead('09171234567', $this->regina, 'Ana Cruz');
+
+        $this->actingAs($this->regina)->postJson(route('segmentation.call', $lead))
+            ->assertOk()->assertJson(['contact_date' => '2026-10-23', 'contact_time' => '14']);
+
+        $lead->refresh();
+        $this->assertSame('2026-10-23', $lead->contact_date->toDateString());
+        $this->assertSame('14', $lead->contact_time);
+        $this->assertTrue($lead->isProcessed());
+    }
+
+    public function test_a_manager_calling_someone_elses_lead_leaves_the_contact_date_alone(): void
+    {
+        $admin = User::create(['email' => 'admin@example.com', 'role_id' => Role::superAdmin()->id, 'is_active' => true]);
+        $admin->forceFill(['call_webhook_url' => 'https://trigger.macrodroid.com/admin-phone/call'])->save();
+        Http::fake(['trigger.macrodroid.com/*' => Http::response('ok')]);
+        $lead = $this->lead('09171234567', $this->regina, 'Ana Cruz');
+
+        $this->actingAs($admin)->postJson(route('segmentation.call', $lead))->assertOk()->assertJsonMissingPath('contact_date');
+
+        $this->assertNull($lead->refresh()->contact_date);
+    }
+
     public function test_the_call_button_says_so_when_the_phone_does_not_answer(): void
     {
         $this->regina->forceFill(['call_webhook_url' => 'https://trigger.macrodroid.com/regina-phone/call'])->save();
@@ -268,6 +295,9 @@ class CallRecordingsTest extends TestCase
 
         $this->actingAs($this->regina)->postJson(route('segmentation.call', $lead))->assertStatus(502)->assertJsonFragment(['message' => 'Your phone didn\'t answer. Check that it is on, online and MacroDroid is running.']);
         $this->actingAs($this->regina)->postJson(route('segmentation.call', $lead))->assertStatus(502)->assertJsonPath('message', fn (string $message) => str_contains($message, 'doesn\'t know your phone link'));
+
+        // A call that never went through doesn't count as contacting the lead.
+        $this->assertNull($lead->refresh()->contact_date);
     }
 
     public function test_the_call_button_shows_only_once_the_cras_phone_is_linked(): void

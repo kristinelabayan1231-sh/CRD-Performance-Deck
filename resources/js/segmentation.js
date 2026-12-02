@@ -86,6 +86,18 @@ function flash(element, ok, message = '') {
     setTimeout(() => element.classList.remove('ring-2', ring), ok ? 900 : 4000);
 }
 
+// Shows the Date and Time of contact the server set (a customer tag, Repeat Purchase or the Call button) in the lead's row.
+function showContact(row, result) {
+    [['input[name=contact_date]', result.contact_date], ['select[name=contact_time]', result.contact_time]].forEach(([selector, value]) => {
+        const cell = row?.querySelector(selector);
+        if (!cell || value === undefined || cell.value === (value ?? '')) return;
+        cell.value = value ?? '';
+        cell.dataset.saved = cell.value;
+        recolor(cell);
+        flash(cell, true);
+    });
+}
+
 function recolor(select) {
     if (!select.dataset.colors) return;
     const colors = JSON.parse(select.dataset.colors);
@@ -125,17 +137,7 @@ function initAutosave() {
                 if (checkedFeedbacks(feedback).join() !== before) flash(feedback.querySelector('[popovertarget]'), true);
             }
             // A customer tag, or an exclusive CRA's Repeat Purchase, sets the Date and Time of contact: show them in the same row.
-            if (['customer_tag', 'repeat_purchase'].includes(field.name)) {
-                const row = field.closest('tr');
-                [['input[name=contact_date]', result.contact_date], ['select[name=contact_time]', result.contact_time]].forEach(([selector, value]) => {
-                    const cell = row?.querySelector(selector);
-                    if (!cell || value === undefined || cell.value === (value ?? '')) return;
-                    cell.value = value ?? '';
-                    cell.dataset.saved = cell.value;
-                    recolor(cell);
-                    flash(cell, true);
-                });
-            }
+            if (['customer_tag', 'repeat_purchase'].includes(field.name)) showContact(field.closest('tr'), result);
             // Exclusive Lead Tracker's Tag column: once added in Pancake, the dropdown becomes the tag's pill.
             if (field.name === 'order_tag' && result.order_tag) {
                 const pill = document.createElement('span');
@@ -1013,6 +1015,11 @@ function initCallButtons() {
             label.textContent = 'Phone dialling';
             button.title = body.message || '';
             flash(button, true, body.message);
+            // Calling the lead counts as contacting it: Date and Time of contact fill in.
+            if (body.contact_date !== undefined) {
+                showContact(button.closest('tr'), body);
+                refreshSummary();
+            }
         } catch (error) {
             label.textContent = 'Call';
             button.disabled = false;
