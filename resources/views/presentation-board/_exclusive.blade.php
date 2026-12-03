@@ -83,7 +83,7 @@
         $lastDay = $index + 1;
     }
     $ty = fn (float $leads) => round(200 - $leads / ($target * 1.2) * 180, 1);
-    $mixParts = collect($latest['figures']['actual']['mix'])->filter()->map(fn (int $count, string $source) => [$sourceLabels[$source] ?? $source, $count, ['leftover' => 'var(--pb-bc)', 'tagged' => 'var(--pb-excl)', 'high_value' => 'var(--pb-crd)', 'handled' => 'var(--pb-added)', 'fsa' => 'var(--pb-accent)', 'random' => 'var(--pb-fsd)'][$source] ?? 'var(--pb-react)', $number($count)])->values()->all();
+    $mixParts = collect($latest['figures']['actual']['mix'])->filter()->map(fn (int $count, string $source) => [$sourceLabels[$source] ?? $source, $count, ['leftover' => 'var(--pb-bc)', 'tagged' => 'var(--pb-excl)', 'page' => 'var(--pb-react)', 'high_value' => 'var(--pb-crd)', 'handled' => 'var(--pb-added)', 'fsa' => 'var(--pb-accent)', 'random' => 'var(--pb-fsd)'][$source] ?? 'var(--pb-react)', $number($count)])->values()->all();
 @endphp
 
 <section @if ($isFirstExclusive) id="exclusive" @endif aria-labelledby="exclusive-title-{{ $cra->id }}" style="{{ $glass }}">

@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\BacklogHandout;
 use App\Models\ExclusiveLeadTag;
 use App\Models\ExclusiveListLead;
+use App\Models\ExclusivePageLead;
 use App\Models\ExclusiveRemovedLead;
 use App\Models\ExclusiveReservedLead;
 use App\Models\Lead;
@@ -44,6 +45,9 @@ use Illuminate\Support\Facades\DB;
  * A supervisor steers the list with the POS order tag (ExclusiveLeadTagging): a lead whose order she tags joins the day's
  * list on top of the quota (addTagged, TAGGED), and one she takes off leaves it for good and another lead takes its place
  * the same day, so the month still reaches its target (takeOff, ExclusiveRemovedLead).
+ *
+ * Leads from an unpublished page's old orders (ExclusivePageLead) are each set aside for one CRA, split evenly: up to the
+ * daily share of each day's new leads come from the CRA's own (PAGE), and nothing else hands them out or moves them.
  */
 class ExclusiveLeads
 {
@@ -64,6 +68,12 @@ class ExclusiveLeads
     /** A CRA's own POS sale (PosLeads): shown on the day, never part of the quota. */
     public const POS = 'pos';
 
+    /**
+     * A lead from an unpublished page's old orders set aside for the CRA (ExclusivePageLead, leads:import-page): up to the
+     * daily share of the day's new leads, ahead of the rest. Hers whatever the ownership rules say.
+     */
+    public const PAGE = 'page';
+
     /** recheck()'s groups: another CRA owns the customer, and the lead is untouched or already contacted. */
     public const OWNED_UNTOUCHED = 'owned_untouched';
 
@@ -78,7 +88,7 @@ class ExclusiveLeads
     private const HOLD_BATCH = 2000;
 
     /** Priority order of a day's list. */
-    public const PRIORITY = [self::LEFTOVER, self::TAGGED, self::HIGH_VALUE, self::HANDLED, self::FSA, self::RANDOM];
+    public const PRIORITY = [self::LEFTOVER, self::TAGGED, self::PAGE, self::HIGH_VALUE, self::HANDLED, self::FSA, self::RANDOM];
 
     public function __construct(private HighValueCustomers $highValue) {}
 
@@ -350,6 +360,7 @@ class ExclusiveLeads
         $niches = NicheRules::current();
         $pool = Lead::withoutPosSales()->whereNull('assigned_to')->unprocessed()->whereDate('listed_on', '<=', $day)
             ->whereNotIn('id', ExclusiveReservedLead::select('lead_id'))
+            ->whereNotIn('id', ExclusivePageLead::select('lead_id'))
             ->whereNotIn('id', ExclusiveRemovedLead::where('user_id', $cra->id)->select('lead_id'))
             ->orderBy('delivered_date')->orderBy('id');
         $found = [];
@@ -457,6 +468,7 @@ class ExclusiveLeads
         $held = ExclusiveReservedLead::where('user_id', $cra->id)->orderBy('id')->limit(max(self::autoHold(), 2 * $room))->pluck('lead_id')->all();
         $waiting = Lead::withoutPosSales()->whereDate('listed_on', '<=', $day)
             ->whereNotIn('id', ExclusiveReservedLead::where('user_id', '!=', $cra->id)->select('lead_id'))
+            ->whereNotIn('id', ExclusivePageLead::select('lead_id'))
             ->whereNotIn('id', ExclusiveRemovedLead::where('user_id', $cra->id)->select('lead_id'))
             ->where(fn (Builder $q) => $q->where(fn (Builder $q) => $q->whereNull('assigned_to')->unprocessed()
                 ->where(fn (Builder $q) => $q->whereIn('id', $held)->orWhereDate('listed_on', $day)))
@@ -489,8 +501,11 @@ class ExclusiveLeads
         ])->values();
 
         $carried = $leftovers->map(fn (Lead $lead) => ['lead' => $lead, 'source' => self::LEFTOVER]);
-        $new = collect([self::HIGH_VALUE, self::HANDLED, self::FSA, self::RANDOM])
-            ->flatMap(fn (string $source) => $inOrder($tiers[$source])->map(fn (Lead $lead) => ['lead' => $lead, 'source' => $source]))
+        // The day's share of the CRA's page leads first, within the day's room, so it never holds them for days ahead.
+        $page = $this->pageLeads($cra, $day, min($room, self::pageDailyShare()), $listedThisMonth, $columns)
+            ->map(fn (Lead $lead) => ['lead' => $lead, 'source' => self::PAGE]);
+        $new = $page->concat(collect([self::HIGH_VALUE, self::HANDLED, self::FSA, self::RANDOM])
+            ->flatMap(fn (string $source) => $inOrder($tiers[$source])->map(fn (Lead $lead) => ['lead' => $lead, 'source' => $source])))
             ->values();
 
         if (! $isFlat) {
@@ -520,12 +535,69 @@ class ExclusiveLeads
     }
 
     /**
+     * Up to $count of the page leads set aside for the CRA (ExclusivePageLead), newest delivery first: still in the pool and
+     * not caught up on, not on her lists this month, not taken off her, whose customer hasn't bought again and isn't
+     * another CRA's High AOV / VIP customer.
+     *
+     * @param  Collection<int, int>  $listedThisMonth  lead id => index
+     * @param  list<string>  $columns
+     * @return Collection<int, Lead>
+     */
+    private function pageLeads(User $cra, CarbonImmutable $day, int $count, Collection $listedThisMonth, array $columns): Collection
+    {
+        if ($count <= 0) {
+            return collect();
+        }
+
+        $phoneOf = fn (Lead $lead) => LeadGenerator::normalizePhone((string) $lead->phone_number);
+        $query = Lead::whereIn('id', ExclusivePageLead::where('user_id', $cra->id)->select('lead_id'))
+            ->whereNull('assigned_to')->unprocessed()->whereDate('listed_on', '<=', $day)
+            ->whereNotIn('id', ExclusiveRemovedLead::where('user_id', $cra->id)->select('lead_id'))
+            ->orderByDesc('delivered_date')->orderBy('id');
+        $found = collect();
+
+        // A few times the share at a time: some are skipped (bought again, another CRA's High AOV / VIP).
+        for ($offset = 0; $found->count() < $count; $offset += 4 * $count) {
+            $batch = (clone $query)->offset($offset)->limit(4 * $count)->get($columns);
+            $leads = app(BacklogFill::class)->withoutReordered($batch, $phoneOf)
+                ->reject(fn (Lead $lead) => isset($listedThisMonth[$lead->id]));
+            $highValueCras = rescue(fn () => $this->highValue->crasFor($leads->map($phoneOf)->filter()->unique()->values()->all()), []);
+
+            $found = $found->concat($leads->reject(fn (Lead $lead) => ($highValueCras[$phoneOf($lead)] ?? $cra->id) !== $cra->id));
+
+            if ($batch->count() < 4 * $count) {
+                break;
+            }
+        }
+
+        return $found->take($count)->values();
+    }
+
+    /** The most of a day's new leads that come from the CRA's page leads (config exclusive_leads.page_leads.daily_share). */
+    public static function pageDailyShare(): int
+    {
+        return max(0, (int) config('exclusive_leads.page_leads.daily_share'));
+    }
+
+    /**
+     * The page leads set aside for the CRA: the ownership rules never move these off them.
+     *
+     * @return Builder<ExclusivePageLead>
+     */
+    private function pageLeadsOf(User $cra): Builder
+    {
+        return ExclusivePageLead::where('user_id', $cra->id)->select('lead_id');
+    }
+
+    /**
      * Before leftovers carry over: an untouched one that isn't the CRA's by the rules leaves them (notHers). A lead someone
-     * wrote on or tagged stays with them, as the backlog fill leaves it too, and so does one a supervisor gave her (TAGGED).
+     * wrote on or tagged stays with them, as the backlog fill leaves it too, and so does one a supervisor gave her (TAGGED)
+     * or one from her page share (PAGE).
      */
     private function releaseLeftovers(User $cra, CarbonImmutable $day): void
     {
         $leads = $this->leftovers($cra, $day)->untouched()->whereNotIn('id', $this->taggedIn($cra))->whereNotIn('id', $this->keptFromBefore($cra))
+            ->whereNotIn('id', $this->pageLeadsOf($cra))
             ->get(['id', 'assigned_to', 'phone_number', 'product_name', 'listed_on', 'est_out_of_stock_date', 'lead_type']);
         $classify = $this->classifier($cra, $day, $leads);
 
@@ -629,7 +701,7 @@ class ExclusiveLeads
         $leads = Lead::where('assigned_to', $cra->id)->withoutPosSales()->notConverted()
             ->where(fn (Builder $q) => $q->whereNull('status')->orWhereIn('status', config('segmentation.carry_over_statuses')))
             ->where(fn (Builder $q) => $q->whereNull('repeat_purchase')->orWhereNotIn('repeat_purchase', Lead::reserveRepeatPurchases()))
-            ->whereNotIn('id', $this->taggedIn($cra))
+            ->whereNotIn('id', $this->taggedIn($cra))->whereNotIn('id', $this->pageLeadsOf($cra))
             ->orderBy('listed_on')->orderBy('id')->get();
         $untouched = Lead::where('assigned_to', $cra->id)->untouched()->pluck('id')->flip();
         $onList = ExclusiveListLead::where('user_id', $cra->id)->whereDate('list_date', $day)->pluck('lead_id')->flip();

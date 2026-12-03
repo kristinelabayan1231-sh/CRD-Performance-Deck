@@ -12,6 +12,7 @@ never needs to re-read the whole PDF. Newest first.
 - 2026-12-03 · Segmentation Tracker + Exclusive Lead Tracker · The customer panel is only as tall as what it shows, the black Order button is gone (the Order tab has the history), and the CRA schedule button hides while the panel is open · shots: none
 
 - 2026-12-03 · Exclusive Lead Tracker · A supervisor opening an exclusive CRA's Conversations, Today's texts or Text settings from her tracker stays under the Exclusive Lead Tracker (title, sidebar, Leads tab), no longer shown as the Segmentation Tracker · shots: none
+- 2026-12-03 · Exclusive Lead Tracker · Customers of the unpublished Clear Eye Sight page (2025 orders) are split evenly across the CRAs; up to 50 of each day's new leads come from the CRA's share, shown as "Old page customer" in the list mix; High AOV / VIP customers keep their CRA · shots: exclusive-tracker
 
 - 2026-12-02 · Segmentation Tracker + Exclusive Lead Tracker · Clicking Call on your own lead (once the phone is dialling) fills Date of contact with today and Time of contact with the current hour, so the lead counts as Catered, answered or not; a lead called already today keeps its time; a manager calling someone else's lead changes nothing · shots: none
 

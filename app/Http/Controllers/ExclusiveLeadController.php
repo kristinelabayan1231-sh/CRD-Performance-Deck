@@ -45,6 +45,7 @@ class ExclusiveLeadController extends Controller
     public const SOURCE_LABELS = [
         ExclusiveLeads::LEFTOVER => 'Leftover',
         ExclusiveLeads::TAGGED => 'Tagged',
+        ExclusiveLeads::PAGE => 'Old page customer',
         ExclusiveLeads::HIGH_VALUE => 'High AOV / VIP',
         ExclusiveLeads::HANDLED => 'Handled twice',
         ExclusiveLeads::FSA => "FSA's customer",
