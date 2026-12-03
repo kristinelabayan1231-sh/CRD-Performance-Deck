@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\BacklogHandout;
+use App\Models\ExclusivePageLead;
 use App\Models\ExclusiveReservedLead;
 use App\Models\Lead;
 use App\Models\LeadMove;
@@ -213,7 +214,9 @@ class BacklogFill
     private function waiting(CarbonImmutable $day, array $room): Collection
     {
         $columns = ['id', 'assigned_to', 'phone_number', 'product_name', 'delivered_date', 'listed_on', 'est_out_of_stock_date'];
-        $waitingBefore = fn () => Lead::whereDate('listed_on', '<', $day)->withoutPosSales()->whereNotIn('id', ExclusiveReservedLead::select('lead_id'));
+        // Page leads (ExclusivePageLead) wait for their exclusive CRA's list.
+        $waitingBefore = fn () => Lead::whereDate('listed_on', '<', $day)->withoutPosSales()->whereNotIn('id', ExclusiveReservedLead::select('lead_id'))
+            ->whereNotIn('id', ExclusivePageLead::select('lead_id'));
         $untouched = fn () => $waitingBefore()->whereNotNull('assigned_to')->untouched();
         $pool = fn () => $waitingBefore()->whereNull('assigned_to')->unprocessed();
 

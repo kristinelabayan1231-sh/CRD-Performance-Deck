@@ -57,6 +57,16 @@ return [
     // hers; from December only orders from her exclusive leads count (user's rule, Dec 2, 2026).
     'normal_orders_count_until' => '2026-11-30',
 
+    // Unpublished pages whose old customers were split evenly across the CRAs (leads:import-page, Dec 3, 2026): each day
+    // up to daily_share of a CRA's list comes from their share, ahead of the other new leads, until it runs out.
+    'page_leads' => [
+        'daily_share' => (int) env('EXCLUSIVE_PAGE_DAILY_SHARE', 50),
+        // Pancake page id => name. Orders saved without a page id are matched by the name.
+        'pages' => [
+            '261292867075132' => 'Clear Eye Sight',
+        ],
+    ],
+
     // A daily target: the month's is this × her working days (days off have none).
     'confirmed_orders_per_day' => 54,
 
