@@ -1,6 +1,6 @@
 {{-- The Exclusive Lead Tracker's header, the same on every one of its screens: the title (Settings and My schedule on
-     the right), the tabs under it (Leads and goals · Conversations), then the open tab's sub-tabs with the CRA picker.
-     Pass $headerCra (the exclusive CRA shown), $tab ('leads' | 'conversations' | 'none') and $sub ('day' | 'month' |
+     the right), the tabs under it (Leads and goals · Conversations · Ready to order), then the open tab's sub-tabs with the
+     CRA picker. Pass $headerCra (the exclusive CRA shown), $tab ('leads' | 'conversations' | 'ready' | 'none') and $sub ('day' | 'month' |
      'texts' | 'replies' | 'followups' | 'noresponse' | null); on the tracker page also $goalView and $readOnly, on
      Conversations $counts (reply, follow_ups, no_response). --}}
 @php
@@ -21,6 +21,8 @@
     ];
     if ($canSms) {
         $tabs[] = ['Conversations', route('sms-reminders.conversations.index', $craQuery), $tab === 'conversations', $toAnswer, 'M4 5h16v11H9l-5 4z'];
+        $readyCount = $counts['ready'] ?? app(\App\Services\SmsConversations::class)->readyCount(! $viewAllTexts ? $headerUser->id : $headerCra?->id);
+        $tabs[] = ['Ready to order', route('sms-reminders.ready.index', $craQuery), $tab === 'ready', $readyCount, 'M6 6h15l-1.5 9h-12zM6 6 5 3H2'];
     }
 
     // [label, href (null = a Day / Month switch on the tracker page), active, count]
@@ -73,7 +75,7 @@
                 <svg @class(['size-4', 'text-brand-500' => $active]) fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{ $icon }}"/></svg>
                 {{ $label }}
                 @if ($badge)
-                    <span title="Replies to answer" class="grid min-w-5 place-items-center rounded-full bg-coral-700 px-1.5 text-xs font-bold text-white tabular-nums">{{ number_format($badge) }}</span>
+                    <span title="{{ $label === 'Ready to order' ? 'Customers waiting for their order' : 'Replies to answer' }}" @class(['grid min-w-5 place-items-center rounded-full px-1.5 text-xs font-bold tabular-nums', 'bg-coral-700 text-white' => $label !== 'Ready to order', 'bg-brand-500 text-ink' => $label === 'Ready to order'])>{{ number_format($badge) }}</span>
                 @endif
             </a>
         @endforeach

@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\DoNotText;
+use App\Models\PancakeOrder;
 use App\Models\RestockReminder;
 use App\Models\SmsMessage;
 use App\Models\SmsReply;
@@ -49,6 +50,7 @@ class SmsConversations
             'counts' => [
                 'reply' => $forCra(SmsReply::needsAnswer())->distinct()->count('phone_key'),
                 'reorder' => $forCra(SmsReply::wantsToReorder())->distinct()->count('phone_key'),
+                'ready' => $this->readyToOrder($forCra)->count(),
                 'follow_ups' => $forCra(RestockReminder::followUpsToSend())->count(),
                 'no_response' => $forCra(RestockReminder::noResponse())->count(),
             ],
@@ -72,6 +74,7 @@ class SmsConversations
         $last = match ($show) {
             'reply' => (clone $open)->selectRaw('phone_key, max(received_at) as last_at')->groupBy('phone_key')->pluck('last_at', 'phone_key'),
             'reorder' => $forCra(SmsReply::wantsToReorder())->selectRaw('phone_key, max(received_at) as last_at')->groupBy('phone_key')->pluck('last_at', 'phone_key'),
+            'ready' => $this->readyToOrder($forCra),
             default => $this->lastActivity($forCra, $replies),
         };
 
@@ -110,6 +113,32 @@ class SmsConversations
         });
 
         return new LengthAwarePaginator($rows, $keys->count(), self::PER_PAGE, $page, ['path' => request()->url(), 'query' => request()->query()]);
+    }
+
+    /**
+     * How many customers are ready to order for $craId (null = every CRA): the Ready to order tab's count.
+     */
+    public function readyCount(?int $craId): int
+    {
+        return $this->readyToOrder(fn (Builder $query) => $query->when($craId, fn (Builder $q) => $q->where('user_id', $craId)))->count();
+    }
+
+    /**
+     * Ready to order: customers who replied YES, not answered yet, with no Pancake order (not canceled) since the day of
+     * their latest YES.
+     *
+     * @param  callable(Builder, string=): Builder  $forCra
+     * @return Collection<string, string> phone key => latest YES
+     */
+    private function readyToOrder(callable $forCra): Collection
+    {
+        $yes = $forCra(SmsReply::wantsToReorder())->selectRaw('phone_key, max(received_at) as last_at')->groupBy('phone_key')->pluck('last_at', 'phone_key');
+        $ordered = PancakeOrder::counted()->whereIn('phone_key', $yes->keys())->selectRaw('phone_key, max(ordered_on) as last_on')
+            ->groupBy('phone_key')->pluck('last_on', 'phone_key');
+        $tz = config('segmentation.timezone');
+
+        return $yes->filter(fn ($at, $key) => ! isset($ordered[$key])
+            || substr((string) $ordered[$key], 0, 10) < CarbonImmutable::parse($at)->timezone($tz)->toDateString());
     }
 
     /**

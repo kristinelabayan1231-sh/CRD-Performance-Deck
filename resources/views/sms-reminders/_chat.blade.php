@@ -1,5 +1,5 @@
 {{-- One customer's chat: header actions, steps, messages and the reply box. Conversations and the tracker's conversation panel.
-     Needs: $thread, $phone, $optedOut, $canDial, $templates, $counts, $earlierUrl. --}}
+     Needs: $thread, $phone, $optedOut, $canDial, $templates, $counts, $earlierUrl; optional $createOrderUrl (Ready to order). --}}
 @php($tz = config('segmentation.timezone'))
 {{-- $compact (the tracker's customer panel, whose header already has the customer and Call): small steps, and Follow-up /
      Answered / Mark reordered under the reply box --}}
@@ -24,6 +24,13 @@
                         <span data-call-label>Call</span>
                     </button>
                 @endif
+                {{-- Ready to order: the order, filled in from their last Pancake order --}}
+                @isset($createOrderUrl)
+                    <a href="{{ $createOrderUrl }}" class="flex h-9 items-center gap-1.5 rounded-lg bg-brand-500 px-3 text-xs font-semibold text-ink hover:bg-brand-400">
+                        <svg class="size-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linejoin="round" d="M6 6h15l-1.5 9h-12zM6 6 5 3H2M9 20h.01M18 20h.01"/></svg>
+                        Create order
+                    </a>
+                @endisset
                 @unless ($optedOut)
 @if ($latest->reordered_at)
 <form method="POST" action="{{ route('sms-reminders.conversations.reordered.undo', $phone) }}">
