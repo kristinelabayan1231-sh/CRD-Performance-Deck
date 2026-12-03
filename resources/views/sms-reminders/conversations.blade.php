@@ -6,8 +6,14 @@
     $query = fn (array $extra) => array_filter([...request()->only(['cra', 'show', 'q']), ...$extra], fn ($value) => $value !== null && $value !== '');
 @endphp
 
-<x-layouts.app title="SMS Conversations">
-    <div class="space-y-4">
+<x-dynamic-component :component="request()->boolean('embed') ? 'layouts.bare' : 'layouts.app'" title="SMS Conversations">
+    <div @class(['space-y-4', 'p-5' => request()->boolean('embed')])>
+        {{-- The Exclusive Lead Tracker's own header for an exclusive CRA's texts; nothing inside its Settings (embed) --}}
+        @php($exclusiveHeaderCra = auth()->user()->can('exclusive_leads.view') ? \App\Support\SmsSettings::exclusiveCra(auth()->user()) : null)
+        @if (request()->boolean('embed'))
+        @elseif ($exclusiveHeaderCra)
+            @include('exclusive-leads._header', ['headerCra' => $exclusiveHeaderCra, 'tab' => 'conversations', 'sub' => $box === 'follow-ups' ? 'followups' : ($box === 'no-response' ? 'noresponse' : 'replies'), 'counts' => $counts])
+        @else
         <header class="flex flex-wrap items-end justify-between gap-4">
             <div>
                 <h1 class="text-xl font-semibold">{{ \App\Support\SmsSettings::exclusiveCra(auth()->user()) ? 'Exclusive Lead Tracker' : 'Segmentation Tracker' }} <span class="text-sm font-normal text-muted">· SMS Conversations</span></h1>
@@ -15,6 +21,7 @@
             </div>
         </header>
         @include('segmentation._tabs', ['openReplies' => $counts['reply']])
+        @endif
 
         @if (session('status'))
             <div role="status" class="rounded-lg border border-teal/50 bg-teal/10 px-4 py-3 text-sm text-teal-700">{{ session('status') }}</div>
@@ -26,6 +33,8 @@
         <div class="grid rounded-xl border border-line bg-white shadow-sm lg:grid-cols-[24rem_1fr]">
             {{-- Customers --}}
             <section aria-label="Customers" class="min-w-0 border-b border-line lg:border-r lg:border-b-0">
+                {{-- On the Exclusive Lead Tracker the lists and the CRA are in its header --}}
+                @unless ($exclusiveHeaderCra)
                 <div class="grid gap-2 border-b border-line p-3">
                     <nav class="grid grid-cols-3 gap-1.5" aria-label="Lists">
                         @foreach (['replies' => ['Replies', 'sms-reminders.conversations.index', $counts['reply']], 'follow-ups' => ['Follow-ups', 'sms-reminders.follow-ups.index', $counts['follow_ups']], 'no-response' => ['No response', 'sms-reminders.no-response', $counts['no_response']]] as $key => [$name, $route, $count])
@@ -44,6 +53,7 @@
                         </form>
                     @endif
                 </div>
+                @endunless
                 @if ($box === 'follow-ups')
                     <div class="max-h-[44rem] overflow-y-auto">@include('sms-reminders._follow-ups')</div>
                 @elseif ($box === 'no-response')
@@ -51,6 +61,9 @@
                 @else
                 <form method="GET" action="{{ route('sms-reminders.conversations.index') }}" class="grid gap-2 border-b border-line p-3">
                     <input type="search" name="q" value="{{ request('q') }}" placeholder="Search name or number" aria-label="Search conversations" class="{{ $control }}">
+                    @if ($exclusiveHeaderCra)
+                        <input type="hidden" name="cra" value="{{ request('cra') }}">
+                    @else
                     @can('sms_reminders.view_all')
                         <select name="cra" onchange="this.form.submit()" aria-label="CRA" class="{{ $control }}">
                             <option value="">All CRAs</option>
@@ -59,6 +72,7 @@
                             @endforeach
                         </select>
                     @endcan
+                    @endif
                     <input type="hidden" name="show" value="{{ $show }}">
                     <div class="flex flex-wrap gap-1.5">
                         @foreach (['reply' => 'Needs reply · '.$counts['reply'], 'reorder' => 'Wants to reorder · '.$counts['reorder'], 'all' => 'All'] as $value => $name)
@@ -107,4 +121,4 @@
             @include('sms-reminders._chat', ['earlierUrl' => $phone ? request()->fullUrlWithQuery(['phone' => $phone, 'all' => 1]) : null])
         </div>
     </div>
-</x-layouts.app>
+</x-dynamic-component>

@@ -3,7 +3,8 @@
     that opens a panel with every CRA's week or month, loaded from cra-schedule.peek when it opens (schedule-peek.js).
     The page stays usable behind it; Esc or the × closes it.
 --}}
-<div data-schedule-peek data-url="{{ route('cra-schedule.peek') }}" class="contents">
+{{-- Hidden while the tracker's customer panel is open, so it never covers the panel's buttons --}}
+<div data-schedule-peek data-url="{{ route('cra-schedule.peek') }}" class="contents [body:has([data-spiels-panel]:not([hidden]))_&]:hidden">
     <button type="button" data-peek-toggle aria-expanded="false" aria-controls="schedule-peek-panel" title="CRA schedule"
             class="fixed right-5 bottom-5 z-40 flex h-12 items-center gap-2 rounded-full bg-brand-600 pr-4 pl-3.5 text-sm font-semibold text-white shadow-lg transition hover:bg-brand-700 focus-visible:ring-4 focus-visible:ring-brand-200 focus-visible:outline-none aria-expanded:bg-brand-700">
         <svg class="size-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path stroke-linecap="round" d="M3 10h18M8 3v4m8-4v4"/><path stroke-linecap="round" stroke-linejoin="round" d="M8 14h.01M12 14h.01M16 14h.01M8 17.5h.01M12 17.5h.01"/></svg>

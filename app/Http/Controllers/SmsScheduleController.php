@@ -42,7 +42,8 @@ class SmsScheduleController extends Controller
             RestockReminder::stopQueueOf($cra->id);
         }
 
-        return redirect()->route('sms-reminders.schedule.index', $cra->is($request->user()) ? [] : ['cra' => $cra->id])
+        // Shown inside the Exclusive Lead Tracker's Settings (embed): stay there after saving.
+        return redirect()->route('sms-reminders.schedule.index', ($cra->is($request->user()) ? [] : ['cra' => $cra->id]) + ($request->boolean('embed') ? ['embed' => 1] : []))
             ->with('status', self::savedMessage($cra));
     }
 

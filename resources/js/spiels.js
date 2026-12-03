@@ -231,7 +231,6 @@ function initPanel() {
     part('close').addEventListener('click', close);
     panel.querySelector('[data-panel-prev]').addEventListener('click', () => step(-1));
     panel.querySelector('[data-panel-next]').addEventListener('click', () => step(1));
-    panel.querySelector('[data-panel-order]').addEventListener('click', () => panel.querySelector('[data-panel-tab-button="order"]').click());
     peek?.addEventListener('click', () => toAnswer()[0] && open(toAnswer()[0], { withChat: false }));
     showPeek();
     document.addEventListener('keydown', (event) => {

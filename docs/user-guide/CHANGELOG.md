@@ -7,6 +7,10 @@ never needs to re-read the whole PDF. Newest first.
 
 <!-- Add one line per user-facing change: `- YYYY-MM-DD · <Module> · <what changed> · shots: <screenshot names>` -->
 
+- 2026-12-03 · Exclusive Lead Tracker · One header on every screen: the title with Settings, the tabs right under it (Leads and goals · Conversations), then sub-tabs (Day · Month · Texts today, or Replies · Follow-ups · No response) with the CRA picker showing the full name. Removed what showed twice: the follow-up list chips beside Pending (they're tabs of Full view, whose button now says "Full view · call backs & follow-ups"), the All pending chip, the yellow date pill (the day picker shows "leads of …"), the weekday heading above the figures, the "1–30 of" count and the Templates / Schedule icons · shots: none
+- 2026-12-03 · Exclusive Lead Tracker · Settings has a side menu: managers see Limits, Trackers and Buddy system; everyone who texts for the CRA sees Templates and Schedule there (a CRA only those two, for their own texts) · shots: none
+- 2026-12-03 · Segmentation Tracker + Exclusive Lead Tracker · The customer panel is only as tall as what it shows, the black Order button is gone (the Order tab has the history), and the CRA schedule button hides while the panel is open · shots: none
+
 - 2026-12-03 · Exclusive Lead Tracker · A supervisor opening an exclusive CRA's Conversations, Today's texts or Text settings from her tracker stays under the Exclusive Lead Tracker (title, sidebar, Leads tab), no longer shown as the Segmentation Tracker · shots: none
 
 - 2026-12-02 · Segmentation Tracker + Exclusive Lead Tracker · Clicking Call on your own lead (once the phone is dialling) fills Date of contact with today and Time of contact with the current hour, so the lead counts as Catered, answered or not; a lead called already today keeps its time; a manager calling someone else's lead changes nothing · shots: none

@@ -4,7 +4,8 @@
 {{-- $compact (the tracker's customer panel, whose header already has the customer and Call): small steps, and Follow-up /
      Answered / Mark reordered under the reply box --}}
 @php($compact = $compact ?? false)
-<section aria-label="Conversation" @class(['flex min-w-0 flex-col', 'h-dvh' => $compact])>
+{{-- Compact (the customer panel's frame): as tall as its texts, up to a scroll; the frame follows its height --}}
+<section aria-label="Conversation" class="flex min-w-0 flex-col">
     @if (! $thread)
         <p class="px-4 py-16 text-center text-sm text-muted">Pick a customer to see their texts.</p>
     @else
@@ -78,7 +79,7 @@
             </dl>
         @endif
 
-        <div @class(['flex flex-col gap-2.5 overflow-y-auto bg-canvas/60 px-4 py-4', 'max-h-[28rem] min-h-64' => ! $compact, 'min-h-0 flex-1' => $compact]) data-chat-scroll>
+        <div @class(['flex flex-col gap-2.5 overflow-y-auto bg-canvas/60 px-4 py-4', 'max-h-[28rem] min-h-64' => ! $compact, 'max-h-[26rem]' => $compact]) data-chat-scroll>
             @if ($thread['earlier'])
                 <a href="{{ $earlierUrl }}" class="self-center rounded-full bg-white px-3 py-1 text-xs font-semibold text-brand-700 shadow-sm hover:underline">Show earlier messages ({{ $thread['earlier'] }})</a>
             @endif

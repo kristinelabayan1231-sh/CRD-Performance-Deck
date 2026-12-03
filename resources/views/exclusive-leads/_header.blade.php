@@ -1,0 +1,114 @@
+{{-- The Exclusive Lead Tracker's header, the same on every one of its screens: the title (Settings and My schedule on
+     the right), the tabs under it (Leads and goals · Conversations), then the open tab's sub-tabs with the CRA picker.
+     Pass $headerCra (the exclusive CRA shown), $tab ('leads' | 'conversations' | 'none') and $sub ('day' | 'month' |
+     'texts' | 'replies' | 'followups' | 'noresponse' | null); on the tracker page also $goalView and $readOnly, on
+     Conversations $counts (reply, follow_ups, no_response). --}}
+@php
+    $headerUser = auth()->user();
+    $headerCra ??= null;
+    $sub ??= null;
+    $onTracker = request()->routeIs('exclusive-leads.index');
+    $viewAllTexts = $headerUser->can('sms_reminders.view_all');
+    $craQuery = $headerCra && ! $headerCra->is($headerUser) ? ['cra' => $headerCra->id] : [];
+    $canSms = $headerUser->can('sms_reminders.view') && ! ($readOnly ?? false)
+        && (! $headerCra || $headerCra->is($headerUser) || $viewAllTexts);
+    $toAnswer = $canSms ? ($counts['reply'] ?? \App\Models\SmsReply::needsAnswer()
+        ->when(! $viewAllTexts ? $headerUser->id : $headerCra?->id, fn ($query, $id) => $query->where('user_id', $id))
+        ->distinct()->count('phone_key')) : 0;
+
+    $tabs = [
+        ['Leads and goals', route('exclusive-leads.index', $craQuery), $tab === 'leads', null, 'M12 3l2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 16.8l-5.4 2.9 1.1-6.1-4.5-4.2 6.1-.8z'],
+    ];
+    if ($canSms) {
+        $tabs[] = ['Conversations', route('sms-reminders.conversations.index', $craQuery), $tab === 'conversations', $toAnswer, 'M4 5h16v11H9l-5 4z'];
+    }
+
+    // [label, href (null = a Day / Month switch on the tracker page), active, count]
+    $subs = match ($tab) {
+        'leads' => array_values(array_filter([
+            ['Day', $onTracker ? null : route('exclusive-leads.index', $craQuery), $sub === 'day', null, 'day'],
+            ['Month', $onTracker ? null : route('exclusive-leads.index', [...$craQuery, 'goals' => 'month']), $sub === 'month', null, 'month'],
+            $canSms ? ['Texts today', route('sms-reminders.index', $craQuery), $sub === 'texts', null, null] : null,
+            $headerCra?->is($headerUser) && $headerUser->can('segmentation.view') ? ['Weekly Segmentation', route('segmentation.weekly'), false, null, null] : null,
+        ])),
+        'conversations' => [
+            ['Replies', route('sms-reminders.conversations.index', $craQuery), $sub === 'replies', $counts['reply'] ?? null, null],
+            ['Follow-ups', route('sms-reminders.follow-ups.index', $craQuery), $sub === 'followups', $counts['follow_ups'] ?? null, null],
+            ['No response', route('sms-reminders.no-response', $craQuery), $sub === 'noresponse', $counts['no_response'] ?? null, null],
+        ],
+        default => [],
+    };
+
+    // The CRA picker: every exclusive CRA on the tracker; on the texting pages only for those who see every CRA's texts.
+    $pickerCras = $headerCra && ($tab === 'leads' && $onTracker || $viewAllTexts) ? app(\App\Services\ExclusiveLeads::class)->cras() : collect();
+    $canOpenSettings = $headerUser->can('exclusive_leads.manage') || $headerUser->can('exclusive_leads.limits') || $canSms;
+@endphp
+<header class="mb-3 flex shrink-0 flex-col gap-3">
+    <div class="flex items-center gap-3">
+        <h1 class="font-display text-[1.75rem] leading-tight font-extrabold tracking-tight">Exclusive Lead Tracker</h1>
+        <div class="ml-auto flex items-center gap-1.5">
+            @if ($headerUser->role?->slug === \App\Models\Role::CRA)
+                {{-- Opens the on-duty pop-up: log in for today, and the calendar to set days off ahead --}}
+                <button type="button" data-schedule-open title="My schedule" aria-label="My schedule" class="grid size-10 place-items-center rounded-full border border-line bg-white text-ink transition hover:border-ink">
+                    <svg class="size-4.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path stroke-linecap="round" d="M16 3v4M8 3v4M3 10h18"/></svg>
+                </button>
+            @endif
+            @if ($canOpenSettings && $headerCra)
+                @php($settingsIcon = '<svg class="size-4.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></svg>')
+                @if ($onTracker)
+                    <button type="button" data-settings-open aria-haspopup="dialog" class="flex h-10 items-center gap-2 rounded-full border border-line bg-white px-4 text-sm font-semibold text-ink transition hover:border-ink">{!! $settingsIcon !!} Settings</button>
+                @else
+                    <a href="{{ route('exclusive-leads.index', [...$craQuery, 'settings' => 1]) }}" class="flex h-10 items-center gap-2 rounded-full border border-line bg-white px-4 text-sm font-semibold text-ink transition hover:border-ink">{!! $settingsIcon !!} Settings</a>
+                @endif
+            @endif
+        </div>
+    </div>
+
+    {{-- The tabs, right under the title --}}
+    <nav class="flex self-start rounded-full border border-line bg-white p-1" aria-label="Tracker sections">
+        @foreach ($tabs as [$label, $href, $active, $badge, $icon])
+            <a href="{{ $href }}" @if ($active) aria-current="page" @endif
+               @class(['flex h-9 items-center gap-2 rounded-full px-4 text-sm font-semibold whitespace-nowrap transition-colors',
+                   'bg-ink text-white' => $active, 'text-ink hover:bg-canvas' => ! $active])>
+                <svg @class(['size-4', 'text-brand-500' => $active]) fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{ $icon }}"/></svg>
+                {{ $label }}
+                @if ($badge)
+                    <span title="Replies to answer" class="grid min-w-5 place-items-center rounded-full bg-coral-700 px-1.5 text-xs font-bold text-white tabular-nums">{{ number_format($badge) }}</span>
+                @endif
+            </a>
+        @endforeach
+    </nav>
+
+    {{-- The open tab's sub-tabs, and the CRA picker always on the right --}}
+    <div class="flex flex-wrap items-end gap-x-3 gap-y-2 border-b border-line">
+        <nav class="-mb-px flex flex-wrap gap-1" aria-label="Views">
+            @foreach ($subs as [$label, $href, $active, $count, $goal])
+                @php($subClass = 'flex h-10 items-center gap-1.5 border-b-[3px] px-3 text-sm font-semibold whitespace-nowrap transition-colors')
+                @if ($href === null)
+                    <button type="button" data-goal-view="{{ $goal }}" aria-pressed="{{ ($goalView ?? 'day') === $goal ? 'true' : 'false' }}"
+                            class="{{ $subClass }} border-transparent text-muted hover:text-ink aria-pressed:border-brand-500 aria-pressed:text-ink">{{ $label }}</button>
+                @else
+                    <a href="{{ $href }}" @if ($active) aria-current="page" @endif
+                       @class([$subClass, 'border-brand-500 text-ink' => $active, 'border-transparent text-muted hover:text-ink' => ! $active])>
+                        {{ $label }}@if ($count !== null)<span class="font-medium text-muted tabular-nums">· {{ number_format($count) }}</span>@endif
+                    </a>
+                @endif
+            @endforeach
+        </nav>
+        @if ($headerCra)
+            <label class="mb-1.5 ml-auto flex h-9 items-center gap-2 rounded-lg border border-line bg-white pr-2 pl-1.5">
+                <x-avatar :user="$headerCra" class="size-6 text-[0.625rem]" />
+                <span class="text-xs text-muted">CRA</span>
+                @if ($pickerCras->count() > 1)
+                    <select aria-label="CRA" onchange="window.location = this.value" class="border-0 bg-transparent py-0 pr-7 pl-0 text-sm font-semibold text-ink focus:ring-0">
+                        @foreach ($pickerCras as $pickerCra)
+                            <option value="{{ request()->fullUrlWithQuery(['cra' => $pickerCra->id, 'page' => null, 'processed_page' => null, 'phone' => null]) }}" @selected($pickerCra->is($headerCra))>{{ $pickerCra->displayName() }}{{ $pickerCra->is($headerUser) ? ' (you)' : '' }}</option>
+                        @endforeach
+                    </select>
+                @else
+                    <span class="pr-1 text-sm font-semibold whitespace-nowrap">{{ $headerCra->displayName() }}</span>
+                @endif
+            </label>
+        @endif
+    </div>
+</header>
