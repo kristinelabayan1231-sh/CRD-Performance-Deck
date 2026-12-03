@@ -6,6 +6,9 @@
 {{-- $switch (both lists' totals): Pending and Catered one at a time, with the buttons that switch them (segmentation.js) --}}
 @php $switch = request()->boolean('full') ? null : ($switch ?? null); @endphp
 @php $shownList = request()->has('processed_page') ? 'processed' : 'unprocessed'; @endphp
+{{-- The Exclusive Lead Tracker leaves out what shows twice: the follow-up lists (tabs in Full view), the All chip with
+     Pending's own count, and the row count above the table (the pager says it) --}}
+@php $trimmed = request()->routeIs('exclusive-leads.*'); @endphp
 {{-- Each row's SMS Reminders text (to be texted, texted, replied), looked up once for the section --}}
 @php $smsBadges = rescue(fn () => app(\App\Services\RestockReminders::class)->badgesFor(
     $leads instanceof \Illuminate\Contracts\Pagination\Paginator ? $leads->items() : $leads), [], false); @endphp
@@ -50,16 +53,18 @@
                         ];
                     @endphp
                     <nav data-sms-chips class="flex flex-1 flex-wrap items-center gap-1" aria-label="Pending lists">
+                        @unless ($trimmed && $stateChips->isEmpty())
                         <button type="button" data-sms-filter="" aria-pressed="true" title="All pending" class="{{ $chip }}">
                             {!! $chipIcon('M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01') !!}<span class="slide-label">All pending</span><em class="ml-1.5 not-italic">{{ number_format($leads->total()) }}</em>
                         </button>
+                        @endunless
                         @foreach ($stateChips as $state => [$chipLabel, $chipPath, $open])
                             <button type="button" data-sms-filter="{{ $state }}" aria-pressed="false" title="{{ $chipLabel }} (this page)" aria-label="{{ $chipLabel }}, {{ $smsStates[$state] }}"
                                     @class([$chip, '!text-coral-700' => in_array($state, ['failed', 'stop'], true)])>
                                 {!! $chipIcon($chipPath) !!}<span @class(['slide-label', 'is-open' => $open])>{{ $chipLabel }}</span><em class="ml-1.5 not-italic">{{ $smsStates[$state] }}</em>
                             </button>
                         @endforeach
-                        @foreach ($followUpLists as $listKey => [$listLabel, $listPath])
+                        @foreach ($trimmed ? [] : $followUpLists as $listKey => [$listLabel, $listPath])
                             <button type="button" title="{{ $listLabel }} (opens the full list)" aria-label="Open {{ $listLabel }}" class="{{ $chip }}"
                                     data-expand-title="{{ $listLabel }}" data-expand-src="{{ request()->fullUrlWithQuery(['show' => 'unprocessed', 'full' => 1, 'list' => $listKey, 'page' => null, 'processed_page' => null]) }}">
                                 {!! $chipIcon($listPath) !!}<span class="slide-label">{{ $listLabel }}</span>
@@ -71,8 +76,13 @@
                 @endif
                 <button type="button" title="Full view" aria-label="Open {{ $title }} in full view"
                         data-expand-title="{{ $title }}" data-expand-src="{{ request()->fullUrlWithQuery(['show' => $id, 'full' => 1, 'page' => null, 'processed_page' => null]) }}"
-                        class="ml-auto grid size-10 shrink-0 place-items-center rounded-full bg-canvas text-ink hover:bg-brand-600 hover:text-white">
+                        @class(['ml-auto flex h-10 shrink-0 items-center justify-center gap-2 rounded-full bg-canvas text-ink hover:bg-brand-600 hover:text-white',
+                            'px-4 text-[0.8125rem] font-semibold' => $trimmed && $pending, 'w-10' => ! ($trimmed && $pending)])>
                     <svg class="size-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/></svg>
+                    @if ($trimmed && $pending)
+                        {{-- Call back, Reactivation, Reserved and Reserved - Pancake are tabs of the full view --}}
+                        Full view · call backs &amp; follow-ups
+                    @endif
                 </button>
             </header>
         </x-slot:header>
@@ -122,7 +132,9 @@
                     <button type="submit" class="{{ $tickButton }}" @disabled(! $tickCount) @if ($include) title="Failed ones are ticked one by one or with their page" @endif>{{ $tickLabel }} · {{ number_format($tickCount) }}</button>
                 </form>
             @endforeach
-            <span class="ml-auto text-xs text-muted tabular-nums">{{ number_format($leads->firstItem()) }}–{{ number_format($leads->lastItem()) }} of {{ number_format($leads->total()) }}</span>
+            @unless ($trimmed)
+                <span class="ml-auto text-xs text-muted tabular-nums">{{ number_format($leads->firstItem()) }}–{{ number_format($leads->lastItem()) }} of {{ number_format($leads->total()) }}</span>
+            @endunless
         </div>
     @endif
     @if ($leads->isEmpty())

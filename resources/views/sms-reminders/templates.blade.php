@@ -6,8 +6,14 @@
     $whose = $owner && ! $isOwn ? ['cra' => $owner->id] : [];
 @endphp
 
-<x-layouts.app title="SMS Templates">
-    <div class="space-y-4">
+<x-dynamic-component :component="request()->boolean('embed') ? 'layouts.bare' : 'layouts.app'" title="SMS Templates">
+    <div @class(['space-y-4', 'p-5' => request()->boolean('embed')])>
+        {{-- The Exclusive Lead Tracker's own header for an exclusive CRA's texts; nothing inside its Settings (embed) --}}
+        @php($exclusiveHeaderCra = auth()->user()->can('exclusive_leads.view') ? \App\Support\SmsSettings::exclusiveCra(auth()->user()) : null)
+        @if (request()->boolean('embed'))
+        @elseif ($exclusiveHeaderCra)
+            @include('exclusive-leads._header', ['headerCra' => $exclusiveHeaderCra, 'tab' => 'none', 'sub' => null])
+        @else
         <header class="flex flex-wrap items-end justify-between gap-4">
             <div>
                 <h1 class="text-xl font-semibold">{{ \App\Support\SmsSettings::exclusiveCra(auth()->user()) ? 'Exclusive Lead Tracker' : 'Segmentation Tracker' }} <span class="text-sm font-normal text-muted">· SMS Templates</span></h1>
@@ -15,6 +21,7 @@
             </div>
         </header>
         @include('segmentation._tabs')
+        @endif
 
         @if ($errors->any())
             <div role="alert" class="rounded-lg border border-coral/60 bg-coral/10 px-4 py-3 text-sm text-coral-700">{{ $errors->first() }}</div>
@@ -195,4 +202,4 @@
             refresh();
         })();
     </script>
-</x-layouts.app>
+</x-dynamic-component>

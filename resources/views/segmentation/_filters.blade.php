@@ -26,6 +26,10 @@
             $oneDay !== null => $oneDay->format('D, M j'),
             default => \Carbon\CarbonImmutable::parse($filters['month'].'-01')->format('F Y'),
         } }}</strong>
+        @if ($oneDay && ($leadsOf ?? null) && ! $leadsOf->isSameDay($oneDay))
+            {{-- The Exclusive Lead Tracker goes by the real date; each day's leads come from the lead day paired with it --}}
+            <span class="-ml-1 pr-1 text-xs whitespace-nowrap text-muted" title="This page goes by the real date. Each day's leads come from the lead day paired with it.">leads of {{ $leadsOf->format('M j') }}</span>
+        @endif
         @if ($oneDay && $oneDay->lt($today))
             <a href="{{ $dayUrl($oneDay->addDay()) }}" title="Next day" aria-label="Next day" class="grid size-9 place-items-center rounded-lg border border-line bg-white text-muted hover:border-brand-400 hover:text-brand-600">›</a>
         @endif
@@ -45,7 +49,11 @@
         @endif
     </label>
 
-    {{-- Everyone picks a CRA; a CRA's own tracker is marked (you) and is where they start. --}}
+    {{-- Everyone picks a CRA; a CRA's own tracker is marked (you) and is where they start. The Exclusive Lead Tracker
+         has its CRA picker in its header ($craInHeader), so the search keeps the CRA picked there. --}}
+    @if ($craInHeader ?? false)
+        <input type="hidden" name="cra" value="{{ $filters['cra'] }}">
+    @else
     <label class="relative shrink-0" title="CRA">
         <span class="sr-only">CRA</span>
         <svg class="{{ $icon }}" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path stroke-linecap="round" d="M4 21a8 8 0 0 1 16 0"/></svg>
@@ -58,6 +66,7 @@
             @endforeach
         </select>
     </label>
+    @endif
 
     {{-- Type, product and dates, in a pop-up --}}
     @php($filtersOn = collect([$filters['type'] ?? null, $filters['product'] ?? null, $filters['from'] ?? null, $filters['view'] ?? null])->filter()->count())

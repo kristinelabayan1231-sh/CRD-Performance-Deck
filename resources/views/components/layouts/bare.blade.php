@@ -17,5 +17,19 @@
 </head>
 <body class="bg-white font-sans text-ink antialiased">
     {{ $slot }}
+    @if (request()->boolean('embed'))
+        {{-- A page shown inside the Exclusive Lead Tracker's Settings: its links and forms stay in that frame --}}
+        <script>
+            document.querySelectorAll('a[href^="/"], a[href^="' + location.origin + '"]').forEach((link) => {
+                const url = new URL(link.href, location.href);
+                if (url.origin === location.origin && !url.searchParams.has('embed')) { url.searchParams.set('embed', '1'); link.href = url; }
+            });
+            document.querySelectorAll('form').forEach((form) => {
+                if (form.querySelector('input[name="embed"]')) return;
+                const input = Object.assign(document.createElement('input'), { type: 'hidden', name: 'embed', value: '1' });
+                form.append(input);
+            });
+        </script>
+    @endif
 </body>
 </html>

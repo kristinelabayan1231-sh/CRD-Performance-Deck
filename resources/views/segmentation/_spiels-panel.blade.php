@@ -1,7 +1,8 @@
 {{--
     The customer panel on the right of the tracker. Clicking a lead's row opens it (and the customer's Pancake chat in its
     own window on the left of the screen, as before); a row's text button opens it on Conversation or Order.
-    Gold header: what they need (Wants to order / Needs reply, with the page's other replies), the customer, Call, Order and the Pancake chat. Tabs: Conversation (their SMS chat, sms-panel.js), Order (their order
+    Gold header: what they need (Wants to order / Needs reply, with the page's other replies), the customer, Call and the Pancake chat.
+    It is only as tall as what it shows, up to the screen's height. Tabs: Conversation (their SMS chat, sms-panel.js), Order (their order
     history) and Spiels (the user's spiels, Settings → My Spiels, {name} and {product} filled in to copy; spiels.js).
     $rowOpen = false (the full views): a row click doesn't open it, only the text buttons do.
     The JSON is escaped with {{ }} (not @json, which splits its argument on commas and loses its escaping): an apostrophe
@@ -16,8 +17,8 @@
 {{-- $docked (the Segmentation Tracker): on a wide screen it sits beside the list, sticky, instead of over it --}}
 <aside hidden data-spiels-panel aria-label="Customer" data-spiels="{{ auth()->user()->spiels->map->only(['id', 'title', 'body'])->values()->toJson() }}"
        @if (! ($rowOpen ?? true)) data-row-open="off" @endif
-       @class(['fixed inset-y-2 right-2 z-40 flex w-[calc(100%-1rem)] flex-col overflow-hidden rounded-[1.25rem] bg-white shadow-2xl ring-[3px] ring-brand-500 sm:w-[24rem]',
-               'lg:sticky lg:inset-auto lg:top-3 lg:z-10 lg:h-[calc(100dvh-1.5rem)] lg:w-auto lg:self-start lg:shadow-[0_22px_50px_-22px_rgb(0_0_0/0.35)]' => $docked])>
+       @class(['fixed top-2 right-2 z-40 flex max-h-[calc(100dvh-1rem)] w-[calc(100%-1rem)] flex-col overflow-hidden rounded-[1.25rem] bg-white shadow-2xl ring-[3px] ring-brand-500 sm:w-[24rem]',
+               'lg:sticky lg:inset-auto lg:top-3 lg:z-10 lg:max-h-[calc(100dvh-1.5rem)] lg:w-auto lg:self-start lg:shadow-[0_22px_50px_-22px_rgb(0_0_0/0.35)]' => $docked])>
     <div data-panel-head class="shrink-0 bg-brand-500 px-3.5 pt-3 text-ink">
         {{-- What the customer needs (Wants to order / Needs reply), the other replies on the page, close --}}
         <div class="flex items-center gap-1.5">
@@ -50,15 +51,11 @@
             </div>
         </div>
 
-        {{-- Call (when the CRA's phone is linked), Order (the Order tab) and the Pancake chat --}}
+        {{-- Call (when the CRA's phone is linked) and the Pancake chat; the order history is the Order tab --}}
         <div class="my-2.5 flex gap-1.5">
             <button type="button" data-panel-call hidden class="{{ $headButton }}">
                 <svg class="size-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/></svg>
                 <span data-call-label>Call</span>
-            </button>
-            <button type="button" data-panel-order class="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-[0.625rem] bg-ink text-xs font-semibold text-white hover:bg-black">
-                <svg class="size-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M3 4h2l2.4 10.4a2 2 0 0 0 2 1.6h7.7a2 2 0 0 0 2-1.5L21 8H6M10 20h.01M17 20h.01"/></svg>
-                Order
             </button>
             <p data-spiels-finding class="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-[0.625rem] bg-white/30 text-[0.6875rem] text-ink/80" title="Finding the Pancake chat…">
                 <svg class="size-4 animate-spin" fill="none" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="3" class="opacity-25"/><path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>
@@ -92,8 +89,9 @@
     </div>
 
     {{-- Conversation: the customer's SMS chat (sms-panel.js loads it when shown) --}}
-    <div data-panel-pane="conversation" hidden class="min-h-0 flex-1">
-        <iframe title="SMS conversation" class="size-full border-0" src="about:blank"></iframe>
+    <div data-panel-pane="conversation" hidden class="min-h-0 flex-1 overflow-y-auto">
+        {{-- As tall as the chat in it (sms-panel.js), so a short conversation keeps the panel short --}}
+        <iframe title="SMS conversation" class="block h-64 w-full border-0" src="about:blank"></iframe>
     </div>
 
     {{-- Order: what they bought before (loaded when shown) --}}

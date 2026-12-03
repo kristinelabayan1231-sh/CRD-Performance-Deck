@@ -1184,6 +1184,10 @@ class SmsRemindersTest extends TestCase
         $this->actingAs($this->anna)->get(route('exclusive-leads.index'))->assertOk()
             ->assertSee('Leads and goals')->assertSee(route('sms-reminders.conversations.index'), false)->assertSee(route('sms-reminders.templates.index'), false);
         $this->get(route('sms-reminders.schedule.index'))->assertOk()->assertSee(route('exclusive-leads.index'), false);
+        // Templates and Schedule are sections of the tracker's Settings for her, loaded without the app around them
+        $this->get(route('exclusive-leads.index'))->assertSee('data-settings-tab="templates"', false)->assertSee(route('sms-reminders.schedule.index', ['embed' => 1]), false)
+            ->assertDontSee('data-settings-tab="limits"', false);
+        $this->get(route('sms-reminders.templates.index', ['embed' => 1]))->assertOk()->assertDontSee('aria-label="Tracker sections"', false)->assertDontSee('data-peek-toggle', false);
 
         // A supervisor opens her texts from her list; another CRA, view only, doesn't.
         $this->actingAs($this->supervisor())->get(route('exclusive-leads.index', ['cra' => $this->anna->id]))->assertOk()
@@ -1191,7 +1195,7 @@ class SmsRemindersTest extends TestCase
         // There, her texting pages stay under the Exclusive Lead Tracker (title and sidebar), not the Segmentation Tracker.
         $active = fn (string $route) => '#href="'.preg_quote(route($route), '#').'"\s+aria-current="page"#';
         foreach (['sms-reminders.conversations.index', 'sms-reminders.follow-ups.index', 'sms-reminders.index', 'sms-reminders.templates.index'] as $page) {
-            $html = $this->get(route($page, ['cra' => $this->anna->id]))->assertOk()->assertSee('font-semibold">Exclusive Lead Tracker <span', false)->getContent();
+            $html = $this->get(route($page, ['cra' => $this->anna->id]))->assertOk()->assertSee('tracking-tight">Exclusive Lead Tracker</h1>', false)->getContent();
             $this->assertMatchesRegularExpression($active('exclusive-leads.index'), $html);
             $this->assertDoesNotMatchRegularExpression($active('segmentation.index'), $html);
         }

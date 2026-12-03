@@ -780,8 +780,12 @@ class ExclusiveLeadTrackerTest extends TestCase
 
         $this->actingAs($this->supervisor)->get(route('exclusive-leads.index', ['date' => '2026-11-05']))
             ->assertOk()
-            ->assertSee('Thursday, Nov 5')
-            ->assertSee($listed->customer_name);
+            ->assertSee('Thu, Nov 5')
+            ->assertSee('leads of Oct 6')
+            ->assertSee($listed->customer_name)
+            // Shown once only: no weekday heading over the figures, no follow-up list chips beside Pending (Full view has them)
+            ->assertDontSee('Thursday, Nov 5')
+            ->assertDontSee('aria-label="Open Reactivation"', false);
     }
 
     public function test_the_calendar_shows_a_shared_lead_day_on_the_day_she_worked_it_and_old_rule_days_count_carried_leads(): void

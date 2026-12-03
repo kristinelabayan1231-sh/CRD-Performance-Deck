@@ -37,12 +37,24 @@ export function initSmsPanel() {
     // Something sent or marked in a conversation: the rows' text state is stale, so the page reloads when it closes.
     frame.addEventListener('load', () => {
         if (frame.src !== 'about:blank') loads += 1;
+        fitFrame();
     });
+    // The frame is as tall as the chat inside it (same origin), so the panel only grows as far as it needs.
+    const fitFrame = () => {
+        const doc = frame.contentDocument;
+        if (!doc?.body || frame.src === 'about:blank') return;
+        frame.style.height = `${Math.max(160, doc.documentElement.scrollHeight)}px`;
+        if (!frame.dataset.watched) {
+            frame.dataset.watched = '1';
+            new ResizeObserver(fitFrame).observe(doc.body);
+        }
+    };
     new MutationObserver(() => {
         if (!panel.hidden) return;
         if (loads > 1) return window.location.reload();
         frame.src = 'about:blank';
         delete frame.dataset.for;
+        delete frame.dataset.watched;
         loads = 0;
     }).observe(panel, { attributes: true, attributeFilter: ['hidden'] });
 

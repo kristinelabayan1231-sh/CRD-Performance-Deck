@@ -1,18 +1,36 @@
-{{-- Settings: the page's limits ($canSetLimits), which tracker each CRA works on from which day, and each CRA's POS tag and buddy accounts ($settingsCras). --}}
+{{-- Settings, in sections picked on the left: for managers Limits ($canSetLimits), Trackers and Buddy system
+     ($settingsCras); for everyone who texts for this CRA ($settingsTexts) Templates and Schedule, their own pages loaded in
+     a frame. A CRA sees only those two, for their own texts. --}}
 @php($button = 'flex h-9 cursor-pointer list-none items-center rounded-lg border border-line bg-white px-3 text-sm font-semibold hover:border-brand-400 hover:text-brand-600 [&::-webkit-details-marker]:hidden')
-<dialog id="exclusive-settings" aria-labelledby="exclusive-settings-title" class="m-auto w-[min(64rem,calc(100%-2rem))] rounded-2xl p-0 shadow-2xl backdrop:bg-ink/40">
+<dialog id="exclusive-settings" aria-labelledby="exclusive-settings-title" class="m-auto w-[min(72rem,calc(100%-2rem))] rounded-2xl p-0 shadow-2xl backdrop:bg-ink/40">
     <div class="flex items-start justify-between gap-4 border-b border-line px-5 py-4">
         <div>
             <h2 id="exclusive-settings-title" class="text-base font-semibold">Settings · Exclusive Lead Tracker</h2>
-            <p class="text-sm text-muted">{{ $settingsCras ? 'Which tracker each CRA works on, from which day, and each one\'s POS tag and buddy accounts. Earlier days stay as they were.' : 'The leads and orders each exclusive CRA aims for.' }}</p>
+            <p class="text-sm text-muted">{{ $settingsCras ? 'Limits, trackers and buddies for managers. Each CRA\'s own texts and schedule.' : ($canSetLimits ? 'The leads and orders each exclusive CRA aims for, and the texts.' : 'Your texts and when they go out.') }}</p>
         </div>
         <button type="button" data-dialog-close aria-label="Close" class="rounded-lg p-1.5 text-muted hover:bg-canvas hover:text-ink">
             <svg class="size-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" d="M6 6l12 12M18 6 6 18"/></svg>
         </button>
     </div>
 
-    <div class="max-h-[75vh] overflow-y-auto">
+    @php($settingsSections = array_filter(['limits' => $canSetLimits ? 'Limits' : null, 'trackers' => $settingsCras ? 'Trackers' : null, 'buddies' => $settingsCras ? 'Buddy system' : null, 'templates' => $settingsTexts ? 'Templates' : null, 'schedule' => $settingsTexts ? 'Schedule' : null]))
+    @php($firstSection = array_key_first($settingsSections))
+    @php($textsQuery = array_filter(['cra' => $settingsTexts && ! $cra->is(auth()->user()) ? $cra->id : null, 'embed' => 1]))
+    <div class="flex max-h-[80vh] min-h-[32rem] flex-col sm:flex-row">
+    <nav class="flex shrink-0 gap-1 overflow-x-auto border-b border-line bg-canvas/40 p-3 sm:w-52 sm:flex-col sm:border-r sm:border-b-0" aria-label="Settings sections">
+        @foreach ($settingsSections as $sectionKey => $sectionLabel)
+            @if ($sectionKey === 'templates' && ($settingsCras || $canSetLimits))
+                <span class="hidden px-3 pt-3 pb-1 text-[0.6875rem] font-bold tracking-wider text-muted uppercase sm:block">Texts</span>
+            @elseif ($loop->first && ($settingsCras || $canSetLimits))
+                <span class="hidden px-3 pb-1 text-[0.6875rem] font-bold tracking-wider text-muted uppercase sm:block">Managers</span>
+            @endif
+            <button type="button" data-settings-tab="{{ $sectionKey }}" aria-pressed="{{ $sectionKey === $firstSection ? 'true' : 'false' }}"
+                    class="flex h-10 shrink-0 items-center rounded-lg px-3 text-left text-sm font-semibold whitespace-nowrap text-muted hover:text-ink aria-pressed:bg-ink aria-pressed:text-white">{{ $sectionLabel }}</button>
+        @endforeach
+    </nav>
+    <div class="min-h-0 min-w-0 flex-1 overflow-y-auto">
         @if ($canSetLimits)
+            <div data-settings-panel="limits" @if ($firstSection !== 'limits') hidden @endif>
             @php($limitField = 'h-9 w-full rounded-lg border border-line bg-white px-2.5 text-sm focus:border-brand-500 focus:ring-2 focus:ring-brand-200 focus:outline-none')
             <h3 class="bg-canvas/60 px-5 py-2 text-xs font-semibold tracking-wide text-muted uppercase">Limits</h3>
             <div class="grid gap-3 px-5 py-4">
@@ -57,6 +75,7 @@
                     </ul>
                 @endif
             </div>
+            </div>
         @endif
 
         @if ($settingsCras)
@@ -69,7 +88,7 @@
             </datalist>
 
             {{-- Which tracker each CRA works on: a move takes effect on the day picked; the days before stay as they were. --}}
-            <section aria-labelledby="exclusive-moves-title" class="border-t border-line">
+            <section data-settings-panel="trackers" @if ($firstSection !== 'trackers') hidden @endif aria-labelledby="exclusive-moves-title">
                 <div class="flex flex-wrap items-end gap-3 px-5 py-4">
                     <div class="min-w-0 flex-1 basis-80">
                         <h3 id="exclusive-moves-title" class="text-sm font-semibold">Which tracker each CRA works on</h3>
@@ -129,7 +148,7 @@
             </section>
 
             {{-- Each CRA's own POS tag and buddy accounts; set ahead of a move too. --}}
-            <section aria-labelledby="exclusive-cras-title" class="border-t border-line px-5 py-4">
+            <section data-settings-panel="buddies" @if ($firstSection !== 'buddies') hidden @endif aria-labelledby="exclusive-cras-title" class="px-5 py-4">
                 <h3 id="exclusive-cras-title" class="text-sm font-semibold">POS tag and buddy system</h3>
                 <p class="text-xs text-muted">A customer goes to the CRA who handled the most of their orders, the latest one when tied; High AOV / VIP customers keep their CRA. New leads and customers no CRA has handled go by the buddy system: to the CRA whose buddy account sold their latest order. No random leads. Their POS tag goes on their leads' orders, and a supervisor tagging an open lead gives it to them.</p>
                 @error('seller_name') <p role="alert" class="mt-2 text-sm font-semibold text-coral-700">{{ $message }}</p> @enderror
@@ -199,9 +218,44 @@
                 </div>
             </section>
         @endif
+        @if ($settingsTexts)
+            {{-- The CRA's own Templates and Schedule pages, loaded the first time their section opens --}}
+            @foreach (['templates' => ['SMS templates', route('sms-reminders.templates.index', $textsQuery)], 'schedule' => ['SMS schedule', route('sms-reminders.schedule.index', $textsQuery)]] as $sectionKey => [$frameTitle, $frameSrc])
+                <div data-settings-panel="{{ $sectionKey }}" @if ($firstSection !== $sectionKey) hidden @endif class="h-[70vh]">
+                    <iframe title="{{ $frameTitle }}" data-src="{{ $frameSrc }}" @if ($firstSection === $sectionKey) src="{{ $frameSrc }}" @endif class="size-full border-0"></iframe>
+                </div>
+            @endforeach
+        @endif
+    </div>
     </div>
 </dialog>
 @if ($errors->hasAny(['seller_name', 'exclusive_tag_id', 'exclusive_tag_name', 'effective_on']))
     {{-- A refused move, tag or buddy account: the settings open again with the reason. --}}
-    <script>document.addEventListener('DOMContentLoaded', () => document.getElementById('exclusive-settings')?.showModal());</script>
+    <script>window.exclusiveSettingsOpen = @js($errors->has('effective_on') ? 'trackers' : 'buddies');</script>
 @endif
+<script>
+    // Settings: one section at a time; Templates and Schedule load on first open. ?settings=templates|schedule|1 opens it.
+    (() => {
+        const dialog = document.getElementById('exclusive-settings');
+        if (!dialog) return;
+        const show = (key) => {
+            if (!dialog.querySelector(`[data-settings-panel="${key}"]`)) return;
+            dialog.querySelectorAll('[data-settings-tab]').forEach((tab) => tab.setAttribute('aria-pressed', String(tab.dataset.settingsTab === key)));
+            dialog.querySelectorAll('[data-settings-panel]').forEach((panel) => {
+                panel.hidden = panel.dataset.settingsPanel !== key;
+                const frame = panel.hidden ? null : panel.querySelector('iframe[data-src]');
+                if (frame && !frame.getAttribute('src')) frame.src = frame.dataset.src;
+            });
+        };
+        dialog.addEventListener('click', (event) => {
+            const tab = event.target.closest('[data-settings-tab]');
+            if (tab) show(tab.dataset.settingsTab);
+        });
+        document.querySelectorAll('[data-settings-open]').forEach((button) => button.addEventListener('click', () => dialog.showModal()));
+        const asked = window.exclusiveSettingsOpen || new URLSearchParams(window.location.search).get('settings');
+        if (asked) {
+            if (asked !== '1') show(asked);
+            dialog.showModal();
+        }
+    })();
+</script>

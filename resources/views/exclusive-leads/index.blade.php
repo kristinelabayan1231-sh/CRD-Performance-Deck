@@ -1,44 +1,15 @@
 <x-layouts.app title="Exclusive Lead Tracker">
     <div class="flex flex-col">
         @php($goalView = $cra && request('goals') === 'month' && ! $search ? 'month' : 'day')
-        @php($roundButton = 'relative grid size-10 place-items-center rounded-full border border-line bg-white text-ink transition hover:border-ink')
-        {{-- One row, as on the Segmentation Tracker: the title, the tracker's tabs, then the day, My schedule and Settings --}}
-        <div class="mb-3 flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2">
-            <h1 class="text-xl font-semibold" title="{{ $readOnly ? 'Pick a day to see its leads.' : 'Pick a day, then update the leads below.' }}">Exclusive Lead Tracker</h1>
-            @if ($cra)
-                @include('segmentation._tabs', ['exclusiveCra' => $cra, 'tabsOnly' => true])
-            @endif
-
-            <div class="ml-auto flex items-center gap-1.5">
-                @if ($cra)
-                    {{-- The real day picked and the lead day its leads come from --}}
-                    @php($pairedLeadDay = \App\Support\WorkingDate::leadDayFor($day))
-                    <span class="inline-flex h-10 cursor-help items-center gap-1.5 rounded-full bg-brand-100 px-3.5 text-[0.8125rem] font-bold whitespace-nowrap text-ink"
-                          title="This page goes by the real date (today is {{ \App\Support\WorkingDate::realToday()->format('M j') }}). Each day's leads come from the lead day paired with it.">
-                        <svg class="size-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path stroke-linecap="round" d="M16 3v4M8 3v4M3 10h18"/></svg>
-                        {{ $day->format('D, M j') }}
-                        @unless ($pairedLeadDay->isSameDay($day))
-                            <small class="text-[0.6875rem] font-medium text-ink/70">leads of {{ $pairedLeadDay->format('M j') }}</small>
-                        @endunless
-                    </span>
-                @endif
-                @if (auth()->user()->role?->slug === \App\Models\Role::CRA)
-                    {{-- Opens the on-duty pop-up: log in for today, and the calendar to set days off ahead --}}
-                    <button type="button" data-schedule-open title="My schedule" aria-label="My schedule" class="{{ $roundButton }}">
-                        <svg class="size-4.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path stroke-linecap="round" d="M16 3v4M8 3v4M3 10h18"/></svg>
-                    </button>
-                @endif
-                @if ($canManageSettings || $canSetLimits)
-                    <button type="button" onclick="document.getElementById('exclusive-settings').showModal()" aria-haspopup="dialog" title="Settings" aria-label="Settings" class="{{ $roundButton }}">
-                        <svg class="size-4.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path stroke-linecap="round" stroke-linejoin="round" d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg>
-                    </button>
-                @endif
-            </div>
-        </div>
+        @if ($cra)
+            @include('exclusive-leads._header', ['headerCra' => $cra, 'tab' => 'leads', 'sub' => $goalView])
+        @else
+            <h1 class="mb-3 font-display text-[1.75rem] leading-tight font-extrabold tracking-tight">Exclusive Lead Tracker</h1>
+        @endif
 
         @if ($cra)
             {{-- Same search and filters as the Segmentation Tracker, in one bar --}}
-            <div class="mb-3 shrink-0 rounded-2xl border border-line bg-white p-2" data-goal-panel="day" @if ($goalView !== 'day') hidden @endif>@include('segmentation._filters', ['filtersRoute' => 'exclusive-leads.index', 'oneCraAtATime' => true, 'rangeHint' => "Leads on the lists of every day in this range."])</div>
+            <div class="mb-3 shrink-0 rounded-2xl border border-line bg-white p-2" data-goal-panel="day" @if ($goalView !== 'day') hidden @endif>@include('segmentation._filters', ['filtersRoute' => 'exclusive-leads.index', 'oneCraAtATime' => true, 'craInHeader' => true, 'leadsOf' => \App\Support\WorkingDate::leadDayFor($day), 'rangeHint' => "Leads on the lists of every day in this range."])</div>
         @endif
 
         @if ($readOnly)
@@ -271,7 +242,8 @@
             @php($dayAov = $dayMetrics['aov'])
             <section aria-label="The day's goals" class="mb-3 overflow-hidden rounded-2xl border border-line bg-white">
                 <div class="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2.5">
-                    <h2 class="text-sm font-semibold">{{ $day->format('l, M j') }} <span class="font-normal text-muted">· {{ number_format($dayMetrics['listed']) }} {{ \Illuminate\Support\Str::plural('lead', $dayMetrics['listed']) }}{{ $leadDay ? ' from '.$leadDay->format('M j') : '' }}</span>
+                    {{-- The day and its lead day are in the day picker above; only the count here --}}
+                    <h2 class="text-sm font-semibold">{{ number_format($dayMetrics['listed']) }} {{ \Illuminate\Support\Str::plural('lead', $dayMetrics['listed']) }} <span class="font-normal text-muted">on this day's list</span>
                         @if ($dayMetrics['is_history'])
                             <span class="ml-1 rounded-full bg-canvas px-2 py-0.5 text-xs font-semibold text-muted">History · leads she already had</span>
                         @endif
@@ -355,7 +327,9 @@
         @include('segmentation._recording-dialog')
     @endif
 
-    @if ($canManageSettings || $canSetLimits)
+    {{-- Settings: managers' sections, and the CRA's own Templates and Schedule for whoever texts for them --}}
+    @php($settingsTexts = $cra && ! $readOnly && auth()->user()->can('sms_reminders.view') && ($cra->is(auth()->user()) || auth()->user()->can('sms_reminders.view_all')))
+    @if ($cra && ($canManageSettings || $canSetLimits || $settingsTexts))
         @include('exclusive-leads._settings')
         <script>
             document.querySelectorAll('[data-dialog-close]').forEach((button) => button.addEventListener('click', () => button.closest('dialog').close()));

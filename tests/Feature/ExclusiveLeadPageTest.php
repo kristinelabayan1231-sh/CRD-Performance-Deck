@@ -53,8 +53,7 @@ class ExclusiveLeadPageTest extends TestCase
         $this->actingAs($joanna)->get(route('exclusive-leads.index'))
             ->assertOk()
             ->assertSee('leads of Oct 7')
-            ->assertSee('Friday, Nov 6')
-            ->assertSee('from Oct 7')
+            ->assertSee('Fri, Nov 6')
             ->assertSee('November plans 6,250 different leads: 0 so far, then up to 250 new leads a day.');
     }
 
@@ -79,7 +78,9 @@ class ExclusiveLeadPageTest extends TestCase
             ->assertSee('1,400')
             ->assertSee('₱895')
             ->assertSee('November plans 6,250 different leads')
-            ->assertDontSee('Settings · Exclusive Lead Tracker');
+            // A CRA's Settings has only her own Templates and Schedule, none of the managers' sections
+            ->assertDontSee('data-settings-tab="limits"', false)
+            ->assertDontSee('data-settings-tab="trackers"', false);
     }
 
     public function test_a_transfer_paired_with_a_later_real_day_opens_that_month(): void
@@ -90,7 +91,7 @@ class ExclusiveLeadPageTest extends TestCase
         $this->actingAs($joanna)->get(route('exclusive-leads.index'))
             ->assertOk()
             ->assertSee('Month goals · Joanna')
-            ->assertSee('Tuesday, Dec 1');
+            ->assertSee('Tue, Dec 1');
     }
 
     public function test_a_month_before_the_transfer_opens_the_transfer_month(): void
@@ -100,7 +101,7 @@ class ExclusiveLeadPageTest extends TestCase
         $this->actingAs($joanna)->get(route('exclusive-leads.index', ['month' => '2026-10']))
             ->assertOk()
             ->assertSee('November plans 6,250 different leads')
-            ->assertSee('Friday, Nov 6');
+            ->assertSee('Fri, Nov 6');
     }
 
     public function test_the_confirmed_orders_target_reads_per_day_with_the_month_as_their_sum(): void

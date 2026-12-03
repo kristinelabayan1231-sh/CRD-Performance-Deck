@@ -101,7 +101,8 @@ class SmsTemplateController extends Controller
      */
     private function query(Request $request, ?User $owner, array $extra = []): array
     {
-        return ($owner && ! $owner->is($request->user()) ? ['cra' => $owner->id] : []) + $extra;
+        // Shown inside the Exclusive Lead Tracker's Settings (embed): stay there after saving.
+        return ($owner && ! $owner->is($request->user()) ? ['cra' => $owner->id] : []) + $extra + ($request->boolean('embed') ? ['embed' => 1] : []);
     }
 
     /**
