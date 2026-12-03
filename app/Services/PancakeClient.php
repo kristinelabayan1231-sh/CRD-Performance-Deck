@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\PancakeOrder;
 use App\Models\PancakePage;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Client\Pool;
@@ -572,6 +573,85 @@ class PancakeClient
         }
 
         return ['before' => $tagsBefore, 'after' => $tagsAfter];
+    }
+
+    /**
+     * A customer's latest order in Pancake POS that isn't canceled or deleted, found by their number (10 digits), with
+     * what Create order copies: items with their variation ids, address and location ids, page, warehouse and shipping
+     * fee. Null when they have none.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function latestOrderForPhone(string $phoneKey): ?array
+    {
+        $response = Http::connectTimeout(10)->timeout(60)->get($this->posOrdersUrl(['search' => $phoneKey, 'page_size' => 30], [
+            'id', 'display_id', 'system_id', 'inserted_at', 'status', 'bill_full_name', 'bill_phone_number', 'page_id', 'warehouse_id',
+            'shipping_fee', 'shipping_address', 'items', 'assigning_seller', 'total_price',
+        ]));
+
+        if ($response->failed()) {
+            throw new RuntimeException("Couldn't read the customer's orders from Pancake (HTTP {$response->status()}).");
+        }
+
+        return collect($response->json('data') ?? [])
+            ->filter(fn (array $order) => ! in_array((int) ($order['status'] ?? 0), PancakeOrder::NOT_COUNTED_STATUSES, true)
+                && str_ends_with(preg_replace('/\D+/', '', (string) ($order['bill_phone_number'] ?? '')), $phoneKey))
+            ->sortByDesc(fn (array $order) => (string) ($order['inserted_at'] ?? ''))
+            ->first();
+    }
+
+    /**
+     * The shop's products to add to an order, by variation (name, variation and product id, retail price in pesos), A–Z,
+     * kept an hour.
+     *
+     * @return list<array{variation_id: string, product_id: ?string, name: string, price: int}>
+     */
+    public function productVariations(): array
+    {
+        return Cache::remember('pancake.product-variations', now()->addHour(), function () {
+            $url = str_replace('/orders?', '/products/variations?', $this->posOrdersUrl([], []));
+            $variations = [];
+
+            for ($page = 1; $page <= 20; $page++) {
+                $response = Http::connectTimeout(10)->timeout(60)->get($url.'&'.http_build_query(['page_size' => 200, 'page_number' => $page]));
+                if ($response->failed()) {
+                    throw new RuntimeException("Couldn't read the shop's products from Pancake (HTTP {$response->status()}).");
+                }
+                foreach ($response->json('data') ?? [] as $variation) {
+                    $name = trim((string) ($variation['product']['name'] ?? $variation['name'] ?? ''));
+                    if ($name !== '' && isset($variation['id']) && ! ($variation['is_hidden'] ?? false)) {
+                        $variations[] = ['variation_id' => (string) $variation['id'], 'product_id' => $variation['product_id'] ?? null,
+                            'name' => $name, 'price' => (int) round((float) ($variation['retail_price'] ?? 0))];
+                    }
+                }
+                if ($page >= (int) ($response->json('total_pages') ?? 1)) {
+                    break;
+                }
+            }
+
+            return collect($variations)->sortBy('name')->values()->all();
+        });
+    }
+
+    /**
+     * Create one order in Pancake POS and read it back. Never retried, since it writes to Pancake.
+     *
+     * @param  array<string, mixed>  $order  Pancake's order fields
+     * @return array<string, mixed> the order as Pancake saved it
+     *
+     * @throws RuntimeException when Pancake refuses it or it can't be read back
+     */
+    public function createOrder(array $order): array
+    {
+        $response = Http::connectTimeout(10)->timeout(60)->post(rtrim($this->posOrdersUrl([], []), '&'), $order);
+
+        if ($response->failed() || ! $response->json('success') || ! $response->json('data.id')) {
+            throw new RuntimeException('Pancake refused the order (HTTP '.$response->status().'): '.($response->json('message') ?? mb_substr($response->body(), 0, 200)));
+        }
+
+        $id = (string) $response->json('data.id');
+
+        return $this->readOrder($this->posOrderUrl($id), $id);
     }
 
     /**

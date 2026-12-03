@@ -229,6 +229,54 @@ class SmsRemindersTest extends TestCase
         $this->assertSame('Hi Maria, Clear Sight 3.0 runs out 27 Nov. Anna Reply STOP to opt out.', $message);
     }
 
+    public function test_a_follow_up_uses_the_text_for_the_product_of_the_customers_last_order(): void
+    {
+        $sinuxyl = Product::create(['name' => 'Sinuxyl', 'consumption_days' => 15]);
+        $phoneKey = $this->delivered('09170000001', cra: $this->anna);
+        $this->artisan('reminders:build');
+        $text = RestockReminder::firstWhere('phone_key', $phoneKey);
+        // Her last order had Clear Sight and Sinuxyl
+        $followUp = RestockReminder::create([...$text->only(['phone_key', 'phone_number', 'customer_name', 'customer_type', 'run_out_on', 'user_id']),
+            'product_id' => $this->clearSight->id, 'products' => 'Clear Sight 3.0 + Sinuxyl',
+            'covers' => [['product_id' => $this->clearSight->id, 'name' => 'Clear Sight 3.0', 'run_out_on' => '2026-11-27'], ['product_id' => $sinuxyl->id, 'name' => 'Sinuxyl', 'run_out_on' => '2026-11-28']],
+            'remind_on' => '2026-12-04', 'kind' => RestockReminder::FOLLOW_UP, 'follow_up_number' => 1, 'status' => RestockReminder::PENDING]);
+        $anna = ['user_id' => $this->anna->id, 'purpose' => SmsTemplate::FOLLOW_UP];
+        $message = fn () => app()->build(RestockReminders::class)->messageFor($followUp->refresh());
+
+        // No follow-up text: the built-in one
+        $this->assertStringStartsWith('Hi Maria, kumusta po ang Clear Sight 3.0 at Sinuxyl mo?', $message());
+
+        SmsTemplate::create([...$anna, 'name' => 'Any product', 'body' => 'Any product text.']);
+        SmsTemplate::create(['user_id' => $this->mika->id, 'purpose' => SmsTemplate::FOLLOW_UP, 'name' => 'Mika', 'product_id' => $this->clearSight->id, 'body' => 'Mika here.']);
+        SmsTemplate::create([...$anna, 'name' => 'Clear Sight reminder', 'purpose' => SmsTemplate::REMINDER, 'product_id' => $this->clearSight->id, 'body' => 'Reminder text.']);
+        $this->assertStringStartsWith('Any product text.', $message());
+
+        // Clear Sight has no follow-up text of its own, Sinuxyl does: hers is Sinuxyl's
+        SmsTemplate::create([...$anna, 'name' => 'Sinuxyl follow-up', 'product_id' => $sinuxyl->id, 'body' => 'Sinuxyl text.']);
+        $this->assertStringStartsWith('Sinuxyl text.', $message());
+
+        SmsTemplate::create([...$anna, 'name' => 'Clear Sight follow-up', 'product_id' => $this->clearSight->id, 'body' => 'Clear Sight text.']);
+        $this->assertStringStartsWith('Clear Sight text.', $message());
+    }
+
+    public function test_templates_list_each_products_follow_up_text(): void
+    {
+        SmsTemplate::create(['user_id' => $this->anna->id, 'purpose' => SmsTemplate::FOLLOW_UP, 'name' => 'Clear Sight follow-up', 'product_id' => $this->clearSight->id, 'body' => 'Kumusta ang mata mo?']);
+        $sinuxyl = Product::create(['name' => 'Sinuxyl', 'consumption_days' => 15]);
+
+        $this->actingAs($this->anna)->get(route('sms-reminders.templates.index'))->assertOk()
+            ->assertSee('Follow-up text by product')->assertSee('1 of 2 products set')
+            ->assertSee('Kumusta ang mata mo?')
+            ->assertSee(e(route('sms-reminders.templates.index', ['new' => 1, 'purpose' => SmsTemplate::FOLLOW_UP, 'product' => $sinuxyl->id])), false)
+            ->assertDontSee('Follow-ups are only for the Text button');
+
+        // Set text: a new follow-up for that product, filled in
+        $this->get(route('sms-reminders.templates.index', ['new' => 1, 'purpose' => SmsTemplate::FOLLOW_UP, 'product' => $sinuxyl->id]))->assertOk()
+            ->assertSee('value="Sinuxyl · follow-up"', false)
+            ->assertSee('<option value="'.$sinuxyl->id.'" selected>', false)
+            ->assertSee(e(config('sms_reminders.follow_up_body')), false);
+    }
+
     public function test_the_queue_sends_one_text_a_minute_from_each_cras_phone(): void
     {
         $this->turnOn();

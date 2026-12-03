@@ -9,6 +9,7 @@ use App\Models\SmsMessage;
 use App\Models\SmsReply;
 use App\Models\SmsTemplate;
 use App\Models\User;
+use App\Services\PancakeOrderCreator;
 use App\Services\PhoneDialer;
 use App\Services\RestockReminders;
 use App\Services\SmsConversations;
@@ -115,12 +116,7 @@ class SmsConversationController extends Controller
     public function reordered(Request $request, string $phoneKey): RedirectResponse
     {
         $latest = $this->latestFor($request->user(), $phoneKey);
-
-        $latest->update(['reordered_at' => now()]);
-        RestockReminder::where('phone_key', $phoneKey)->whereIn('status', [RestockReminder::PENDING, RestockReminder::QUEUED])->whereNull('handed_at')
-            ->update(['status' => RestockReminder::SKIPPED, 'error' => RestockReminder::MARKED_REORDERED, 'status_updated_by' => $request->user()->id]);
-        RestockReminder::where('phone_key', $phoneKey)->noResponse()->update(['resolved_at' => now()]);
-        $this->answerReplies($phoneKey, $request->user());
+        PancakeOrderCreator::markReordered($phoneKey, $request->user());
 
         return back()->with('status', ($latest->customer_name ?: 'The customer').' is marked reordered. Their waiting texts are cancelled.');
     }

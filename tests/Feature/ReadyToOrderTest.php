@@ -1,0 +1,203 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\OrderDraft;
+use App\Models\PancakeOrder;
+use App\Models\RestockReminder;
+use App\Models\Role;
+use App\Models\Setting;
+use App\Models\SmsReply;
+use App\Models\User;
+use App\Support\SmsSettings;
+use Carbon\CarbonImmutable;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Http;
+use Tests\TestCase;
+
+/**
+ * Ready to order: customers who replied YES and haven't ordered since, and Create order, a draft filled in from their
+ * last Pancake order until the CRA presses Create, which makes the order in Pancake POS under her account and tag.
+ */
+class ReadyToOrderTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private const SELLER = 'bc206850-e54c-41f8-8c5b-c4cafdb04d28';
+
+    private User $regina;
+
+    private User $lhea;
+
+    /** @var list<array<string, mixed>> orders POSTed to Pancake */
+    private array $created = [];
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->travelTo(CarbonImmutable::parse('2026-12-04 10:00', 'Asia/Manila'));
+        config(['services.pancake.key' => 'pos-key', 'services.pancake.access_token' => null, 'services.pancake.shop_id' => '1']);
+        Setting::put(SmsSettings::ENABLED, '1');
+        $this->regina = $this->cra('Regina', 'CRD REJ', 768);
+        $this->lhea = $this->cra('Lhea', 'CRD Lhei', 770);
+        PancakeOrder::create(['pancake_order_id' => 'P-1', 'ordered_on' => '2026-11-01', 'ordered_at' => '2026-11-01 02:00:00', 'seller_pancake_id' => self::SELLER,
+            'seller_name' => 'CRD REJ', 'phone_key' => '9990000000', 'status' => 3, 'total_price' => 500]);
+        $this->fakePancake();
+    }
+
+    private function cra(string $name, string $pancake, int $tag): User
+    {
+        return User::create(['email' => strtolower($name).'@example.com', 'display_name' => $name, 'pancake_name' => $pancake, 'exclusive_tag_id' => $tag,
+            'exclusive_tag_name' => "CRD - {$name} (EXCLUSIVE LEADS)", 'role_id' => Role::firstWhere('slug', Role::CRA)->id, 'is_active' => true]);
+    }
+
+    /** A customer of $cra texted yesterday who replied YES this morning. */
+    private function saidYes(string $phone, ?User $cra = null): string
+    {
+        $key = substr($phone, -10);
+        $text = RestockReminder::create(['phone_key' => $key, 'phone_number' => $phone, 'customer_name' => 'Benjamin Tolentino', 'products' => 'Pterygium',
+            'customer_type' => 'repeat', 'run_out_on' => '2026-12-08', 'remind_on' => '2026-12-03', 'kind' => RestockReminder::REMINDER, 'follow_up_number' => 0,
+            'user_id' => ($cra ?? $this->regina)->id, 'status' => RestockReminder::SENT, 'sent_at' => now()->subDay(), 'message' => 'Hi Benjamin!']);
+        SmsReply::create(['user_id' => ($cra ?? $this->regina)->id, 'restock_reminder_id' => $text->id, 'phone_key' => $key, 'phone_number' => $phone,
+            'body' => 'YES po', 'kind' => SmsReply::YES, 'received_at' => now()->subHour()]);
+
+        return $key;
+    }
+
+    /**
+     * Pancake: the customer's last order (2 × Pterygium at ₱895, with the address's location ids), creating an order, and
+     * reading it back as saved.
+     */
+    private function fakePancake(): void
+    {
+        Http::fake(function (Request $request) {
+            if ($request->method() === 'POST') {
+                $this->created[] = $request->data();
+
+                return Http::response(['success' => true, 'data' => ['id' => 'new-1']]);
+            }
+            if (str_contains($request->url(), '/orders/new-1')) {
+                $order = end($this->created);
+
+                return Http::response(['success' => true, 'data' => ['id' => 'new-1', 'system_id' => 50001, 'assigning_seller' => ['id' => self::SELLER],
+                    'tags' => array_map(fn (int $id) => ['id' => $id], $order['tags'] ?? []), 'total_price' => 1790]]);
+            }
+            if (str_contains($request->url(), 'search=')) {
+                return Http::response(['data' => [[
+                    'id' => 'old-1', 'inserted_at' => '2026-06-21T02:00:00', 'status' => 3, 'bill_full_name' => 'Benjamin T.', 'bill_phone_number' => '09170000102',
+                    'page_id' => 'page-9', 'warehouse_id' => 'wh-1', 'shipping_fee' => 50,
+                    'shipping_address' => ['address' => 'Blk 4 Lot 12 Sampaguita St.', 'province_id' => '63_196', 'district_id' => '63_1966640', 'commune_id' => '63_19666405469',
+                        'commnue_name' => 'Fe', 'district_name' => 'Jamindan', 'province_name' => 'Capiz'],
+                    'items' => [['product_id' => 'prod-1', 'variation_id' => 'var-1', 'quantity' => 2, 'discount_each_product' => 0, 'variation_info' => ['name' => 'Pterygium', 'retail_price' => 895]]],
+                ]]]);
+            }
+
+            return Http::response(['data' => [], 'total_pages' => 1]);
+        });
+    }
+
+    /**
+     * @return array<string, mixed> the order form as the page fills it in
+     */
+    private function form(array $changes = []): array
+    {
+        return array_replace([
+            'bill_full_name' => 'Benjamin Tolentino', 'bill_phone_number' => '09170000102', 'address' => 'Blk 4 Lot 12 Sampaguita St.',
+            'original_address' => 'Blk 4 Lot 12 Sampaguita St.', 'province_id' => '63_196', 'district_id' => '63_1966640', 'commune_id' => '63_19666405469',
+            'location' => 'Fe, Jamindan, Capiz', 'page_id' => 'page-9', 'warehouse_id' => 'wh-1', 'shipping_fee' => 50, 'last_order' => 'Jun 21, 2026',
+            'items' => [['variation_id' => 'var-1', 'product_id' => 'prod-1', 'name' => 'Pterygium', 'quantity' => 2, 'price' => 895]],
+        ], $changes);
+    }
+
+    public function test_ready_to_order_lists_who_said_yes_and_has_not_ordered_since(): void
+    {
+        $this->saidYes('09170000102');
+        $ordered = $this->saidYes('09170000103');
+        PancakeOrder::create(['pancake_order_id' => 'P-2', 'ordered_on' => '2026-12-04', 'ordered_at' => '2026-12-04 01:30:00', 'seller_name' => 'CRD REJ',
+            'phone_key' => $ordered, 'status' => 0, 'total_price' => 895]);
+
+        $this->actingAs($this->regina)->get(route('sms-reminders.ready.index'))->assertOk()
+            ->assertSee('Create order')
+            ->assertViewHas('threads', fn ($threads) => $threads->pluck('phone_key')->all() === ['9170000102']);
+    }
+
+    public function test_create_order_opens_filled_in_from_their_last_pancake_order(): void
+    {
+        $key = $this->saidYes('09170000102');
+
+        $this->actingAs($this->regina)->get(route('sms-reminders.ready.index', ['phone' => $key, 'order' => 1]))->assertOk()
+            ->assertSee('Filled in from their order of Jun 21, 2026')
+            ->assertSee('Blk 4 Lot 12 Sampaguita St.')
+            ->assertSee('Fe, Jamindan, Capiz')
+            ->assertViewHas('form', fn (array $form) => $form['items'] === [['product_id' => 'prod-1', 'variation_id' => 'var-1', 'name' => 'Pterygium', 'quantity' => 2, 'price' => 895]]
+                && $form['shipping_fee'] === 50 && $form['bill_full_name'] === 'Benjamin Tolentino');
+        $this->assertSame([], $this->created);
+    }
+
+    public function test_save_draft_keeps_the_order_without_sending_it(): void
+    {
+        $key = $this->saidYes('09170000102');
+
+        $this->actingAs($this->regina)->post(route('sms-reminders.ready.draft', $key), $this->form(['items' => [['variation_id' => 'var-1', 'product_id' => 'prod-1', 'name' => 'Pterygium', 'quantity' => 3, 'price' => 895]]]))
+            ->assertRedirect()->assertSessionHas('status');
+
+        $draft = OrderDraft::sole();
+        $this->assertSame([3, null], [$draft->data['items'][0]['quantity'], $draft->created_in_pancake_at]);
+        $this->assertSame([], $this->created);
+        $this->get(route('sms-reminders.ready.index'))->assertSee('order draft saved');
+    }
+
+    public function test_create_makes_a_new_order_in_pancake_under_her_account_and_tag_and_marks_them_reordered(): void
+    {
+        $key = $this->saidYes('09170000102');
+        $waiting = RestockReminder::create(['phone_key' => $key, 'phone_number' => '09170000102', 'customer_name' => 'Benjamin Tolentino', 'products' => 'Pterygium',
+            'customer_type' => 'repeat', 'run_out_on' => '2026-12-08', 'remind_on' => '2026-12-10', 'kind' => RestockReminder::FOLLOW_UP, 'follow_up_number' => 1,
+            'user_id' => $this->regina->id, 'status' => RestockReminder::PENDING]);
+
+        $this->actingAs($this->regina)->post(route('sms-reminders.ready.create', $key), $this->form())
+            ->assertRedirect()->assertSessionHas('status', 'Order #50001 created in Pancake (New). Benjamin Tolentino is marked reordered.');
+
+        $order = $this->created[0];
+        $this->assertSame([0, self::SELLER, [768], 'page-9', 'wh-1', 50, 1840], [$order['status'], $order['assigning_seller_id'], $order['tags'], $order['page_id'], $order['warehouse_id'], $order['shipping_fee'], $order['cod']]);
+        $this->assertSame(['63_196', '63_1966640', '63_19666405469'], [$order['shipping_address']['province_id'], $order['shipping_address']['district_id'], $order['shipping_address']['commune_id']]);
+        $this->assertSame([['product_id' => 'prod-1', 'variation_id' => 'var-1', 'quantity' => 2, 'assigning_seller_id' => self::SELLER, 'variation_info' => ['retail_price' => 895]]], $order['items']);
+        $this->assertSame('50001', OrderDraft::sole()->pancake_order_id);
+        $this->assertSame(RestockReminder::SKIPPED, $waiting->fresh()->status);
+        $this->assertNotNull(SmsReply::sole()->handled_at);
+        $this->get(route('sms-reminders.ready.index'))->assertViewHas('threads', fn ($threads) => $threads->isEmpty());
+    }
+
+    public function test_an_edited_address_is_sent_without_the_old_location_for_pancake_to_read(): void
+    {
+        $key = $this->saidYes('09170000102');
+
+        $this->actingAs($this->regina)->post(route('sms-reminders.ready.create', $key), $this->form(['address' => '22 Rizal Ave., Brgy. Poblacion, Roxas City, Capiz']));
+
+        $this->assertSame(['address' => '22 Rizal Ave., Brgy. Poblacion, Roxas City, Capiz', 'country_code' => '63'],
+            array_intersect_key($this->created[0]['shipping_address'], array_flip(['address', 'country_code', 'province_id', 'district_id', 'commune_id'])));
+    }
+
+    public function test_nothing_is_created_for_a_cra_with_no_pancake_seller_on_record(): void
+    {
+        $key = $this->saidYes('09170000102', $this->lhea);
+
+        $this->actingAs($this->lhea)->post(route('sms-reminders.ready.create', $key), $this->form())
+            ->assertSessionHasErrors(['order' => 'Lhea has no Pancake seller account on record (Pancake name "CRD Lhei"). Nothing was created.']);
+
+        $this->assertSame([], $this->created);
+        $this->assertNull(OrderDraft::sole()->created_in_pancake_at);
+    }
+
+    public function test_a_cra_cannot_order_for_another_cras_customer(): void
+    {
+        $key = $this->saidYes('09170000102');
+
+        $this->actingAs($this->lhea)->post(route('sms-reminders.ready.create', $key), $this->form())->assertForbidden();
+        $this->actingAs($this->lhea)->post(route('sms-reminders.ready.draft', $key), $this->form())->assertForbidden();
+
+        $this->assertSame([], $this->created);
+        $this->assertSame(0, OrderDraft::count());
+    }
+}

@@ -7,6 +7,11 @@ never needs to re-read the whole PDF. Newest first.
 
 <!-- Add one line per user-facing change: `- YYYY-MM-DD · <Module> · <what changed> · shots: <screenshot names>` -->
 
+- 2026-12-04 · Exclusive Lead Tracker · New Ready to order tab (gold count): customers who replied YES and haven't ordered since, newest first, with their chat, Call, Create order and Mark reordered · shots: none
+- 2026-12-04 · Exclusive Lead Tracker · Create order: filled in from the customer's last Pancake order (items, prices, address, page, shipping fee); Save draft keeps it ("order draft saved" on the row); Create makes it in Pancake POS as New under the CRA's account with her POS tag, after a confirm, and marks the customer reordered · shots: none
+
+- 2026-12-03 · SMS Reminders (Templates) · New "Follow-up text by product" list: one follow-up text per product (Set text / Edit), shown as Built-in when none is set; a customer's automatic follow-ups use the text for the product of their last order (with two products, the first that has a text). The page no longer says follow-ups are only for the Text button · shots: none
+
 - 2026-12-03 · Exclusive Lead Tracker · One header on every screen: the title with Settings, the tabs right under it (Leads and goals · Conversations), then sub-tabs (Day · Month · Texts today, or Replies · Follow-ups · No response) with the CRA picker showing the full name. Removed what showed twice: the follow-up list chips beside Pending (they're tabs of Full view, whose button now says "Full view · call backs & follow-ups"), the All pending chip, the yellow date pill (the day picker shows "leads of …"), the weekday heading above the figures, the "1–30 of" count and the Templates / Schedule icons · shots: none
 - 2026-12-03 · Exclusive Lead Tracker · Settings has a side menu: managers see Limits, Trackers and Buddy system; everyone who texts for the CRA sees Templates and Schedule there (a CRA only those two, for their own texts) · shots: none
 - 2026-12-03 · Segmentation Tracker + Exclusive Lead Tracker · The customer panel is only as tall as what it shows, the black Order button is gone (the Order tab has the history), and the CRA schedule button hides while the panel is open · shots: none
