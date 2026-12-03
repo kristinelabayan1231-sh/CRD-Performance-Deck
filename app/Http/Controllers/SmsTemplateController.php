@@ -8,6 +8,7 @@ use App\Models\User;
 use App\Services\LeadGenerator;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
@@ -21,6 +22,11 @@ class SmsTemplateController extends Controller
     {
         $owner = $this->owner($request);
         $templates = SmsTemplate::with('product')->where('user_id', $owner?->id)->orderByDesc('is_active')->orderBy('name')->get();
+        $products = Product::where('is_tsd', false)->orderBy('name')->get(['id', 'name']);
+        $preset = $request->validate([
+            'purpose' => ['nullable', Rule::in(array_keys(SmsTemplate::PURPOSES))],
+            'product' => ['nullable', 'integer'],
+        ]);
 
         return view('sms-reminders.templates', [
             'owner' => $owner,
@@ -28,7 +34,10 @@ class SmsTemplateController extends Controller
             'cras' => $request->user()->can('sms_reminders.view_all') ? LeadGenerator::cras() : collect(),
             'templates' => $templates,
             'selected' => $request->query('new') ? null : ($templates->firstWhere('id', (int) $request->query('template')) ?? $templates->first()),
-            'products' => Product::where('is_tsd', false)->orderBy('name')->get(['id', 'name']),
+            'products' => $products,
+            'followUps' => self::followUpsByProduct($templates, $products),
+            // "Set text" on a product: a new follow-up for it, filled in
+            'preset' => ['purpose' => $preset['purpose'] ?? null, 'product' => $products->firstWhere('id', (int) ($preset['product'] ?? 0))],
         ]);
     }
 
@@ -99,6 +108,24 @@ class SmsTemplateController extends Controller
      * @param  array<string, int>  $extra
      * @return array<string, int>
      */
+    /**
+     * Each product with the follow-up text its customers get (Follow-up by product): the CRA's active follow-up for that
+     * product, the one for every customer type first; null when the built-in follow-up goes out.
+     *
+     * @param  Collection<int, SmsTemplate>  $templates
+     * @param  Collection<int, Product>  $products
+     * @return Collection<int, array{product: Product, template: ?SmsTemplate}>
+     */
+    private static function followUpsByProduct(Collection $templates, Collection $products): Collection
+    {
+        $followUps = $templates->filter(fn (SmsTemplate $template) => $template->is_active && $template->isFollowUp() && $template->product_id !== null);
+
+        return $products->map(fn (Product $product) => [
+            'product' => $product,
+            'template' => $followUps->where('product_id', $product->id)->sortBy(fn (SmsTemplate $template) => $template->customer_type === null ? 0 : 1)->first(),
+        ]);
+    }
+
     private function query(Request $request, ?User $owner, array $extra = []): array
     {
         // Shown inside the Exclusive Lead Tracker's Settings (embed): stay there after saving.

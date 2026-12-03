@@ -738,12 +738,26 @@ class RestockReminders
         }
 
         $purpose = $reminder->isFollowUp() ? SmsTemplate::FOLLOW_UP : SmsTemplate::REMINDER;
-
-        return $this->templates
+        $fitting = $this->templates
             ->filter(fn (SmsTemplate $template) => $template->purpose === $purpose)
             ->filter(fn (SmsTemplate $template) => $reminder->user_id !== null && (int) $template->user_id === (int) $reminder->user_id
-                && ($template->product_id === null || $template->product_id === $reminder->product_id)
-                && ($template->customer_type === null || $template->customer_type === $reminder->customer_type))
+                && ($template->customer_type === null || $template->customer_type === $reminder->customer_type));
+        $closest = fn (Collection $templates) => $templates->sortByDesc(fn (SmsTemplate $template) => $template->customer_type ? 1 : 0)->first();
+
+        // A follow-up goes by the products of the customer's last order: the first of them with a follow-up text of
+        // its own (Templates → Follow-up text by product), else one for any product.
+        if ($reminder->isFollowUp()) {
+            foreach (collect($reminder->coveredItems())->pluck('product_id')->prepend($reminder->product_id)->filter()->unique() as $productId) {
+                if ($template = $closest($fitting->where('product_id', (int) $productId))) {
+                    return $template;
+                }
+            }
+
+            return $closest($fitting->whereNull('product_id'));
+        }
+
+        return $fitting
+            ->filter(fn (SmsTemplate $template) => $template->product_id === null || $template->product_id === $reminder->product_id)
             ->sortByDesc(fn (SmsTemplate $template) => ($template->product_id ? 2 : 0) + ($template->customer_type ? 1 : 0))
             ->first();
     }
