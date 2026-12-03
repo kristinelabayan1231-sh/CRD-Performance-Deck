@@ -7,7 +7,7 @@
     // content when one of them is open. A page is [label, url, active, allowed, icon]; pages the user can't open, and
     // modules left empty, aren't shown.
     // The texting pages belong to the tracker the user works on today.
-    $smsOnExclusive = $user->can('exclusive_leads.view') && $user->isExclusiveOn(\App\Models\Lead::today());
+    $smsOnExclusive = $user->can('exclusive_leads.view') && request()->routeIs('sms-reminders.*') && \App\Support\SmsSettings::exclusiveCra($user);
     $navGroups = collect([
         'overview' => ['name' => 'Overview', 'icon' => 'overview', 'items' => [
             ['CRA Dashboard', route('cra-dashboard'), request()->routeIs('cra-dashboard'), $user->role?->slug === \App\Models\Role::CRA || $user->can('segmentation.view_all'), 'user'],

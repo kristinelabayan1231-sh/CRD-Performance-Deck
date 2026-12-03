@@ -1188,6 +1188,15 @@ class SmsRemindersTest extends TestCase
         // A supervisor opens her texts from her list; another CRA, view only, doesn't.
         $this->actingAs($this->supervisor())->get(route('exclusive-leads.index', ['cra' => $this->anna->id]))->assertOk()
             ->assertSee(route('sms-reminders.conversations.index', ['cra' => $this->anna->id]), false);
+        // There, her texting pages stay under the Exclusive Lead Tracker (title and sidebar), not the Segmentation Tracker.
+        $active = fn (string $route) => '#href="'.preg_quote(route($route), '#').'"\s+aria-current="page"#';
+        foreach (['sms-reminders.conversations.index', 'sms-reminders.follow-ups.index', 'sms-reminders.index', 'sms-reminders.templates.index'] as $page) {
+            $html = $this->get(route($page, ['cra' => $this->anna->id]))->assertOk()->assertSee('font-semibold">Exclusive Lead Tracker <span', false)->getContent();
+            $this->assertMatchesRegularExpression($active('exclusive-leads.index'), $html);
+            $this->assertDoesNotMatchRegularExpression($active('segmentation.index'), $html);
+        }
+        $html = $this->get(route('sms-reminders.conversations.index'))->assertOk()->assertSee('font-semibold">Segmentation Tracker <span', false)->getContent();
+        $this->assertMatchesRegularExpression($active('segmentation.index'), $html);
         $this->actingAs($this->mika)->get(route('exclusive-leads.index'))->assertOk()->assertSee('View only.')->assertDontSee(route('sms-reminders.templates.index'), false);
     }
 

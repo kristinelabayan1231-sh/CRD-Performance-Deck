@@ -10,7 +10,7 @@
     <div class="space-y-4">
         <header class="flex flex-wrap items-end justify-between gap-4">
             <div>
-                <h1 class="text-xl font-semibold">{{ auth()->user()->isExclusiveOn(\App\Models\Lead::today()) ? 'Exclusive Lead Tracker' : 'Segmentation Tracker' }} <span class="text-sm font-normal text-muted">· SMS Conversations</span></h1>
+                <h1 class="text-xl font-semibold">{{ \App\Support\SmsSettings::exclusiveCra(auth()->user()) ? 'Exclusive Lead Tracker' : 'Segmentation Tracker' }} <span class="text-sm font-normal text-muted">· SMS Conversations</span></h1>
                 <p class="text-sm text-muted">Answer replies, and see the follow-ups still to go and who never responded.</p>
             </div>
         </header>

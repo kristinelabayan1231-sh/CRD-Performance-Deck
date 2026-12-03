@@ -7,6 +7,8 @@ never needs to re-read the whole PDF. Newest first.
 
 <!-- Add one line per user-facing change: `- YYYY-MM-DD · <Module> · <what changed> · shots: <screenshot names>` -->
 
+- 2026-12-03 · Exclusive Lead Tracker · A supervisor opening an exclusive CRA's Conversations, Today's texts or Text settings from her tracker stays under the Exclusive Lead Tracker (title, sidebar, Leads tab), no longer shown as the Segmentation Tracker · shots: none
+
 - 2026-12-02 · Segmentation Tracker + Exclusive Lead Tracker · Clicking Call on your own lead (once the phone is dialling) fills Date of contact with today and Time of contact with the current hour, so the lead counts as Catered, answered or not; a lead called already today keeps its time; a manager calling someone else's lead changes nothing · shots: none
 
 - 2026-12-02 · Exclusive Lead Tracker · Settings: "FSD accounts" are now the Buddy system (Buddy accounts per CRA, one marked Main, star to make another main); new and never-handled leads come only from the CRA's buddy accounts, no random leads; most orders wins, tie = latest CRA, High AOV / VIP unchanged · shots: exclusive-settings

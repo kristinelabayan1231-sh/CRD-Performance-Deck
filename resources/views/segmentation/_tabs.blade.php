@@ -5,8 +5,7 @@
     $tabUser = auth()->user();
     $exclusiveCra ??= null;
     $onSms = request()->routeIs('sms-reminders.*');
-    $pickedCra = $onSms && ctype_digit((string) request('cra')) && $tabUser->can('sms_reminders.view_all') ? \App\Models\User::find((int) request('cra')) : null;
-    $exclusiveOf = $exclusiveCra ?? ($pickedCra?->isExclusiveOn(\App\Models\Lead::today()) ? $pickedCra
+    $exclusiveOf = $exclusiveCra ?? ($onSms ? \App\Support\SmsSettings::exclusiveCra($tabUser)
         : ($tabUser->isExclusiveOn(\App\Models\Lead::today()) && ! request()->routeIs('segmentation.index') ? $tabUser : null));
     $exclusive = $exclusiveOf && $tabUser->can('exclusive_leads.view');
     $smsCra = array_filter(['cra' => $exclusiveCra && ! $exclusiveCra->is($tabUser) ? $exclusiveCra->id : ($onSms ? request('cra') : null)]);

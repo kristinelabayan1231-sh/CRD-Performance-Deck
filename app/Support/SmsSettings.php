@@ -2,6 +2,7 @@
 
 namespace App\Support;
 
+use App\Models\Lead;
 use App\Models\RestockReminder;
 use App\Models\Setting;
 use App\Models\SmsReply;
@@ -25,6 +26,19 @@ class SmsSettings
 
     /** JSON list of {from, until} (HH:MM, Manila). */
     public const WINDOWS = 'sms_reminders.windows';
+
+    /**
+     * The exclusive CRA whose texting pages these are, so they sit under the Exclusive Lead Tracker: the CRA picked in
+     * ?cra= (by someone with sms_reminders.view_all, e.g. opened from that CRA's tracker), else the signed-in user. Null
+     * when that CRA isn't exclusive today (the pages belong to the Segmentation Tracker).
+     */
+    public static function exclusiveCra(User $viewer): ?User
+    {
+        $picked = request('cra');
+        $cra = ctype_digit((string) $picked) && $viewer->can('sms_reminders.view_all') ? (User::find((int) $picked) ?? $viewer) : $viewer;
+
+        return $cra->isExclusiveOn(Lead::today()) ? $cra : null;
+    }
 
     /** Off until a supervisor turns it on. */
     public static function enabled(): bool
