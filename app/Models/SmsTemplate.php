@@ -24,7 +24,7 @@ class SmsTemplate extends Model
     /** Purpose => label. */
     public const PURPOSES = [
         self::REMINDER => 'Restock reminder (sent automatically)',
-        self::FOLLOW_UP => 'Follow-up (follow-up texts and the Text button)',
+        self::FOLLOW_UP => 'Follow-up (sent automatically 7 days later, and in the Text button)',
     ];
 
     protected $attributes = [

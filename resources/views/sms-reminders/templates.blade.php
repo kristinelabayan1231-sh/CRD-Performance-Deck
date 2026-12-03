@@ -17,7 +17,7 @@
         <header class="flex flex-wrap items-end justify-between gap-4">
             <div>
                 <h1 class="text-xl font-semibold">{{ \App\Support\SmsSettings::exclusiveCra(auth()->user()) ? 'Exclusive Lead Tracker' : 'Segmentation Tracker' }} <span class="text-sm font-normal text-muted">· SMS Templates</span></h1>
-                <p class="text-sm text-muted">{{ $isOwn ? 'Your own texts: no one else sees or changes them.' : ($owner ? $owner->displayName()."'s own texts." : 'No CRA yet.') }} Reminders: each customer gets the closest fit (product + customer type, then product, then customer type, then "Any"); your template is used even when the customer's product already ran out. With no template, the built-in default is sent, or the general text from Settings → SMS Reminders when the product already ran out. Follow-ups are only for the Text button.</p>
+                <p class="text-sm text-muted">{{ $isOwn ? 'Your own texts: no one else sees or changes them.' : ($owner ? $owner->displayName()."'s own texts." : 'No CRA yet.') }} Reminders: each customer gets the closest fit (product + customer type, then product, then customer type, then "Any"); your template is used even when the customer's product already ran out. With no template, the built-in default is sent, or the general text from Settings → SMS Reminders when the product already ran out. Follow-ups: each customer's automatic follow-ups use the text for the product of their last order.</p>
             </div>
         </header>
         @include('segmentation._tabs')
@@ -55,6 +55,37 @@
             </section>
         @endif
 
+        @if ($owner)
+            {{-- Follow-up by product: the text each product's customers get in their automatic follow-ups --}}
+            @php($setCount = $followUps->filter(fn ($row) => $row['template'])->count())
+            <section aria-labelledby="follow-up-products-title" class="overflow-hidden rounded-xl border border-line bg-white shadow-sm">
+                <header class="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-canvas/50 px-4 py-3">
+                    <div>
+                        <h2 id="follow-up-products-title" class="text-sm font-semibold">Follow-up text by product</h2>
+                        <p class="text-xs text-muted">A customer's automatic follow-ups use the text for the product of their last order. No text set: the built-in follow-up goes out.</p>
+                    </div>
+                    <span class="text-xs text-muted tabular-nums">{{ $setCount }} of {{ $followUps->count() }} products set</span>
+                </header>
+                <table class="w-full text-sm">
+                    <thead class="text-left text-[0.6875rem] font-semibold tracking-wide text-muted uppercase">
+                        <tr><th scope="col" class="px-4 py-2">Product</th><th scope="col" class="px-4 py-2">Follow-up text</th><th scope="col" class="px-4 py-2"><span class="sr-only">Change</span></th></tr>
+                    </thead>
+                    <tbody class="divide-y divide-line">
+                        @foreach ($followUps as ['product' => $fuProduct, 'template' => $fuTemplate])
+                            <tr>
+                                <td class="px-4 py-2.5 font-semibold whitespace-nowrap">{{ $fuProduct->name }}</td>
+                                <td @class(['px-4 py-2.5', 'text-muted' => ! $fuTemplate])>{{ $fuTemplate ? \Illuminate\Support\Str::limit($fuTemplate->body, 140) : 'Built-in: "'.\Illuminate\Support\Str::limit(config('sms_reminders.follow_up_body'), 70).'"' }}</td>
+                                <td class="px-4 py-2.5 text-right whitespace-nowrap">
+                                    <a href="{{ route('sms-reminders.templates.index', $whose + ($fuTemplate ? ['template' => $fuTemplate->id] : ['new' => 1, 'purpose' => \App\Models\SmsTemplate::FOLLOW_UP, 'product' => $fuProduct->id])) }}#template-form"
+                                       class="inline-flex h-8 items-center rounded-full border border-line bg-white px-3.5 text-xs font-semibold text-ink hover:border-ink">{{ $fuTemplate ? 'Edit' : 'Set text' }}</a>
+                                </td>
+                            </tr>
+                        @endforeach
+                    </tbody>
+                </table>
+            </section>
+        @endif
+
         <div class="flex flex-col gap-4 lg:flex-row lg:items-start">
             <section aria-label="Templates" class="overflow-hidden rounded-xl border border-line bg-white shadow-sm lg:w-80 lg:shrink-0">
                 <div class="border-b border-line p-3">
@@ -86,17 +117,17 @@
 
                 <label class="flex flex-col gap-1.5 text-sm font-semibold">
                     Template name
-                    <input type="text" name="name" required maxlength="100" value="{{ old('name', $template?->name) }}" placeholder="e.g. Clear Sight · Repeat" class="{{ $control }} font-normal">
+                    <input type="text" name="name" required maxlength="100" value="{{ old('name', $template?->name ?? ($preset['product'] && $preset['purpose'] === \App\Models\SmsTemplate::FOLLOW_UP ? $preset['product']->name.' · follow-up' : null)) }}" placeholder="e.g. Clear Sight · Repeat" class="{{ $control }} font-normal">
                 </label>
 
                 <label class="flex flex-col gap-1.5 text-sm font-semibold">
                     Used for
                     <select name="purpose" class="{{ $control }} font-normal">
                         @foreach (\App\Models\SmsTemplate::PURPOSES as $value => $purposeLabel)
-                            <option value="{{ $value }}" @selected(old('purpose', $template?->purpose ?? \App\Models\SmsTemplate::REMINDER) === $value)>{{ $purposeLabel }}</option>
+                            <option value="{{ $value }}" @selected(old('purpose', $template?->purpose ?? $preset['purpose'] ?? \App\Models\SmsTemplate::REMINDER) === $value)>{{ $purposeLabel }}</option>
                         @endforeach
                     </select>
-                    <span class="text-xs font-normal text-muted">Every active template can be picked from the Text button's dropdown. Only reminder templates are sent automatically.</span>
+                    <span class="text-xs font-normal text-muted">Reminders go out on the customer's reminder day; follow-ups 7 days after each text, for the product of their last order. Every active template can also be picked from the Text button's dropdown.</span>
                 </label>
 
                 <div class="grid gap-3 sm:grid-cols-2">
@@ -105,7 +136,7 @@
                         <select name="product_id" class="{{ $control }} font-normal" data-preview-product>
                             <option value="">Any product</option>
                             @foreach ($products as $product)
-                                <option value="{{ $product->id }}" @selected((int) old('product_id', $template?->product_id) === $product->id)>{{ $product->name }}</option>
+                                <option value="{{ $product->id }}" @selected((int) old('product_id', $template?->product_id ?? $preset['product']?->id) === $product->id)>{{ $product->name }}</option>
                             @endforeach
                         </select>
                     </label>
@@ -130,7 +161,7 @@
                         @endforeach
                     </div>
                     <textarea id="body" name="body" rows="5" required maxlength="480"
-                              class="w-full rounded-lg border border-line bg-white px-3 py-2.5 text-sm leading-relaxed focus:border-brand-500 focus:ring-2 focus:ring-brand-200 focus:outline-none">{{ old('body', $template?->body ?? config('sms_reminders.default_body')) }}</textarea>
+                              class="w-full rounded-lg border border-line bg-white px-3 py-2.5 text-sm leading-relaxed focus:border-brand-500 focus:ring-2 focus:ring-brand-200 focus:outline-none">{{ old('body', $template?->body ?? config($preset['purpose'] === \App\Models\SmsTemplate::FOLLOW_UP ? 'sms_reminders.follow_up_body' : 'sms_reminders.default_body')) }}</textarea>
                     <p class="text-xs text-muted">"{{ config('sms_reminders.opt_out_line') }}" is added to the end when the message doesn't mention STOP.</p>
                     <p id="char-count" class="text-sm font-semibold" aria-live="polite"></p>
                 </div>
