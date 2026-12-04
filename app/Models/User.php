@@ -15,7 +15,7 @@ use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Illuminate\Support\Str;
 
-#[Fillable(['name', 'display_name', 'sms_name', 'cra_order', 'pancake_name', 'exclusive_from', 'exclusive_until', 'exclusive_tag_id', 'exclusive_tag_name', 'daily_sales_goal', 'show_product_qty', 'email', 'password', 'google_id', 'avatar', 'role_id', 'is_active', 'deactivated_at', 'granted_by', 'last_login_at'])]
+#[Fillable(['name', 'display_name', 'sms_name', 'cra_order', 'pancake_name', 'exclusive_from', 'exclusive_until', 'exclusive_tag_id', 'exclusive_tag_name', 'daily_sales_goal', 'show_product_qty', 'email', 'password', 'google_id', 'avatar', 'role_id', 'is_active', 'deactivated_at', 'granted_by', 'last_login_at', 'sms_ai_enabled', 'shift_start', 'shift_end'])]
 #[Hidden(['password', 'remember_token', 'recording_token', 'call_webhook_url'])]
 class User extends Authenticatable
 {
@@ -40,6 +40,7 @@ class User extends Authenticatable
             'is_active' => 'boolean',
             'deactivated_at' => 'datetime',
             'show_product_qty' => 'boolean',
+            'sms_ai_enabled' => 'boolean',
             'sms_auto_send' => 'boolean',
             'sms_schedule' => 'array',
             'sms_confirmed_at' => 'datetime',

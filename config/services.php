@@ -41,6 +41,11 @@ return [
         'product_photos_folder' => env('PRODUCT_PHOTOS_FOLDER_ID', '1HwPfaK0M35IgT0qVV18hYTqKz0QmVjmg'),
     ],
 
+    // Claude, for the AI follow-up agent (config/sms_ai.php). No key: the agent stays off and replies go by the rules.
+    'anthropic' => [
+        'key' => env('ANTHROPIC_API_KEY'),
+    ],
+
     'shecom' => [
         'url' => env('SHECOM_API_URL', 'https://gm-shecom.up.railway.app/api'),
         'key' => env('SHECOM_API_KEY'),

@@ -3,9 +3,11 @@
 namespace App\Http\Controllers;
 
 use App\Models\Product;
+use App\Models\SmsPromo;
 use App\Models\SmsTemplate;
 use App\Models\User;
 use App\Services\LeadGenerator;
+use App\Services\SmsPromos;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
@@ -20,9 +22,9 @@ class SmsTemplateController extends Controller
 {
     public function index(Request $request): View
     {
-        $owner = $this->owner($request);
+        $owner = self::owner($request);
         $templates = SmsTemplate::with('product')->where('user_id', $owner?->id)->orderByDesc('is_active')->orderBy('name')->get();
-        $products = Product::where('is_tsd', false)->orderBy('name')->get(['id', 'name']);
+        $products = Product::where('is_tsd', false)->orderBy('name')->get(['id', 'name', 'ai_notes']);
         $preset = $request->validate([
             'purpose' => ['nullable', Rule::in(array_keys(SmsTemplate::PURPOSES))],
             'product' => ['nullable', 'integer'],
@@ -36,6 +38,9 @@ class SmsTemplateController extends Controller
             'selected' => $request->query('new') ? null : ($templates->firstWhere('id', (int) $request->query('template')) ?? $templates->first()),
             'products' => $products,
             'followUps' => self::followUpsByProduct($templates, $products),
+            // Promos by product (SmsPromoController) and the promo message the AI agent sends
+            'promos' => SmsPromo::where('user_id', $owner?->id)->orderBy('price')->orderBy('id')->get()->groupBy('product_id'),
+            'promoBody' => $owner ? SmsPromos::bodyFor($owner) : (string) config('sms_reminders.promo_body'),
             // "Set text" on a product: a new follow-up for it, filled in
             'preset' => ['purpose' => $preset['purpose'] ?? null, 'product' => $products->firstWhere('id', (int) ($preset['product'] ?? 0))],
         ]);
@@ -43,11 +48,11 @@ class SmsTemplateController extends Controller
 
     public function store(Request $request): RedirectResponse
     {
-        $owner = $this->owner($request);
+        $owner = self::owner($request);
         abort_unless($owner, 404);
         $template = SmsTemplate::create([...$this->validated($request), 'user_id' => $owner->id, 'updated_by' => $request->user()->id]);
 
-        return redirect()->route('sms-reminders.templates.index', $this->query($request, $owner, ['template' => $template->id]))->with('status', "Template \"{$template->name}\" added.");
+        return redirect()->route('sms-reminders.templates.index', self::query($request, $owner, ['template' => $template->id]))->with('status', "Template \"{$template->name}\" added.");
     }
 
     public function update(Request $request, SmsTemplate $smsTemplate): RedirectResponse
@@ -55,7 +60,7 @@ class SmsTemplateController extends Controller
         $this->authorizeOwner($request->user(), $smsTemplate);
         $smsTemplate->update([...$this->validated($request), 'updated_by' => $request->user()->id]);
 
-        return redirect()->route('sms-reminders.templates.index', $this->query($request, $smsTemplate->owner, ['template' => $smsTemplate->id]))->with('status', "Template \"{$smsTemplate->name}\" saved.");
+        return redirect()->route('sms-reminders.templates.index', self::query($request, $smsTemplate->owner, ['template' => $smsTemplate->id]))->with('status', "Template \"{$smsTemplate->name}\" saved.");
     }
 
     public function destroy(Request $request, SmsTemplate $smsTemplate): RedirectResponse
@@ -63,7 +68,7 @@ class SmsTemplateController extends Controller
         $this->authorizeOwner($request->user(), $smsTemplate);
         $smsTemplate->delete();
 
-        return redirect()->route('sms-reminders.templates.index', $this->query($request, $smsTemplate->owner))->with('status', "Template \"{$smsTemplate->name}\" deleted.");
+        return redirect()->route('sms-reminders.templates.index', self::query($request, $smsTemplate->owner))->with('status', "Template \"{$smsTemplate->name}\" deleted.");
     }
 
     /**
@@ -71,19 +76,19 @@ class SmsTemplateController extends Controller
      */
     public function name(Request $request): RedirectResponse
     {
-        $owner = $this->owner($request);
+        $owner = self::owner($request);
         abort_unless($owner, 404);
         $data = $request->validate(['sms_name' => ['nullable', 'string', 'max:60']], [], ['sms_name' => 'name in texts']);
         $owner->update(['sms_name' => trim((string) ($data['sms_name'] ?? '')) ?: null]);
 
-        return redirect()->route('sms-reminders.templates.index', $this->query($request, $owner))->with('status', "Texts now say \"{$owner->smsName()}\".");
+        return redirect()->route('sms-reminders.templates.index', self::query($request, $owner))->with('status', "Texts now say \"{$owner->smsName()}\".");
     }
 
     /**
      * Whose templates: your own; someone who can see every CRA's texts picks the CRA (?cra=), else the first CRA when
      * they aren't one themselves.
      */
-    private function owner(Request $request): ?User
+    public static function owner(Request $request): ?User
     {
         $user = $request->user();
 
@@ -126,7 +131,7 @@ class SmsTemplateController extends Controller
         ]);
     }
 
-    private function query(Request $request, ?User $owner, array $extra = []): array
+    public static function query(Request $request, ?User $owner, array $extra = []): array
     {
         // Shown inside the Exclusive Lead Tracker's Settings (embed): stay there after saving.
         return ($owner && ! $owner->is($request->user()) ? ['cra' => $owner->id] : []) + $extra + ($request->boolean('embed') ? ['embed' => 1] : []);

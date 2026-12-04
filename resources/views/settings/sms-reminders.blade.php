@@ -8,6 +8,45 @@
         <div role="status" class="mb-4 rounded-lg border border-teal/50 bg-teal/10 px-4 py-3 text-sm text-teal-700">{{ session('status') }}</div>
     @endif
 
+    {{-- The AI follow-up agent: which trackers it works on, what it answers on its own, the monthly spend limit --}}
+    <form method="POST" action="{{ route('settings.sms-reminders.ai') }}" class="mb-4 space-y-4 rounded-xl bg-white p-4 shadow-sm">
+        @csrf @method('PUT')
+        <div>
+            <h2 class="text-base font-semibold">AI follow-up agent</h2>
+            <p class="text-sm text-muted">For each CRA turned on (on her SMS Schedule), the AI sends her product follow-ups during her shift and answers replies {{ \App\Support\SmsAiSettings::timeLabel(config('sms_ai.reply_from')) }}–{{ \App\Support\SmsAiSettings::timeLabel(config('sms_ai.reply_until')) }}, signed with her name in texts, and sorts each customer. Where it's on, it replaces Send automatically and the sending windows for that tracker. On now for: {{ $ai['cras']->isEmpty() ? 'no CRA yet' : $ai['cras']->join(', ') }}.</p>
+            @unless ($ai['hasKey'])
+                <p class="mt-2 text-sm font-semibold">No Claude API key yet: set ANTHROPIC_API_KEY on the server. Until then the agent stays off and replies go by the rules.</p>
+            @endunless
+        </div>
+        <div class="grid gap-2 sm:grid-cols-2">
+            @foreach (['exclusive' => ['Exclusive Lead Tracker', 'All CRAs are here now.'], 'segmentation' => ['Segmentation Tracker', 'Off by default: no CRA is on Segmentation now. Its texts keep the schedule.']] as $tracker => [$name, $hint])
+                <label @class(['flex items-start gap-3 rounded-xl border p-3 text-sm', 'border-brand-400 bg-brand-50' => $ai[$tracker], 'border-line' => ! $ai[$tracker]])>
+                    <input type="hidden" name="{{ $tracker }}" value="0">
+                    <input type="checkbox" name="{{ $tracker }}" value="1" @checked($ai[$tracker]) class="mt-0.5 size-4.5 rounded accent-brand-600">
+                    <span><span class="font-semibold">{{ $name }}</span><span class="block text-xs text-muted">{{ $hint }}</span></span>
+                </label>
+            @endforeach
+        </div>
+        <fieldset class="grid gap-1.5">
+            <legend class="mb-1 text-sm font-semibold">What the AI answers on its own</legend>
+            @foreach (\App\Support\SmsAiSettings::AUTO as $key => $label)
+                <label class="flex items-center gap-2.5 text-sm">
+                    <input type="checkbox" name="auto[]" value="{{ $key }}" @checked(in_array($key, $ai['auto'], true)) class="size-4.5 rounded accent-brand-600">
+                    {{ $label }}
+                </label>
+            @endforeach
+            <p class="text-xs text-muted">Always the CRA's: prices, discounts and promos, complaints, refunds and missing orders (the AI only says she'll call). A reply left off here waits for the CRA unanswered.</p>
+        </fieldset>
+        <div class="flex flex-wrap items-end gap-4">
+            <label class="flex flex-col gap-1.5 text-sm font-semibold">
+                Monthly AI spend limit (USD)
+                <input type="number" name="monthly_limit_usd" value="{{ $ai['limit'] }}" min="0" max="1000" step="1" required class="{{ $control }} w-36 font-normal">
+            </label>
+            <p class="pb-2.5 text-sm text-muted">This month: <span class="font-semibold text-ink">${{ number_format($ai['spent'], 2) }}</span> · model {{ $ai['model'] }} · at the limit the AI stops until next month and replies go by the rules.</p>
+            <button type="submit" class="h-10 rounded-lg bg-brand-600 px-5 text-sm font-semibold text-white hover:bg-brand-700">Save</button>
+        </div>
+    </form>
+
     <form method="POST" action="{{ route('settings.sms-reminders.update') }}" class="mb-4 space-y-4 rounded-xl bg-white p-4 shadow-sm">
         @csrf @method('PUT')
         <div>

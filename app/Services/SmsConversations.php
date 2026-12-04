@@ -279,11 +279,17 @@ class SmsConversations
 
         SmsMessage::with('sender')->whereIn('restock_reminder_id', $texts->modelKeys())->get()
             ->each(fn (SmsMessage $message) => $items->push(['type' => 'out', 'body' => $message->body, 'at' => CarbonImmutable::parse($message->sent_at),
-                'meta' => 'Typed by '.($message->sender?->displayName() ?? 'a CRA').' · '.$message->sent_at->timezone($tz)->format('g:i A')]));
+                'ai' => $message->is_ai,
+                'meta' => ($message->is_ai ? 'AI agent' : 'Typed by '.($message->sender?->displayName() ?? 'a CRA')).' · '.$message->sent_at->timezone($tz)->format('g:i A')]));
         $replies = SmsReply::where('phone_key', $phoneKey)->orderBy('received_at')->get();
         $replies->each(function (SmsReply $reply) use ($items, $tz) {
             $items->push(['type' => 'in', 'body' => $reply->body, 'at' => CarbonImmutable::parse($reply->received_at),
                 'meta' => $reply->received_at->timezone($tz)->format('g:i A')]);
+            // What the AI made of it (SmsAiAgent): "AI sorted: Ready to order · 2 box CanPro".
+            if ($reply->ai_category) {
+                $items->push(['type' => 'event', 'ai' => true, 'body' => 'AI sorted: '.(SmsAiAgent::labels()[$reply->ai_category] ?? $reply->ai_category)
+                    .($reply->ai_summary ? ' · '.$reply->ai_summary : ''), 'at' => CarbonImmutable::parse($reply->received_at)->addSeconds(2), 'meta' => '']);
+            }
             // What the app read in it and did: "Read as Still has stock · Next follow-up moved to Dec 16".
             if ($reply->action) {
                 $items->push(['type' => 'event', 'body' => 'Read as '.$reply->kindLabel().' · '.$reply->action,

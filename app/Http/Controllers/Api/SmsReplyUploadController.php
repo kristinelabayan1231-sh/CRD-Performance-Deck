@@ -10,6 +10,7 @@ use App\Models\SmsReply;
 use App\Models\User;
 use App\Services\LeadGenerator;
 use App\Services\RestockReminders;
+use App\Services\SmsAiAgent;
 use App\Services\SmsReplyFollowUps;
 use App\Services\SmsSender;
 use App\Support\SmsReplyReader;
@@ -23,11 +24,12 @@ use Illuminate\Http\Request;
  * numbers with no restock text are ignored, so personal texts never reach the app. STOP puts the number on the
  * do-not-text list, takes it off any text still to go, and gets one confirmation. Other replies are read
  * (SmsReplyReader) and change the customer's automatic follow-ups (SmsReplyFollowUps): already ordered or not
- * interested stops them, still has stock or later moves the next one.
+ * interested stops them, still has stock or later moves the next one. When the CRA's AI follow-up agent is on
+ * (SmsAiAgent), Claude reads and answers the reply instead, right after this response; if it can't, the rules apply.
  */
 class SmsReplyUploadController extends Controller
 {
-    public function __invoke(Request $request, SmsSender $sender, RestockReminders $reminders, SmsReplyFollowUps $followUps): JsonResponse
+    public function __invoke(Request $request, SmsSender $sender, RestockReminders $reminders, SmsReplyFollowUps $followUps, SmsAiAgent $agent): JsonResponse
     {
         $phoneOwner = User::findByRecordingToken($request->bearerToken());
 
@@ -72,7 +74,12 @@ class SmsReplyUploadController extends Controller
             'follow_up_on' => $followUpOn?->toDateString(),
             'received_at' => now(),
         ]);
-        $followUps->apply($reply);
+        if ($agent->handles($reply)) {
+            $replyId = $reply->id;
+            dispatch(fn () => app(SmsAiAgent::class)->answer(SmsReply::findOrFail($replyId)))->afterResponse();
+        } else {
+            $followUps->apply($reply);
+        }
 
         if ($kind === SmsReply::STOP && ! DoNotText::has($phoneKey)) {
             DoNotText::create(['phone_key' => $phoneKey, 'reason' => 'Replied '.strtoupper(trim($data['message']))]);

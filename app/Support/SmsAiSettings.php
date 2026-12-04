@@ -1,0 +1,145 @@
+<?php
+
+namespace App\Support;
+
+use App\Models\Lead;
+use App\Models\Setting;
+use App\Models\SmsAiCall;
+use App\Models\User;
+use Carbon\CarbonImmutable;
+
+/**
+ * The AI follow-up agent's switches. Website-wide (Settings → SMS Reminders): which trackers it works on (Exclusive on,
+ * Segmentation off by default), the monthly spend limit and what it may answer on its own. Each CRA's own: her switch
+ * and shift (her AI agent tab). Follow-ups go out during her shift; replies are answered 6 AM–10 PM every day.
+ */
+class SmsAiSettings
+{
+    public const EXCLUSIVE = 'exclusive';
+
+    public const SEGMENTATION = 'segmentation';
+
+    /** What the AI may answer on its own; the ones left off go to the CRA (no answer from the AI). */
+    public const AUTO = [
+        'ready_to_order' => 'Ready to order: confirm product and quantity, tell them the CRA will call, alert the CRA',
+        'question' => 'Questions: how to take it, ingredients, delivery (from the product notes)',
+        'later' => 'Later / still has stock: say thanks, move the next follow-up to their date',
+        'opt_out' => 'Opt out / wrong number: confirm once, stop for good',
+        'unclear' => 'Unclear: ask once what they mean, then the CRA',
+    ];
+
+    private const TRACKER_KEY = 'sms_ai.tracker.';
+
+    private const LIMIT_KEY = 'sms_ai.monthly_limit_usd';
+
+    private const AUTO_KEY = 'sms_ai.auto';
+
+    /** Whether a Claude API key is set: without one the agent never runs. */
+    public static function hasKey(): bool
+    {
+        return (string) config('services.anthropic.key') !== '';
+    }
+
+    public static function trackerOn(string $tracker): bool
+    {
+        $saved = Setting::value(self::TRACKER_KEY.$tracker);
+
+        return $saved === null ? (bool) (config('sms_ai.trackers')[$tracker] ?? false) : $saved === '1';
+    }
+
+    public static function setTracker(string $tracker, bool $on, ?User $by = null): void
+    {
+        Setting::put(self::TRACKER_KEY.$tracker, $on ? '1' : '0', $by);
+    }
+
+    public static function monthlyLimit(): float
+    {
+        return (float) (Setting::value(self::LIMIT_KEY) ?? config('sms_ai.monthly_limit_usd'));
+    }
+
+    public static function setMonthlyLimit(float $dollars, ?User $by = null): void
+    {
+        Setting::put(self::LIMIT_KEY, (string) $dollars, $by);
+    }
+
+    public static function underLimit(): bool
+    {
+        return SmsAiCall::spentThisMonth() < self::monthlyLimit();
+    }
+
+    /**
+     * @return list<string> keys of AUTO the AI answers on its own
+     */
+    public static function auto(): array
+    {
+        $saved = json_decode((string) Setting::value(self::AUTO_KEY), true);
+
+        return is_array($saved) ? array_values(array_intersect(array_keys(self::AUTO), $saved)) : array_keys(self::AUTO);
+    }
+
+    /**
+     * @param  list<string>  $keys
+     */
+    public static function setAuto(array $keys, ?User $by = null): void
+    {
+        Setting::put(self::AUTO_KEY, json_encode(array_values(array_intersect(array_keys(self::AUTO), $keys))), $by);
+    }
+
+    /**
+     * Which tracker the CRA works on today.
+     */
+    public static function trackerOf(User $cra): string
+    {
+        return $cra->isExclusiveOn(Lead::today()) ? self::EXCLUSIVE : self::SEGMENTATION;
+    }
+
+    /**
+     * Whether the agent works for this CRA now: her switch is on, her tracker's switch is on and a key is set.
+     */
+    public static function worksFor(?User $cra): bool
+    {
+        return $cra !== null && $cra->is_active && $cra->sms_ai_enabled && self::hasKey() && self::trackerOn(self::trackerOf($cra));
+    }
+
+    /**
+     * Her shift (HH:MM, Manila): her own, else the default one.
+     *
+     * @return array{from: string, until: string}
+     */
+    public static function shiftOf(User $cra): array
+    {
+        [$from, $until] = config('sms_ai.default_shift');
+
+        return ['from' => $cra->shift_start ?: $from, 'until' => $cra->shift_end ?: $until];
+    }
+
+    /**
+     * Her shift as the window follow-ups go out in today, or null when it isn't on now (outside it, or her day off).
+     *
+     * @return array{from: string, until: string}|null
+     */
+    public static function sendingWindow(User $cra, CarbonImmutable $now): ?array
+    {
+        $shift = self::shiftOf($cra);
+        $time = $now->format('H:i');
+
+        if ($time < $shift['from'] || $time >= $shift['until'] || DutyGoals::isDayOff($cra, $now->startOfDay())) {
+            return null;
+        }
+
+        return $shift;
+    }
+
+    /** Whether replies are answered now (6 AM–10 PM, Manila). */
+    public static function answersNow(?CarbonImmutable $now = null): bool
+    {
+        $time = ($now ?? SmsSettings::now())->format('H:i');
+
+        return $time >= config('sms_ai.reply_from') && $time < config('sms_ai.reply_until');
+    }
+
+    public static function timeLabel(string $time): string
+    {
+        return CarbonImmutable::createFromFormat('H:i', $time)->format('g:i A');
+    }
+}

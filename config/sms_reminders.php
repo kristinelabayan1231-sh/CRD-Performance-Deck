@@ -56,6 +56,10 @@ return [
         '{cra_name}' => 'Your name in texts (set it above)',
     ],
 
+    // The promo message the AI follow-up agent sends when a customer says yes (a CRA's own text replaces it on SMS
+    // Templates); {promos} becomes her numbered promos in effect for the customer's product.
+    'promo_body' => "Hi {first_name}! Salamat po sa reply. Promo po namin ngayon sa {product}:\n{promos}\nReply lang po ng number ng gusto ninyo. - {cra_name}",
+
     // Used when no template fits.
     'default_body' => 'Hi {first_name}! Malapit na maubos ang {product} mo (~{run_out_date}). Reply YES para ma-reserve ang restock mo, o tatawagan ka ni {cra_name}.',
 
