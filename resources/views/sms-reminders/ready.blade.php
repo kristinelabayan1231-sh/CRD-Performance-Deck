@@ -38,10 +38,10 @@
                 @else
                     <ul class="max-h-[40rem] divide-y divide-line overflow-y-auto">
                         @foreach ($threads as $row)
-                            <li>
+                            <li @class(['flex items-center', 'bg-[#fffbea]' => $row['phone_key'] === $phone])>
                                 <a href="{{ route('sms-reminders.ready.index', $query(['phone' => $row['phone_key'], 'page' => $threads->currentPage() > 1 ? $threads->currentPage() : null])) }}"
                                    @if ($row['phone_key'] === $phone) aria-current="true" @endif
-                                   @class(['flex gap-2.5 px-3.5 py-3 hover:bg-brand-50/60', 'bg-[#fffbea]' => $row['phone_key'] === $phone])>
+                                   class="flex min-w-0 flex-1 gap-2.5 px-3.5 py-3 hover:bg-brand-50/60">
                                     <span class="grid size-8.5 shrink-0 place-items-center rounded-full border border-brand-500 bg-white text-[0.6875rem] font-bold">{{ \Illuminate\Support\Str::of($row['name'] ?: '?')->explode(' ')->take(2)->map(fn ($part) => mb_substr($part, 0, 1))->join('') }}</span>
                                     <span class="grid min-w-0 flex-1 gap-0.5">
                                         <span class="flex justify-between gap-2"><strong class="truncate text-sm">{{ $row['name'] ?: $row['number'] }}</strong>
@@ -50,6 +50,10 @@
                                         <span class="text-[0.6875rem] text-muted">{{ $row['products'] }}@if (isset($drafts[$row['phone_key']])) · <strong class="text-brand-700">order draft saved</strong>@endif</span>
                                     </span>
                                 </a>
+                                {{-- Call: their number goes to the CRA's phone, which dials it --}}
+                                @if ($canDial)
+                                    @include('sms-reminders._call-button', ['callUrl' => route('sms-reminders.conversations.call', $row['phone_key']), 'customer' => $row['name'], 'class' => 'mr-3 shrink-0'])
+                                @endif
                             </li>
                         @endforeach
                     </ul>
@@ -74,6 +78,9 @@
                                 <h2 class="truncate text-[1.0625rem] font-extrabold">{{ $latest->customer_name ?: 'Customer' }}</h2>
                                 <p class="text-xs text-[#3d3418]">{{ \App\Models\CallRecording::dialNumber($latest->phone_number) }} · CRA {{ $latest->cra?->displayName() ?? 'none' }}</p>
                             </div>
+                            @if ($canDial)
+                                @include('sms-reminders._call-button', ['callUrl' => route('sms-reminders.conversations.call', $phone), 'customer' => $latest->customer_name, 'onGold' => true, 'class' => 'shrink-0'])
+                            @endif
                             <a href="{{ route('sms-reminders.ready.index', $query(['phone' => $phone])) }}" aria-label="Close" class="grid size-8.5 place-items-center rounded-full bg-white/55 text-sm">✕</a>
                         </header>
                         @if ($formError)

@@ -18,11 +18,7 @@
             </div>
             <div class="flex flex-wrap items-center gap-2">
                 @if ($canDial)
-                    <button type="button" data-call-url="{{ route('sms-reminders.conversations.call', $phone) }}" aria-label="Call {{ $latest->customer_name ?: 'customer' }} from your phone"
-                            class="flex h-9 items-center gap-1.5 rounded-lg bg-teal/15 px-3 text-xs font-semibold text-teal-700 select-none hover:bg-teal/25 disabled:opacity-60">
-                        <svg class="size-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/></svg>
-                        <span data-call-label>Call</span>
-                    </button>
+                    @include('sms-reminders._call-button', ['callUrl' => route('sms-reminders.conversations.call', $phone), 'customer' => $latest->customer_name])
                 @endif
                 {{-- Ready to order: the order, filled in from their last Pancake order --}}
                 @isset($createOrderUrl)

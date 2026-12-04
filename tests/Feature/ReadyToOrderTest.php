@@ -123,6 +123,24 @@ class ReadyToOrderTest extends TestCase
             ->assertViewHas('threads', fn ($threads) => $threads->pluck('phone_key')->all() === ['9170000102']);
     }
 
+    public function test_a_cra_with_a_linked_phone_can_call_each_customer_and_from_the_order(): void
+    {
+        $first = $this->saidYes('09170000102');
+        $second = $this->saidYes('09170000104');
+        $callUrl = fn (string $key) => 'data-call-url="'.route('sms-reminders.conversations.call', $key).'"';
+
+        $this->actingAs($this->regina)->get(route('sms-reminders.ready.index'))->assertOk()
+            ->assertDontSee('data-call-url', false);
+
+        $this->regina->forceFill(['call_webhook_url' => 'https://trigger.macrodroid.com/device-1/call'])->save();
+        $this->get(route('sms-reminders.ready.index', ['phone' => $first]))->assertOk()
+            ->assertSee($callUrl($first), false)
+            ->assertSee($callUrl($second), false);
+        $this->get(route('sms-reminders.ready.index', ['phone' => $second, 'order' => 1]))->assertOk()
+            ->assertSee('Call Benjamin Tolentino from your phone', false)
+            ->assertSee($callUrl($second), false);
+    }
+
     public function test_create_order_opens_filled_in_from_their_last_pancake_order(): void
     {
         $key = $this->saidYes('09170000102');
