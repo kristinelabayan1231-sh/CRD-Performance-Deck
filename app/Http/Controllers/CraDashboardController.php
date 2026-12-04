@@ -10,6 +10,7 @@ use App\Models\Lead;
 use App\Models\PancakeOrder;
 use App\Models\Role;
 use App\Models\User;
+use App\Services\BuyerTypes;
 use App\Services\CustomerReassignment;
 use App\Services\DailyIncomeStatement;
 use App\Services\ExclusiveLeads;
@@ -124,6 +125,7 @@ class CraDashboardController extends Controller
             'netIncome' => $netIncome,
             'highValue' => $highValueCounts,
             'customers' => $customers,
+            'buyerTypes' => rescue(fn () => app(BuyerTypes::class)->forNumbers($customers->getCollection()->pluck('phone_key')->map(fn ($key) => (string) $key)->all()), []),
             'craNames' => $cras->mapWithKeys(fn (User $other) => [$other->id => $other->displayName()]),
             'atRisk' => $reassignment->atRiskFor($cra),
             'afterDays' => CustomerReassignment::afterDays(),

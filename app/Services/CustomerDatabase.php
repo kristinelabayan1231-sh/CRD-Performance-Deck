@@ -174,7 +174,7 @@ class CustomerDatabase
      * One page of customers, kept for CACHE_MINUTES. The total comes from the tile counts
      * already worked out, which saves a second pass over every delivery.
      *
-     * @param  array{from?: ?CarbonImmutable, to?: ?CarbonImmutable, search?: ?string, segment?: ?string, sort?: ?string}  $filters
+     * @param  array{from?: ?CarbonImmutable, to?: ?CarbonImmutable, search?: ?string, segment?: ?string, sort?: ?string, buyer?: ?string}  $filters
      * @param  array{all: int, crd: int, retained: int, repeat: int}  $counts
      */
     public function cachedList(array $filters, array $counts, int $perPage = 25): LengthAwarePaginator
@@ -188,9 +188,12 @@ class CustomerDatabase
             'possible_match' => $this->possibleMatchCount($filters),
             default => $counts['all'],
         };
+        if (filled($filters['buyer'] ?? null)) {
+            $total = $this->buyerTypeCount($filters);
+        }
 
         // Kept as plain arrays: the cache doesn't unserialize objects.
-        $key = [($filters['from'] ?? null)?->toDateString(), ($filters['to'] ?? null)?->toDateString(), $filters['search'] ?? null, $filters['segment'] ?? null, $filters['sort'] ?? null, $perPage, $page];
+        $key = [($filters['from'] ?? null)?->toDateString(), ($filters['to'] ?? null)?->toDateString(), $filters['search'] ?? null, $filters['segment'] ?? null, $filters['sort'] ?? null, $perPage, $page, $filters['buyer'] ?? null];
         $rows = collect(self::remember(self::cacheKey('list', $key),
             fn () => $this->withNumbers($this->listQuery($filters)->forPage($page, $perPage)->get()->map(fn (object $row) => (array) $row))->all()))
             ->map(fn (array $row) => (object) $row);
@@ -226,6 +229,36 @@ class CustomerDatabase
         };
 
         return $query->orderBy('phone_key');
+    }
+
+    /**
+     * How many customers the list shows with a Buyer type picked (and the same period, search and Show); kept for CACHE_MINUTES.
+     *
+     * @param  array{from?: ?CarbonImmutable, to?: ?CarbonImmutable, search?: ?string, segment?: ?string, buyer?: ?string}  $filters
+     */
+    private function buyerTypeCount(array $filters): int
+    {
+        $dates = fn (?CarbonImmutable $day) => $day?->toDateString();
+
+        return self::remember(self::cacheKey('buyer_type_count', [$dates($filters['from'] ?? null), $dates($filters['to'] ?? null), $filters['search'] ?? null, $filters['segment'] ?? null, $filters['buyer']]),
+            fn () => DB::query()->fromSub($this->listQuery([...$filters, 'sort' => 'name']), 'customers')->count());
+    }
+
+    /**
+     * Narrow the customers to resellers, personal-use buyers, or those not tagged either way yet (BuyerTypes),
+     * by every number of theirs so merged customers stay whole.
+     */
+    private function onlyBuyerType(Builder $query, string $buyer): Builder
+    {
+        $types = app(BuyerTypes::class);
+
+        if ($buyer === 'none') {
+            $tagged = [...$types->numbersOf(BuyerTypes::RESELLER), ...$types->numbersOf(BuyerTypes::PERSONAL)];
+
+            return $tagged === [] ? $query : $query->whereNotIn('lo.phone_key', $tagged);
+        }
+
+        return $query->whereIn('lo.phone_key', $types->numbersOf($buyer));
     }
 
     /**
@@ -822,7 +855,7 @@ class CustomerDatabase
      * One row per contact number with the period and search applied (they pick customers;
      * the totals still cover every delivered order).
      *
-     * @param  array{from?: ?CarbonImmutable, to?: ?CarbonImmutable, search?: ?string}  $filters
+     * @param  array{from?: ?CarbonImmutable, to?: ?CarbonImmutable, search?: ?string, buyer?: ?string}  $filters
      */
     private function grouped(array $filters): Builder
     {
@@ -846,6 +879,7 @@ class CustomerDatabase
 
                 $q->where(fn (Builder $q) => $q->whereIn('lo.phone_key', $numbers)->when($linked, fn (Builder $q) => $q->orWhereIn('lo.phone_key', $linked)));
             })
+            ->when($filters['buyer'] ?? null, fn (Builder $q, string $buyer) => $this->onlyBuyerType($q, $buyer))
             ->groupBy(DB::raw(self::CUSTOMER_KEY))
             ->selectRaw(self::CUSTOMER_KEY.' as phone_key')
             ->selectRaw('max(lo.customer_name) as customer_name')

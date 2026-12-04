@@ -12,7 +12,6 @@
     $perOrder = $filters['view'] === 'orders';
     $showRemarks = $filters['list'] !== 'high_aov';
     $contacts = config('customers.points_of_contact');
-    $buyerTypes = config('customers.buyer_types');
     $money = fn (?float $value) => $value === null ? '—' : '₱'.number_format($value, 2);
     $privacy = app(\App\Support\CustomerPrivacy::class);
 @endphp
@@ -195,18 +194,11 @@
                                     </td>
                                     <td class="px-3 py-2.5 text-right tabular-nums">{{ $money($row['aov']) }}</td>
                                     <td class="px-3 py-2.5">
-                                        @if ($canEdit)
-                                            <form method="POST" action="{{ $action }}" data-autosave>
-                                                @csrf @method('PATCH')
-                                                <select name="buyer_type" aria-label="PU/Reseller for {{ $shownName }}" class="{{ $cell }}">
-                                                    <option value="">—</option>
-                                                    @foreach ($buyerTypes as $value => $label)
-                                                        <option value="{{ $value }}" @selected($account?->buyer_type === $value)>{{ $label }}</option>
-                                                    @endforeach
-                                                </select>
-                                            </form>
+                                        {{-- From the order tags in Pancake; nothing to pick here --}}
+                                        @if ($buyerTypes[(string) $row['phone_key']] ?? null)
+                                            @include('customers._buyer-pill', ['type' => $buyerTypes[(string) $row['phone_key']]])
                                         @else
-                                            <span class="text-xs">{{ $buyerTypes[$account?->buyer_type] ?? '—' }}</span>
+                                            <span class="text-xs text-muted">—</span>
                                         @endif
                                     </td>
                                     @if ($showRemarks)

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\BuyerTypes;
 use App\Services\ChurnCustomerList;
 use App\Services\CustomerDatabase;
 use App\Services\HighValueCustomers;
@@ -16,7 +17,7 @@ class CustomerChurnController extends Controller
     /**
      * Customer Database → Churn: the customers behind the dashboard's churn rate, for the same month or dates.
      */
-    public function index(Request $request, ChurnCustomerList $churn): View
+    public function index(Request $request, ChurnCustomerList $churn, BuyerTypes $buyerTypes): View
     {
         // Too heavy to work out inside the page: a view not cached yet is prepared in the background.
         CustomerDatabase::$inBackground = true;
@@ -37,8 +38,11 @@ class CustomerChurnController extends Controller
         $status = $filters['status'] ?? 'due';
         $list = $filters['list'] ?? 'all';
 
+        $customers = $churn->page($range, $list, $status, $filters['search'] ?? null, $filters['show'] ?? 'all');
+
         return view('customers.churn', [
-            'customers' => $churn->page($range, $list, $status, $filters['search'] ?? null, $filters['show'] ?? 'all'),
+            'customers' => $customers,
+            'buyerTypes' => rescue(fn () => $buyerTypes->forNumbers(collect($customers->items())->pluck('phone_key')->map(fn ($key) => (string) $key)->all()), []),
             'counts' => $churn->counts($range, $list),
             'filters' => [...$filters, 'status' => $status, 'list' => $list],
             'range' => $range,

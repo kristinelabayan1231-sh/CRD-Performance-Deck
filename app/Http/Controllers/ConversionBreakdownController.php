@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\PancakeOrder;
 use App\Models\User;
+use App\Services\BuyerTypes;
 use App\Services\ConversionBreakdown;
 use App\Services\HighValueCustomers;
 use App\Services\LeadGenerator;
@@ -156,8 +157,11 @@ class ConversionBreakdownController extends Controller
         $all = $all->filter(fn (PancakeOrder $order) => $order->isCounted());
         $query->where(fn ($q) => $q->whereNull('pancake_orders.status')->orWhereNotIn('pancake_orders.status', PancakeOrder::NOT_COUNTED_STATUSES));
 
+        $orders = $query->orderByDesc('pancake_orders.ordered_on')->orderByDesc('pancake_orders.ordered_at')->orderByDesc('pancake_orders.id')->paginate(50)->withQueryString();
+
         return view('conversion.orders', [
-            'orders' => $query->orderByDesc('pancake_orders.ordered_on')->orderByDesc('pancake_orders.ordered_at')->orderByDesc('pancake_orders.id')->paginate(50)->withQueryString(),
+            'orders' => $orders,
+            'buyerTypes' => rescue(fn () => app(BuyerTypes::class)->forNumbers($orders->getCollection()->pluck('phone_key')->filter()->map(fn ($key) => (string) $key)->all()), []),
             'craFor' => fn (PancakeOrder $order) => $byId[ConversionBreakdown::craFor($order, $accounts) ?? 0] ?? null,
             'highValue' => $flags,
             'count' => $all->count(),

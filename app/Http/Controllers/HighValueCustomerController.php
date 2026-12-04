@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\CustomerAccount;
 use App\Models\CustomerLink;
+use App\Services\BuyerTypes;
 use App\Services\CustomerDatabase;
 use App\Services\HighValueCustomers;
 use App\Services\LeadGenerator;
@@ -18,7 +19,7 @@ class HighValueCustomerController extends Controller
     /**
      * Customer Database → High AOV CVR & VIP: per customer or per order.
      */
-    public function index(Request $request, HighValueCustomers $highValue): View
+    public function index(Request $request, HighValueCustomers $highValue, BuyerTypes $buyerTypes): View
     {
         // Too heavy to work out inside the page: a view not cached yet is prepared in the background.
         CustomerDatabase::$inBackground = true;
@@ -32,8 +33,11 @@ class HighValueCustomerController extends Controller
         $filters = [...$filters, 'list' => $filters['list'] ?? 'all', 'view' => $filters['view'] ?? 'customers'];
         $customers = $highValue->filtered($filters, $request->user()->id);
 
+        $rows = $filters['view'] === 'orders' ? $highValue->orderPage($customers) : $highValue->customerPage($customers);
+
         return view('customers.high-value', [
-            'rows' => $filters['view'] === 'orders' ? $highValue->orderPage($customers) : $highValue->customerPage($customers),
+            'rows' => $rows,
+            'buyerTypes' => rescue(fn () => $buyerTypes->forNumbers(collect($rows->items())->pluck('phone_key')->map(fn ($key) => (string) $key)->all()), []),
             'customerCount' => $customers->count(),
             'counts' => $highValue->counts(),
             'filters' => $filters,
@@ -53,7 +57,8 @@ class HighValueCustomerController extends Controller
     }
 
     /**
-     * Save one field of a listed customer: their CRA, point of contact, PU/Reseller or remarks.
+     * Save one field of a listed customer: their CRA, point of contact or remarks. PU/Reseller comes from the order
+     * tags (BuyerTypes), never set here.
      * Without customers.high_value.assign a CRA can only claim a customer nobody has, or let go of their own.
      */
     public function update(Request $request, string $phoneKey, HighValueCustomers $highValue): JsonResponse|RedirectResponse
@@ -64,7 +69,6 @@ class HighValueCustomerController extends Controller
         $data = $request->validate([
             'assigned_cra_id' => ['sometimes', 'nullable', Rule::in(LeadGenerator::cras()->pluck('id'))],
             'point_of_contact' => ['sometimes', 'nullable', Rule::in(array_keys(config('customers.points_of_contact')))],
-            'buyer_type' => ['sometimes', 'nullable', Rule::in(array_keys(config('customers.buyer_types')))],
             'remarks' => ['sometimes', 'nullable', 'string', 'max:2000'],
         ], ['assigned_cra_id.in' => 'Customers can only be assigned to active CRAs.']);
 
@@ -94,7 +98,7 @@ class HighValueCustomerController extends Controller
             $data['remarks'] = trim((string) $data['remarks']) ?: null;
         }
 
-        $account->fill(array_intersect_key($data, array_flip(['point_of_contact', 'buyer_type', 'remarks'])));
+        $account->fill(array_intersect_key($data, array_flip(['point_of_contact', 'remarks'])));
         $account->updated_by = $user->id;
         $account->save();
 

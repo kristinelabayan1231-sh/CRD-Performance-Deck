@@ -36,7 +36,7 @@
                                 @else
                                     <span class="font-medium">{{ $customer['name'] }}</span>
                                 @endcan
-                                @include('customers._value-pill', ['flags' => $flags])
+                                @include('customers._value-pill', ['flags' => $flags, 'buyerType' => $buyerTypes[(string) $customer['customer']] ?? null])
                                 <span class="block text-xs text-muted">{{ $customer['phone'] }}</span>
                             </td>
                             <td class="px-4 py-3">{{ $customer['product'] }}</td>

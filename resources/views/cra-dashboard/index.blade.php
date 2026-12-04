@@ -239,6 +239,7 @@
                                         @if ($row['high_aov'])
                                             <span class="ml-1 rounded-full bg-brand-100 px-2 py-0.5 text-[0.625rem] font-semibold text-brand-700">HIGH AOV</span>
                                         @endif
+                                        @include('customers._buyer-pill', ['type' => $buyerTypes[(string) $row['phone_key']] ?? null, 'class' => 'ml-1'])
                                     </td>
                                     <td class="px-4 py-2.5 tabular-nums">{{ $row['phone_number'] }}</td>
                                     <td class="px-4 py-2.5">{{ $craNames[$row['cra_id']] ?? '—' }}</td>

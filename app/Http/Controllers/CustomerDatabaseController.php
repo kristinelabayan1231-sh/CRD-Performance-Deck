@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\CustomerHistory;
 use App\Models\CustomerLink;
 use App\Models\LogisticsOrder;
+use App\Services\BuyerTypes;
 use App\Services\CustomerDatabase;
 use App\Services\HighValueCustomers;
 use App\Services\LogisticsRetention;
@@ -22,7 +23,10 @@ class CustomerDatabaseController extends Controller
 {
     public const PERIODS = ['all' => 'All', 'today' => 'Today', 'week' => 'Week', 'month' => 'Month'];
 
-    public function index(Request $request, CustomerDatabase $customers, HighValueCustomers $highValue): View
+    /** The Buyer type filter: from the customers' CRD - RESELLER / CRD - PERSONAL USE order tags (BuyerTypes). */
+    public const BUYER_TYPES = ['' => 'All', BuyerTypes::RESELLER => 'Reseller', BuyerTypes::PERSONAL => 'Personal use', 'none' => 'Not tagged'];
+
+    public function index(Request $request, CustomerDatabase $customers, HighValueCustomers $highValue, BuyerTypes $buyerTypes): View
     {
         // Too heavy to work out inside the page: a view not cached yet is prepared in the background.
         CustomerDatabase::$inBackground = true;
@@ -32,6 +36,7 @@ class CustomerDatabaseController extends Controller
             'segment' => ['nullable', Rule::in(array_keys(CustomerDatabase::SEGMENTS))],
             'sort' => ['nullable', Rule::in(array_keys(CustomerDatabase::SORTS))],
             'search' => ['nullable', 'string', 'max:100'],
+            'buyer' => ['nullable', Rule::in([BuyerTypes::RESELLER, BuyerTypes::PERSONAL, 'none'])],
             'from' => ['nullable', 'date_format:Y-m-d'],
             'to' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:from'],
         ], [
@@ -47,13 +52,15 @@ class CustomerDatabaseController extends Controller
         $query = ['from' => $range['from'], 'to' => $range['to'], 'search' => $filters['search'] ?? null];
 
         $counts = $customers->cachedCounts($query);
-        $list = $customers->cachedList([...$query, 'segment' => $filters['segment'] ?? null, 'sort' => $filters['sort'] ?? 'spent'], $counts);
+        $list = $customers->cachedList([...$query, 'segment' => $filters['segment'] ?? null, 'sort' => $filters['sort'] ?? 'spent', 'buyer' => $filters['buyer'] ?? null], $counts);
 
         return view('customers.index', [
             'customers' => $list,
             'counts' => $counts,
             // High AOV / VIP pills for this page's customers only; the list still opens without them if this fails.
             'highValue' => rescue(fn () => $highValue->flagsFor($list->items()), []),
+            'buyerTypes' => rescue(fn () => $buyerTypes->forNumbers(array_map(fn (object $row) => (string) $row->phone_key, $list->items())), []),
+            'buyerTypeFilters' => self::BUYER_TYPES,
             'filters' => [...$filters, 'period' => $period],
             'range' => $range,
             'periods' => self::PERIODS,

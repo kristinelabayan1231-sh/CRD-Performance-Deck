@@ -183,6 +183,7 @@ class HighValueCustomersTest extends TestCase
 
         $update($this->lhea, '9171111111', ['assigned_cra_id' => $this->lhea->id])->assertOk();
         $update($this->regina, '9171111111', ['assigned_cra_id' => $this->regina->id])->assertForbidden();
+        // PU/Reseller comes from the order tags only: a posted one is ignored.
         $update($this->lhea, '9171111111', ['point_of_contact' => 'call', 'buyer_type' => 'reseller'])->assertOk();
         // A merged customer's other number saves on the customer.
         $update($this->regina, '9176666666', ['assigned_cra_id' => $this->regina->id])->assertOk();
@@ -190,7 +191,7 @@ class HighValueCustomersTest extends TestCase
         $update($this->lhea, '9172222222', ['assigned_cra_id' => $this->lhea->id])->assertNotFound();
 
         $ana = CustomerAccount::firstWhere('phone_key', '9171111111');
-        $this->assertSame([$this->lhea->id, 'call', 'reseller'], [$ana->assigned_cra_id, $ana->point_of_contact, $ana->buyer_type]);
+        $this->assertSame([$this->lhea->id, 'call', null], [$ana->assigned_cra_id, $ana->point_of_contact, $ana->buyer_type]);
         $this->assertSame($this->regina->id, CustomerAccount::firstWhere('phone_key', '9175555555')->assigned_cra_id);
 
         $supervisor = User::create(['email' => 'sup@example.com', 'role_id' => Role::firstWhere('slug', Role::CRA_SUPERVISOR)->id, 'is_active' => true]);

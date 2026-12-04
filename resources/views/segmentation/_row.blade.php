@@ -82,6 +82,7 @@
                     <svg aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linejoin="round" class="size-3.5"><path d="M6 3h12l4 6-10 12L2 9zM2 9h20M12 21 8 9l4-6 4 6z"/></svg>
                 </span>
             @endif
+            @include('customers._buyer-pill', ['type' => $buyerType ?? null])
             {{-- Its SMS Reminders text (users with SMS Reminders see it in the SMS column instead) --}}
             @if (($smsBadge ?? null) && ! auth()->user()->can('sms_reminders.view'))
                 <span title="{{ $smsBadge['title'] }}" class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[0.6875rem] font-semibold whitespace-nowrap {{ $smsBadge['classes'] }}"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="size-3"><path stroke-linejoin="round" d="M4 5h16v11H9l-5 4z"/></svg>{{ $smsBadge['label'] }}</span>
