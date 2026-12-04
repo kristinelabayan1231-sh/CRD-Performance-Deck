@@ -201,11 +201,12 @@ Route::middleware(['auth', EnsureUserIsActive::class])->group(function () {
             Route::post('/call', [SmsConversationController::class, 'call'])->middleware('throttle:20,1')->name('call');
         });
         Route::patch('/conversations/reason/{restockReminder}', [SmsConversationController::class, 'reason'])->name('conversations.reason');
-        // Ready to order: customers who said YES, with Create order (a draft until Create makes it in Pancake POS).
+        // Ready to order: customers who said YES, with their Pancake notes and orders, and Create order (a draft until Create makes it in Pancake POS).
         Route::prefix('ready')->name('ready.')->group(function () {
             Route::get('/', [ReadyToOrderController::class, 'index'])->name('index');
             Route::post('/{phoneKey}/draft', [ReadyToOrderController::class, 'draft'])->where('phoneKey', '[0-9]+')->name('draft');
             Route::post('/{phoneKey}/order', [ReadyToOrderController::class, 'create'])->where('phoneKey', '[0-9]+')->middleware('throttle:10,1')->name('create');
+            Route::post('/{phoneKey}/note', [ReadyToOrderController::class, 'note'])->where('phoneKey', '[0-9]+')->middleware('throttle:20,1')->name('note');
         });
         Route::get('/follow-ups', [SmsFollowUpController::class, 'index'])->name('follow-ups.index');
         Route::post('/follow-ups/customer/{phoneKey}', [SmsFollowUpController::class, 'store'])->where(['phoneKey' => '[0-9]+'])->name('follow-ups.store');

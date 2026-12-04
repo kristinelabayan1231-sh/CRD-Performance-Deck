@@ -11,9 +11,9 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * An order a CRA prepares for a customer in Ready to order (Create order), filled in from their last Pancake order.
  * It stays a draft until she presses Create: then it is made in Pancake POS (PancakeOrderCreator) and keeps the order's
  * id. $data holds the form: customer, address (with Pancake's location ids while unchanged), items, page, warehouse,
- * shipping fee and note.
+ * shipping fee (or free shipping), discount, order note and the note printed on the waybill.
  *
- * @property array{bill_full_name: string, bill_phone_number: string, address: string, province_id: ?string, district_id: ?string, commune_id: ?string, location: string, items: list<array{product_id: ?string, variation_id: string, name: string, quantity: int, price: int}>, page_id: ?string, warehouse_id: ?string, shipping_fee: int, note: ?string, last_order: ?string} $data
+ * @property array{bill_full_name: string, bill_phone_number: string, address: string, province_id: ?string, district_id: ?string, commune_id: ?string, location: string, items: list<array{product_id: ?string, variation_id: string, name: string, quantity: int, price: int}>, page_id: ?string, warehouse_id: ?string, shipping_fee: int, free_shipping?: bool, discount?: int, note: ?string, note_print?: ?string, last_order: ?string} $data
  */
 #[Fillable(['phone_key', 'user_id', 'data', 'pancake_order_id', 'created_in_pancake_at', 'created_by', 'error'])]
 class OrderDraft extends Model
@@ -49,6 +49,6 @@ class OrderDraft extends Model
 
     public function codTotal(): int
     {
-        return $this->itemsTotal() + (int) ($this->data['shipping_fee'] ?? 0);
+        return max(0, $this->itemsTotal() + (int) ($this->data['shipping_fee'] ?? 0) - (int) ($this->data['discount'] ?? 0));
     }
 }

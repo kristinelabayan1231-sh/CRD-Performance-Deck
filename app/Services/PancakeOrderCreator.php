@@ -50,7 +50,10 @@ class PancakeOrderCreator
             'page_id' => $order['page_id'] ?? null,
             'warehouse_id' => $order['warehouse_id'] ?? null,
             'shipping_fee' => (int) round((float) ($order['shipping_fee'] ?? 0)),
+            'free_shipping' => false,
+            'discount' => 0,
             'note' => null,
+            'note_print' => null,
             'last_order' => isset($order['inserted_at']) ? CarbonImmutable::parse($order['inserted_at'])->timezone(config('segmentation.timezone'))->format('M j, Y') : null,
         ];
     }
@@ -99,6 +102,8 @@ class PancakeOrderCreator
             'assigning_seller_id' => $sellerId,
             'tags' => $cra->exclusive_tag_id ? [(int) $cra->exclusive_tag_id] : null,
             'note' => $data['note'] ?? null,
+            'note_print' => $data['note_print'] ?? null,
+            'total_discount' => ($data['discount'] ?? 0) > 0 ? (int) $data['discount'] : null,
             'cod' => $draft->codTotal(),
         ], fn ($value) => $value !== null);
     }

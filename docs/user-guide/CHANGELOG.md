@@ -7,6 +7,7 @@ never needs to re-read the whole PDF. Newest first.
 
 <!-- Add one line per user-facing change: `- YYYY-MM-DD · <Module> · <what changed> · shots: <screenshot names>` -->
 
+- 2026-12-04 · Exclusive Lead Tracker · Ready to order has a customer panel like Pancake's: Information (notes saved to Pancake, recent orders with status steps, courier + tracking number, View waybill PDF, delivery attempts, tags) and Create order (Customer · Product · Payment with free shipping and discount · Other information with order note and note printed on the waybill); Create order left the chat header · shots: none
 - 2026-12-04 · Exclusive Lead Tracker · Ready to order: a Call button on every customer in the list and on the Create order card (shown when the CRA's phone is linked), so the CRA can call without opening the chat · shots: none
 - 2026-12-04 · Exclusive Lead Tracker · New Ready to order tab (gold count): customers who replied YES and haven't ordered since, newest first, with their chat, Call, Create order and Mark reordered · shots: none
 - 2026-12-04 · Exclusive Lead Tracker · Create order: filled in from the customer's last Pancake order (items, prices, address, page, shipping fee); Save draft keeps it ("order draft saved" on the row); Create makes it in Pancake POS as New under the CRA's account with her POS tag, after a confirm, and marks the customer reordered · shots: none

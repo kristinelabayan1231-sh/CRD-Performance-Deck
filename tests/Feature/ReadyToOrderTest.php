@@ -33,6 +33,9 @@ class ReadyToOrderTest extends TestCase
     /** @var list<array<string, mixed>> orders POSTed to Pancake */
     private array $created = [];
 
+    /** @var list<array{url: string, data: array<string, mixed>}> customer notes POSTed to Pancake */
+    private array $notes = [];
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -73,6 +76,11 @@ class ReadyToOrderTest extends TestCase
     private function fakePancake(): void
     {
         Http::fake(function (Request $request) {
+            if ($request->method() === 'POST' && str_contains($request->url(), '/create_note')) {
+                $this->notes[] = ['url' => $request->url(), 'data' => $request->data()];
+
+                return Http::response(['success' => true]);
+            }
             if ($request->method() === 'POST') {
                 $this->created[] = $request->data();
 
@@ -85,8 +93,16 @@ class ReadyToOrderTest extends TestCase
                     'tags' => array_map(fn (int $id) => ['id' => $id], $order['tags'] ?? []), 'total_price' => 1790]]);
             }
             if (str_contains($request->url(), 'search=')) {
-                return Http::response(['data' => [[
-                    'id' => 'old-1', 'inserted_at' => '2026-06-21T02:00:00', 'status' => 3, 'bill_full_name' => 'Benjamin T.', 'bill_phone_number' => '09170000102',
+                return Http::response(['success' => true, 'data' => [[
+                    'id' => 'old-1', 'inserted_at' => '2026-06-21T02:00:00', 'status' => 3, 'total_price' => 1790, 'cod' => 1840,
+                    'page' => ['name' => 'Pterygium Care'], 'tags' => [['id' => 389, 'name' => 'PTERYGIUM']],
+                    'status_history' => [['status' => 0, 'updated_at' => '2026-06-21T02:00:00'], ['status' => 2, 'updated_at' => '2026-06-22T08:04:13'], ['status' => 3, 'updated_at' => '2026-06-25T06:12:12']],
+                    'partner' => ['partner_name' => 'J&T Phi', 'extend_code' => 'JT0028153735496', 'partner_status' => 'delivered', 'count_of_delivery' => 1,
+                        'picked_up_at' => '2026-06-22T08:04:13', 'printed_form' => 'https://content.pancake.vn/waybill.pdf'],
+                    'customer' => ['customer_id' => 'cust-77', 'notes' => [
+                        ['message' => 'Prefers delivery after 5 PM', 'created_at' => 1782000000000, 'created_by' => ['fb_name' => 'Kim Gan'], 'removed_at' => null],
+                        ['message' => 'Old removed note', 'created_at' => 1781000000000, 'created_by' => ['fb_name' => 'Kim Gan'], 'removed_at' => 1781500000000],
+                    ]], 'bill_full_name' => 'Benjamin T.', 'bill_phone_number' => '09170000102',
                     'page_id' => 'page-9', 'warehouse_id' => 'wh-1', 'shipping_fee' => 50,
                     'shipping_address' => ['address' => 'Blk 4 Lot 12 Sampaguita St.', 'province_id' => '63_196', 'district_id' => '63_1966640', 'commune_id' => '63_19666405469',
                         'commnue_name' => 'Fe', 'district_name' => 'Jamindan', 'province_name' => 'Capiz'],
@@ -141,12 +157,53 @@ class ReadyToOrderTest extends TestCase
             ->assertSee($callUrl($second), false);
     }
 
+    public function test_information_shows_their_notes_and_orders_with_the_waybill(): void
+    {
+        $key = $this->saidYes('09170000102');
+
+        $this->actingAs($this->regina)->get(route('sms-reminders.ready.index', ['phone' => $key]))->assertOk()
+            ->assertSee('Prefers delivery after 5 PM')
+            ->assertDontSee('Old removed note')
+            ->assertSeeInOrder(['#old-1', 'Delivered', 'J&amp;T', 'JT0028153735496', 'View waybill'], false)
+            ->assertSee('href="https://content.pancake.vn/waybill.pdf"', false)
+            ->assertSee('Delivered · 1 attempt')
+            ->assertSee('PTERYGIUM');
+    }
+
+    public function test_a_note_is_saved_to_the_customer_in_pancake_signed_by_the_cra(): void
+    {
+        $key = $this->saidYes('09170000102');
+
+        $this->actingAs($this->lhea)->post(route('sms-reminders.ready.note', $key), ['message' => 'Not hers'])->assertForbidden();
+        $this->actingAs($this->regina)->post(route('sms-reminders.ready.note', $key), ['message' => 'Call after lunch'])
+            ->assertRedirect(route('sms-reminders.ready.index', ['phone' => $key]))
+            ->assertSessionHas('status', 'Note saved to the customer in Pancake.');
+
+        $this->assertCount(1, $this->notes);
+        $this->assertStringContainsString('/customers/cust-77/create_note', $this->notes[0]['url']);
+        $this->assertSame(['message' => 'Call after lunch — Regina (CRD)'], $this->notes[0]['data']);
+    }
+
+    public function test_create_order_sends_discount_free_shipping_and_the_waybill_note(): void
+    {
+        $key = $this->saidYes('09170000102');
+        $this->regina->forceFill(['pancake_name' => 'CRD REJ'])->save();
+
+        $this->actingAs($this->regina)->post(route('sms-reminders.ready.create', $key), $this->form(['free_shipping' => '1', 'discount' => 90, 'note_print' => 'Fragile']))
+            ->assertSessionHasNoErrors();
+
+        $this->assertSame(0, $this->created[0]['shipping_fee']);
+        $this->assertSame(90, $this->created[0]['total_discount']);
+        $this->assertSame('Fragile', $this->created[0]['note_print']);
+        $this->assertSame(1700, $this->created[0]['cod']);
+    }
+
     public function test_create_order_opens_filled_in_from_their_last_pancake_order(): void
     {
         $key = $this->saidYes('09170000102');
 
         $this->actingAs($this->regina)->get(route('sms-reminders.ready.index', ['phone' => $key, 'order' => 1]))->assertOk()
-            ->assertSee('Filled in from their order of Jun 21, 2026')
+            ->assertSee('from their order of Jun 21, 2026')
             ->assertSee('Blk 4 Lot 12 Sampaguita St.')
             ->assertSee('Fe, Jamindan, Capiz')
             ->assertViewHas('form', fn (array $form) => $form['items'] === [['product_id' => 'prod-1', 'variation_id' => 'var-1', 'name' => 'Pterygium', 'quantity' => 2, 'price' => 895]]
