@@ -13,6 +13,7 @@ use App\Support\SmsSettings;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
@@ -168,6 +169,19 @@ class ReadyToOrderTest extends TestCase
             ->assertSee('href="https://content.pancake.vn/waybill.pdf"', false)
             ->assertSee('Delivered · 1 attempt')
             ->assertSee('PTERYGIUM');
+    }
+
+    public function test_information_opens_again_from_the_cache_that_cannot_hold_objects(): void
+    {
+        config(['cache.stores.array.serialize' => true, 'cache.serializable_classes' => false]);
+        Cache::forgetDriver('array');
+        $key = $this->saidYes('09170000102');
+
+        foreach ([1, 2] as $visit) {
+            $this->actingAs($this->regina)->get(route('sms-reminders.ready.index', ['phone' => $key]))->assertOk()
+                ->assertSee('Prefers delivery after 5 PM')
+                ->assertSee('JT0028153735496');
+        }
     }
 
     public function test_a_note_is_saved_to_the_customer_in_pancake_signed_by_the_cra(): void

@@ -40,23 +40,23 @@ class PancakeCustomerPanel
      */
     public function for(string $phoneKey): array
     {
-        return Cache::remember($this->cacheKey($phoneKey), now()->addMinutes(self::CACHE_MINUTES), function () use ($phoneKey) {
-            $orders = $this->pancake->customerOrders($phoneKey);
-            $customer = collect($orders)->pluck('customer')->filter()->first() ?? [];
+        // Only Pancake's plain answer is cached: the cache can't hold objects (cache.serializable_classes), so dates
+        // cached as CarbonImmutable would come back broken.
+        $orders = Cache::remember($this->cacheKey($phoneKey), now()->addMinutes(self::CACHE_MINUTES), fn () => $this->pancake->customerOrders($phoneKey));
+        $customer = collect($orders)->pluck('customer')->filter()->first() ?? [];
 
-            return [
-                'customer_id' => $customer['customer_id'] ?? null,
-                'notes' => collect($customer['notes'] ?? [])
-                    ->filter(fn (array $note) => empty($note['removed_at']) && trim((string) ($note['message'] ?? '')) !== '')
-                    ->sortByDesc(fn (array $note) => (int) ($note['created_at'] ?? 0))
-                    ->map(fn (array $note) => [
-                        'message' => trim((string) $note['message']),
-                        'by' => (string) ($note['created_by']['fb_name'] ?? '') ?: 'Pancake',
-                        'at' => isset($note['created_at']) ? CarbonImmutable::createFromTimestampMs((int) $note['created_at']) : null,
-                    ])->values()->all(),
-                'orders' => array_map(fn (array $order) => $this->order($order), $orders),
-            ];
-        });
+        return [
+            'customer_id' => $customer['customer_id'] ?? null,
+            'notes' => collect($customer['notes'] ?? [])
+                ->filter(fn (array $note) => empty($note['removed_at']) && trim((string) ($note['message'] ?? '')) !== '')
+                ->sortByDesc(fn (array $note) => (int) ($note['created_at'] ?? 0))
+                ->map(fn (array $note) => [
+                    'message' => trim((string) $note['message']),
+                    'by' => (string) ($note['created_by']['fb_name'] ?? '') ?: 'Pancake',
+                    'at' => isset($note['created_at']) ? CarbonImmutable::createFromTimestampMs((int) $note['created_at']) : null,
+                ])->values()->all(),
+            'orders' => array_map(fn (array $order) => $this->order($order), $orders),
+        ];
     }
 
     /**
