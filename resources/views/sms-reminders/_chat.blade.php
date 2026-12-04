@@ -39,6 +39,13 @@
                         <button type="submit" class="h-9 rounded-lg border border-line px-3 text-xs font-semibold hover:border-brand-400 hover:text-brand-600">Mark reordered</button>
                     </form>
 @endif
+                    @if ($thread['can_mark_ready'])
+                        <form method="POST" action="{{ route('sms-reminders.conversations.ready', $phone) }}">
+                            @csrf
+                            <input type="hidden" name="cra" value="{{ request('cra') }}">
+                            <button type="submit" title="Their reply means yes (e.g. “yes po tama po”, a Loved reaction): read it as YES so they show in Ready to order" class="flex h-9 items-center gap-1.5 rounded-lg border border-line px-3 text-xs font-semibold hover:border-brand-400 hover:text-brand-600"><svg class="size-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linejoin="round" d="M6 6h15l-1.5 9h-12zM6 6 5 3H2M9 20h.01M18 20h.01"/></svg>Mark ready to order</button>
+                        </form>
+                    @endif
                     @include('sms-reminders._schedule-follow-up', ['phoneKey' => $phone, 'templates' => $templates, 'idSuffix' => 'chat'])
                 @endunless
             </div>
@@ -151,9 +158,13 @@
                         @else
                             <button type="submit" form="reordered-form" class="h-9 rounded-full border border-[#d9d9d6] px-3 text-xs font-semibold hover:border-ink">Mark reordered</button>
                         @endif
+                        @if ($thread['can_mark_ready'])
+                            <button type="submit" form="ready-form" title="Their reply means yes (e.g. “yes po tama po”, a Loved reaction): read it as YES so they show in Ready to order" class="flex h-9 items-center gap-1.5 rounded-full border border-[#d9d9d6] px-3 text-xs font-semibold hover:border-ink"><svg class="size-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linejoin="round" d="M6 6h15l-1.5 9h-12zM6 6 5 3H2M9 20h.01M18 20h.01"/></svg>Mark ready to order</button>
+                        @endif
                     </div>
                     <form id="reordered-form" method="POST" action="{{ route('sms-reminders.conversations.reordered', $phone) }}" hidden>@csrf</form>
                     <form id="reordered-undo-form" method="POST" action="{{ route('sms-reminders.conversations.reordered.undo', $phone) }}" hidden>@csrf @method('DELETE')</form>
+                    <form id="ready-form" method="POST" action="{{ route('sms-reminders.conversations.ready', $phone) }}" hidden>@csrf<input type="hidden" name="cra" value="{{ request('cra') }}"></form>
                 @else
                 <form method="POST" action="{{ route('sms-reminders.conversations.text', $phone) }}" class="grid gap-2">
                     @csrf

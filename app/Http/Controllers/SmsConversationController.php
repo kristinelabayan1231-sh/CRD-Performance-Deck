@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\CallRecording;
 use App\Models\DoNotText;
+use App\Models\PancakeOrder;
 use App\Models\RestockReminder;
 use App\Models\SmsMessage;
 use App\Models\SmsReply;
@@ -160,6 +161,32 @@ class SmsConversationController extends Controller
         $restockReminder->update(['no_reorder_reason' => filled($data['reason'] ?? null) ? trim($data['reason']) : null]);
 
         return back()->with('status', 'No-reorder reason saved.');
+    }
+
+    /**
+     * Mark ready to order: the CRA reads the customer's latest reply as a YES the app didn't catch ("yes po tama po,
+     * pasensya na…", an iPhone "Loved" reaction). The reply becomes an open YES, so the customer shows in Ready to
+     * order unless they already have a Pancake order since that day.
+     */
+    public function ready(Request $request, string $phoneKey): RedirectResponse
+    {
+        $latest = $this->latestFor($request->user(), $phoneKey);
+        $reply = SmsReply::where('phone_key', $phoneKey)->whereNotNull('restock_reminder_id')->latest('received_at')->latest('id')->first();
+        if (! $reply) {
+            return back()->withErrors(['ready' => 'This customer hasn\'t replied yet, so there is nothing to mark.']);
+        }
+
+        $reply->update(['kind' => SmsReply::YES, 'follow_up_on' => null, 'handled_at' => null, 'handled_by' => null,
+            'action' => 'Marked ready to order by '.$request->user()->displayName()]);
+
+        $name = $latest->customer_name ?: 'The customer';
+        $replyDay = $reply->received_at->timezone(config('segmentation.timezone'))->toDateString();
+        if (PancakeOrder::counted()->where('phone_key', $phoneKey)->where('ordered_on', '>=', $replyDay)->exists()) {
+            return back()->with('status', $name.' is marked ready to order, but already has a Pancake order since their reply, so they won\'t show in Ready to order.');
+        }
+
+        return redirect()->route('sms-reminders.ready.index', array_filter(['cra' => $request->input('cra'), 'phone' => $phoneKey]))
+            ->with('status', $name.' is marked ready to order.');
     }
 
     /**

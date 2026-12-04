@@ -196,6 +196,7 @@ Route::middleware(['auth', EnsureUserIsActive::class])->group(function () {
             Route::post('/text', [SmsConversationController::class, 'text'])->middleware('throttle:30,1')->name('text');
             Route::post('/reordered', [SmsConversationController::class, 'reordered'])->name('reordered');
             Route::delete('/reordered', [SmsConversationController::class, 'undoReordered'])->name('reordered.undo');
+            Route::post('/ready', [SmsConversationController::class, 'ready'])->name('ready');
             Route::post('/allow', [SmsConversationController::class, 'allow'])->name('allow');
             Route::post('/answered', [SmsConversationController::class, 'answered'])->name('answered');
             Route::post('/call', [SmsConversationController::class, 'call'])->middleware('throttle:20,1')->name('call');

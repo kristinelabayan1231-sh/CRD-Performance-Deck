@@ -171,7 +171,7 @@ class SmsConversations
      * One customer's thread, oldest first: texts sent (restock and follow-ups), typed by the CRA, their replies, and
      * events. Only its latest day unless $all (earlier counts what's hidden). Null when the customer has no texts.
      *
-     * @return array{latest: RestockReminder, items: list<array{type: string, body: string, at: CarbonImmutable, meta: string}>, earlier: int, next: ?RestockReminder, steps: list<array{id: ?int, label: string, day: string, state: string, reason: ?string, reason_from: ?string}>}|null
+     * @return array{latest: RestockReminder, items: list<array{type: string, body: string, at: CarbonImmutable, meta: string}>, earlier: int, can_mark_ready: bool, next: ?RestockReminder, steps: list<array{id: ?int, label: string, day: string, state: string, reason: ?string, reason_from: ?string}>}|null
      */
     public function thread(string $phoneKey, bool $all = false): ?array
     {
@@ -227,10 +227,14 @@ class SmsConversations
         $from = $items->isEmpty() ? null : $items->last()['at']->timezone($tz)->startOfDay();
         $shown = $all || ! $from ? $items : $items->filter(fn (array $item) => $item['at']->gte($from))->values();
 
+        // Mark ready to order: their latest reply isn't an open YES yet.
+        $lastReply = $replies->whereNotNull('restock_reminder_id')->last();
+
         return [
             'latest' => $texts->sortByDesc(fn (RestockReminder $text) => [$text->remind_on->toDateString(), $text->id])->first(),
             'items' => $shown->all(),
             'earlier' => $items->count() - $shown->count(),
+            'can_mark_ready' => $lastReply !== null && ! ($lastReply->kind === SmsReply::YES && $lastReply->handled_at === null),
             'steps' => $this->steps($texts, $replies),
             'next' => $texts->first(fn (RestockReminder $text) => $text->isFollowUp() && in_array($text->status, [RestockReminder::PENDING, RestockReminder::QUEUED], true)),
         ];
