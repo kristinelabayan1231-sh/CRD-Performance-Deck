@@ -170,14 +170,98 @@
                 <span class="flex items-center gap-2 text-[0.6875rem] font-semibold tracking-wide uppercase"><span class="size-2 rounded-full bg-ink" aria-hidden="true"></span>VIP customers</span>
                 <span class="font-display text-2xl font-bold tabular-nums">{{ number_format($highValue['vip']) }}</span>
             </a>
-            <article @class(['flex items-center justify-between gap-3 rounded-2xl p-4 ring-1', 'bg-coral/5 ring-coral/40' => $atRisk['open'] + $atRisk['soon'] > 0, 'bg-white ring-line' => $atRisk['open'] + $atRisk['soon'] === 0])>
+            {{-- Opens (or closes) the list of these customers below --}}
+            @php($riskUrl = fn (?string $tab) => route('cra-dashboard', array_filter(['cra' => $filters['cra'], 'risk' => $tab])).($tab ? '#at-risk' : ''))
+            <a href="{{ $riskUrl($risk ? null : ($atRisk['open'] > 0 ? 'open' : 'soon')) }}" aria-expanded="{{ $risk ? 'true' : 'false' }}"
+               @class(['flex items-center justify-between gap-3 rounded-2xl p-4 ring-1 transition hover:-translate-y-0.5', 'bg-coral/5 ring-coral/40 hover:ring-coral' => $atRisk['open'] + $atRisk['soon'] > 0, 'bg-white ring-line hover:ring-brand-500' => $atRisk['open'] + $atRisk['soon'] === 0, 'ring-2 ring-coral' => $risk])>
                 <span>
                     <span class="block text-[0.6875rem] font-semibold tracking-wide text-muted uppercase">Your customers at risk</span>
                     <span class="block text-xs text-muted">{{ number_format($atRisk['open']) }} open to other CRAs · {{ number_format($atRisk['soon']) }} within {{ \App\Services\CustomerReassignment::SOON_DAYS }} days</span>
+                    <span class="mt-1 inline-flex items-center gap-1 text-xs font-semibold text-coral-700">{{ $risk ? 'Hide list' : 'View list' }}
+                        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" @class(['size-3', 'rotate-180' => $risk])><path stroke-linecap="round" stroke-linejoin="round" d="m6 9 6 6 6-6"/></svg></span>
                 </span>
                 <span class="text-2xl font-bold text-coral-700 tabular-nums">{{ number_format($atRisk['open'] + $atRisk['soon']) }}</span>
-            </article>
+            </a>
         </section>
+
+        {{-- Your customers at risk: open to other CRAs now, or within SOON_DAYS unless they reorder --}}
+        @if ($risk)
+            <x-panel title="Your customers at risk" title-id="at-risk" icon="users" accent="coral" bodyClass="p-0">
+                <x-slot:actions>
+                    <div class="flex h-8 items-center rounded-lg border border-line p-0.5 font-semibold">
+                        @foreach (['open' => 'Open now · '.number_format($atRisk['open']), 'soon' => 'Within '.\App\Services\CustomerReassignment::SOON_DAYS.' days · '.number_format($atRisk['soon'])] as $tab => $label)
+                            <a href="{{ $riskUrl($tab) }}" @class(['grid h-full place-items-center rounded-md px-3', 'bg-brand-600 text-white' => $risk === $tab, 'text-muted hover:text-ink' => $risk !== $tab])
+                               @if ($risk === $tab) aria-current="page" @endif>{{ $label }}</a>
+                        @endforeach
+                    </div>
+                    <a href="{{ $riskUrl(null) }}" class="font-semibold text-muted hover:text-ink">Close</a>
+                </x-slot:actions>
+
+                <p class="px-4 pt-3 pb-2 text-sm text-muted">
+                    @if ($risk === 'open')
+                        Other CRAs can claim these now.{{ $canClaim ? ' Claim one again to keep them for '.$afterDays.' more days.' : '' }}
+                    @else
+                        These open to other CRAs on the date shown unless they reorder first. Soonest first.{{ $canClaim ? ' Claim one again to keep them for '.$afterDays.' more days.' : '' }}
+                    @endif
+                </p>
+
+                @if ($riskList->isEmpty())
+                    <p class="border-t border-line px-4 py-8 text-center text-sm text-muted">{{ $risk === 'open' ? 'None of your customers are open to other CRAs right now.' : 'None of your customers open within '.\App\Services\CustomerReassignment::SOON_DAYS.' days.' }}</p>
+                @else
+                    <div class="overflow-x-auto border-t border-line">
+                        <table class="w-full text-left text-sm">
+                            <thead class="bg-coral/5 text-xs text-muted">
+                                <tr>
+                                    <th scope="col" class="px-4 py-2.5 font-semibold">Customer</th>
+                                    <th scope="col" class="px-4 py-2.5 font-semibold">Contact #</th>
+                                    <th scope="col" class="px-4 py-2.5 font-semibold">Last delivered</th>
+                                    <th scope="col" class="px-4 py-2.5 font-semibold">{{ $risk === 'open' ? 'Open since' : 'Opens to other CRAs' }}</th>
+                                    <th scope="col" class="px-4 py-2.5 text-right font-semibold">Total spent</th>
+                                    <th scope="col" class="px-4 py-2.5"><span class="sr-only">Claim again</span></th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-line bg-white">
+                                @foreach ($riskList as $row)
+                                    @php($opensOn = \Carbon\CarbonImmutable::parse($row['opens_on']))
+                                    @php($daysLeft = (int) $realToday->diffInDays($opensOn, false))
+                                    <tr>
+                                        <td class="px-4 py-2.5">
+                                            <span class="font-medium text-ink">{{ $row['customer_name'] }}</span>
+                                            @if ($row['vip'])
+                                                <span class="ml-1 rounded-full bg-[#2a2723] px-2 py-0.5 text-[0.625rem] font-semibold text-[#f3dca3]">VIP</span>
+                                            @endif
+                                            @if ($row['high_aov'])
+                                                <span class="ml-1 rounded-full bg-brand-100 px-2 py-0.5 text-[0.625rem] font-semibold text-brand-700">HIGH AOV</span>
+                                            @endif
+                                            @include('customers._buyer-pill', ['type' => $buyerTypes[(string) $row['phone_key']] ?? null, 'class' => 'ml-1'])
+                                        </td>
+                                        <td class="px-4 py-2.5 tabular-nums">{{ $row['phone_number'] }}</td>
+                                        <td class="px-4 py-2.5 tabular-nums">{{ $row['last_delivered'] ? \Carbon\CarbonImmutable::parse($row['last_delivered'])->format('M j, Y') : '—' }}</td>
+                                        <td class="px-4 py-2.5 tabular-nums">
+                                            <span class="font-semibold text-coral-700">{{ $opensOn->format('M j') }}</span>
+                                            @if ($risk === 'soon')
+                                                <span class="text-xs text-muted">{{ $daysLeft <= 0 ? 'today' : ($daysLeft === 1 ? 'in 1 day' : "in {$daysLeft} days") }}</span>
+                                            @endif
+                                        </td>
+                                        <td class="px-4 py-2.5 text-right tabular-nums">{{ $peso($row['total_spent']) }}</td>
+                                        <td class="px-4 py-2.5 text-right">
+                                            @if ($canClaim)
+                                                <form method="POST" action="{{ route('cra-dashboard.claim') }}" onsubmit="return confirm('Claim {{ addslashes($row['customer_name']) }} again? They stay yours for {{ $afterDays }} more days.')">
+                                                    @csrf
+                                                    <input type="hidden" name="phone_key" value="{{ $row['phone_key'] }}">
+                                                    <input type="hidden" name="name" value="{{ $row['customer_name'] }}">
+                                                    <button type="submit" class="h-8 rounded-lg bg-brand-600 px-3 text-xs font-semibold whitespace-nowrap text-white hover:bg-brand-700">Claim again</button>
+                                                </form>
+                                            @endif
+                                        </td>
+                                    </tr>
+                                @endforeach
+                            </tbody>
+                        </table>
+                    </div>
+                @endif
+            </x-panel>
+        @endif
 
         {{-- Up for reassignment --}}
         <x-panel title="Up for reassignment" icon="users" accent="coral" bodyClass="p-0">

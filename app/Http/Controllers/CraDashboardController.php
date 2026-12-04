@@ -49,6 +49,7 @@ class CraDashboardController extends Controller
             'cra' => ['nullable', 'integer'],
             'q' => ['nullable', 'string', 'max:100'],
             'show' => ['nullable', 'in:all,high_aov,vip'],
+            'risk' => ['nullable', 'in:open,soon'],
         ]);
         $cras = LeadGenerator::cras();
         $isCra = $user->role?->slug === Role::CRA;
@@ -110,6 +111,11 @@ class CraDashboardController extends Controller
             'query' => $request->query(),
         ]);
 
+        // The at-risk card opens the CRA's own customers about to be (or already) open to other CRAs.
+        $risk = $filters['risk'] ?? null;
+        $riskList = $risk ? $reassignment->atRiskListFor($cra, $risk) : collect();
+        $buyerNumbers = $customers->getCollection()->concat($riskList)->pluck('phone_key')->map(fn ($key) => (string) $key)->all();
+
         return view('cra-dashboard.index', [
             // Supervisors only: customers whose CRAs disagree, so who gets their lead needs a look.
             'conflicts' => $canViewAll && ! $isCra ? $conflicts->all() : [],
@@ -125,9 +131,11 @@ class CraDashboardController extends Controller
             'netIncome' => $netIncome,
             'highValue' => $highValueCounts,
             'customers' => $customers,
-            'buyerTypes' => rescue(fn () => app(BuyerTypes::class)->forNumbers($customers->getCollection()->pluck('phone_key')->map(fn ($key) => (string) $key)->all()), []),
+            'buyerTypes' => rescue(fn () => app(BuyerTypes::class)->forNumbers($buyerNumbers), []),
             'craNames' => $cras->mapWithKeys(fn (User $other) => [$other->id => $other->displayName()]),
             'atRisk' => $reassignment->atRiskFor($cra),
+            'risk' => $risk,
+            'riskList' => $riskList,
             'afterDays' => CustomerReassignment::afterDays(),
             'firstOpening' => CustomerReassignment::startsOn()->addDays(CustomerReassignment::afterDays()),
             'realToday' => $realToday,
@@ -279,6 +287,9 @@ class CraDashboardController extends Controller
         abort_unless($user->role?->slug === Role::CRA && LeadGenerator::cras()->contains('id', $user->id), 403, 'Only CRAs can claim customers.');
         $data = $request->validate(['phone_key' => ['required', 'string', 'regex:/^[0-9]{6,15}$/'], 'name' => ['nullable', 'string', 'max:255']]);
 
+        // Their own customer at risk is claimed again: theirs for another stretch, nothing moves.
+        $again = collect($reassignment->pool())->where('cra_id', $user->id)->contains('phone_key', $data['phone_key']);
+
         try {
             $moved = $reassignment->claim($user, $data['phone_key']);
         } catch (RuntimeException $e) {
@@ -286,6 +297,10 @@ class CraDashboardController extends Controller
         }
 
         $name = $data['name'] ?: 'The customer';
+
+        if ($again) {
+            return back()->with('status', "{$name} is yours for ".CustomerReassignment::afterDays().' more days.');
+        }
 
         return back()->with('status', "{$name} is now yours".($moved ? " · {$moved} ".str('lead')->plural($moved).' moved to your list today.' : '.'));
     }

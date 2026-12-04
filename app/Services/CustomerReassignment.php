@@ -128,12 +128,26 @@ class CustomerReassignment
     }
 
     /**
+     * $cra's own customers at risk, for the dashboard's list: 'open' (other CRAs can claim them now, latest opened
+     * first) or 'soon' (open within SOON_DAYS unless they reorder, soonest first).
+     *
+     * @return Collection<int, array<string, mixed>>
+     */
+    public function atRiskListFor(User $cra, string $which): Collection
+    {
+        $mine = collect($this->pool())->where('cra_id', $cra->id)->where('is_open', $which === 'open');
+
+        return ($which === 'open' ? $mine->sortByDesc('opens_on') : $mine->sortBy('opens_on'))->values();
+    }
+
+    /**
      * Make the open customer $cra's: their claim, their High AOV / VIP CRA, and the customer's leads nobody has
      * contacted yet (no date or time of contact, no status) move to $cra on today's list. Website only, nothing in POS.
+     * $cra's own customer who is open, or opens within SOON_DAYS, is claimed again: their 30 days start over from today.
      *
      * @return int leads moved
      *
-     * @throws RuntimeException when the customer isn't open for reassignment or is already theirs
+     * @throws RuntimeException when the customer isn't open for reassignment, or is already theirs and not at risk
      */
     public function claim(User $cra, string $phoneKey): int
     {
@@ -144,15 +158,22 @@ class CustomerReassignment
             $claim = CustomerClaim::where('phone_key', $primary)->lockForUpdate()->first();
             $holder = $this->holderOf($primary);
 
-            if ($holder === $cra->id) {
-                throw new RuntimeException('This customer is already yours.');
-            }
-
             $opensOn = self::opensOn(
                 LogisticsOrder::whereIn('phone_key', $numbers)->covered()->where('non_crd', false)->max('delivered_date'),
                 PancakeOrder::whereIn('phone_key', $numbers)->counted()->max('ordered_on'),
                 $claim?->claimed_at,
             );
+
+            if ($holder === $cra->id) {
+                // Their own customer at risk: claimed again, so the 30 days count from today. Nothing else moves.
+                if ($opensOn === null || $opensOn->greaterThan(WorkingDate::realToday()->addDays(self::SOON_DAYS))) {
+                    throw new RuntimeException('This customer is already yours.');
+                }
+
+                CustomerClaim::updateOrCreate(['phone_key' => $primary], ['user_id' => $cra->id, 'previous_cra_id' => $claim?->previous_cra_id, 'claimed_at' => now()]);
+
+                return 0;
+            }
             if ($holder === null || $opensOn === null || $opensOn->greaterThan(WorkingDate::realToday())) {
                 throw new RuntimeException('This customer is no longer up for reassignment.');
             }

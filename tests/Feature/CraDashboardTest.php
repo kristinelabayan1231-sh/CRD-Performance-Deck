@@ -142,16 +142,47 @@ class CraDashboardTest extends TestCase
         $this->actingAs($this->regina)->get(route('cra-dashboard'))->assertOk()->assertSee('Open Customer');
     }
 
-    public function test_a_cra_cannot_claim_their_own_customer_and_only_cras_can_claim(): void
+    public function test_the_at_risk_card_lists_the_cras_own_customers_open_now_or_within_7_days(): void
     {
         $this->delivered($this->regina, 'Open Customer', '9171111111', '2026-11-12');
+        $this->delivered($this->regina, 'Soon Customer', '9172222222', '2026-11-18');
+        $this->delivered($this->regina, 'Safe Customer', '9173333333', '2026-12-01');
+        $this->delivered($this->july, 'Other Customer', '9174444444', '2026-11-18');
         $this->at('2026-12-15');
 
-        $this->actingAs($this->regina)->post(route('cra-dashboard.claim'), ['phone_key' => '9171111111'])
+        // The card opens the list on the tab that has customers open now.
+        $this->actingAs($this->regina)->get(route('cra-dashboard'))->assertOk()
+            ->assertSee(route('cra-dashboard', ['risk' => 'open']).'#at-risk', false)->assertDontSee('Claim again');
+
+        $this->get(route('cra-dashboard', ['risk' => 'open']))->assertOk()
+            ->assertSeeInOrder(['Your customers at risk', 'Open Customer', 'Dec 12', 'Claim again', 'Up for reassignment'])
+            ->assertViewHas('riskList', fn ($rows) => $rows->pluck('customer_name')->all() === ['Open Customer']);
+        $this->get(route('cra-dashboard', ['risk' => 'soon']))->assertOk()
+            ->assertSeeInOrder(['Soon Customer', 'Dec 18', 'in 3 days', 'Claim again'])
+            ->assertViewHas('riskList', fn ($rows) => $rows->pluck('customer_name')->all() === ['Soon Customer']);
+        $this->get(route('cra-dashboard', ['risk' => 'later']))->assertSessionHasErrors('risk');
+    }
+
+    public function test_a_cra_claims_their_own_customer_again_only_when_at_risk_and_only_cras_can_claim(): void
+    {
+        $this->delivered($this->regina, 'Soon Customer', '9172222222', '2026-11-18');
+        $this->delivered($this->regina, 'Safe Customer', '9173333333', '2026-12-01');
+        $this->at('2026-12-15');
+
+        $this->actingAs($this->regina)->post(route('cra-dashboard.claim'), ['phone_key' => '9173333333'])
             ->assertSessionHasErrors(['claim' => 'This customer is already yours.']);
         $this->actingAs(User::create(['email' => 'boss@example.com', 'role_id' => Role::superAdmin()->id, 'is_active' => true]))
-            ->post(route('cra-dashboard.claim'), ['phone_key' => '9171111111'])->assertForbidden();
+            ->post(route('cra-dashboard.claim'), ['phone_key' => '9172222222'])->assertForbidden();
         $this->assertDatabaseCount('customer_claims', 0);
+
+        // Opens Dec 18 unless claimed again: then the 30 days count from today.
+        $this->actingAs($this->regina)->post(route('cra-dashboard.claim'), ['phone_key' => '9172222222', 'name' => 'Soon Customer'])
+            ->assertRedirect()->assertSessionHas('status', 'Soon Customer is yours for 30 more days.');
+        $this->assertSame([$this->regina->id, '2026-12-15'], [CustomerClaim::firstWhere('phone_key', '9172222222')->user_id, CustomerClaim::firstWhere('phone_key', '9172222222')->claimed_at->toDateString()]);
+        $this->get(route('cra-dashboard', ['risk' => 'soon']))->assertViewHas('riskList', fn ($rows) => $rows->isEmpty());
+
+        $this->at('2027-01-14');
+        $this->actingAs($this->july)->get(route('cra-dashboard'))->assertSee('Soon Customer');
     }
 
     public function test_the_dashboard_shows_todays_pending_leads_with_a_link_to_the_tracker(): void
