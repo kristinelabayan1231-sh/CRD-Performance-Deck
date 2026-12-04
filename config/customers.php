@@ -120,6 +120,13 @@ return [
         'reseller' => 'Reseller',
     ],
 
+    // Pancake POS order tags that set a customer's buyer type (BuyerTypes): "CRD - RESELLER" and
+    // "CRD - PERSONAL USE". Their latest tagged order decides; an order with both counts as reseller.
+    'buyer_type_tags' => [
+        'reseller' => (int) env('PANCAKE_TAG_RESELLER', 773),
+        'personal' => (int) env('PANCAKE_TAG_PERSONAL_USE', 774),
+    ],
+
     /*
     |--------------------------------------------------------------------------
     | Churn

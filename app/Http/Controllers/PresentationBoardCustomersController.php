@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\BuyerTypes;
 use App\Services\HighValueCustomers;
 use App\Services\PresentationBoard;
 use App\Support\CustomerSearch;
@@ -19,7 +20,7 @@ class PresentationBoardCustomersController extends Controller
 {
     private const PER_PAGE = 50;
 
-    public function __invoke(Request $request, PresentationBoard $board, HighValueCustomers $highValue): View
+    public function __invoke(Request $request, PresentationBoard $board, HighValueCustomers $highValue, BuyerTypes $buyerTypes): View
     {
         $filters = $request->validate([
             'metric' => ['required', Rule::in(array_keys(PresentationBoard::LISTS))],
@@ -40,6 +41,7 @@ class PresentationBoardCustomersController extends Controller
             'customers' => (new LengthAwarePaginator($shown, count($rows), self::PER_PAGE, $page, ['path' => Paginator::resolveCurrentPath()]))->withQueryString(),
             'listedCount' => count($listed),
             'highValue' => $highValue->flagsForNumbers(array_values(array_unique(array_column($shown, 'customer')))),
+            'buyerTypes' => rescue(fn () => $buyerTypes->forNumbers(array_map('strval', array_column($shown, 'customer'))), []),
             'filters' => $filters,
             'title' => $title,
             'dateLabel' => $dateLabel,

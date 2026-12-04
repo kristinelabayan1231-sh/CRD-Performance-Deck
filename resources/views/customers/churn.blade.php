@@ -125,7 +125,7 @@
                                     <td class="px-4 py-3">
                                         <a href="{{ route('customers.index', ['search' => $customer['phone_key']]) }}" class="font-medium hover:text-brand-600 hover:underline"
                                            title="Open in the Customer Database">{{ $shownName }}</a>
-                                        @include('customers._value-pill', ['flags' => $customer['high_value']])
+                                        @include('customers._value-pill', ['flags' => $customer['high_value'], 'buyerType' => $buyerTypes[(string) $customer['phone_key']] ?? null])
                                         <span class="block text-xs text-muted tabular-nums">{{ $privacy->phone($customer['phone']) }}</span>
                                         @if ($status === 'due' && $customer['back'])
                                             <span class="mt-1 inline-block rounded-full bg-teal/15 px-2 py-0.5 text-[0.6875rem] font-semibold text-teal-700">Came back</span>

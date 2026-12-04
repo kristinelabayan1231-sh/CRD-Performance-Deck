@@ -61,7 +61,7 @@
                                     <td class="px-4 py-3">{{ $craFor($order)?->displayName() ?? '—' }}</td>
                                     <td class="px-4 py-3">
                                         {{ $order->customer_name ?: '—' }}
-                                        @include('customers._value-pill', ['flags' => $flags])
+                                        @include('customers._value-pill', ['flags' => $flags, 'buyerType' => $buyerTypes[(string) $order->phone_key] ?? null])
                                         @if ($order->phone_number)
                                             <span class="block text-xs text-muted tabular-nums">{{ $order->phone_number }}</span>
                                         @endif

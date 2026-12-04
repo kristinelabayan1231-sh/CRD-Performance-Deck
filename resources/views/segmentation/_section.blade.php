@@ -208,9 +208,14 @@
                     @php $highValueFlags = rescue(fn () => app(\App\Services\HighValueCustomers::class)->flagsForNumbers(
                         collect($leads instanceof \Illuminate\Contracts\Pagination\Paginator ? $leads->items() : $leads)
                             ->map(fn ($lead) => \App\Services\LeadGenerator::normalizePhone((string) $lead->phone_number))->unique()->values()->all()), [], false); @endphp
+                    {{-- Reseller / Personal Use from the customers' order tags, looked up the same way --}}
+                    @php $buyerTypes = rescue(fn () => app(\App\Services\BuyerTypes::class)->forNumbers(
+                        collect($leads instanceof \Illuminate\Contracts\Pagination\Paginator ? $leads->items() : $leads)
+                            ->map(fn ($lead) => \App\Services\LeadGenerator::normalizePhone((string) $lead->phone_number))->unique()->values()->all()), [], false); @endphp
                     @foreach ($leads as $lead)
                         @include('segmentation._row', ['lead' => $lead, 'backlogRow' => $backlogRows ?? false,
                             'highValue' => $highValueFlags[\App\Services\LeadGenerator::normalizePhone((string) $lead->phone_number)] ?? null,
+                            'buyerType' => $buyerTypes[\App\Services\LeadGenerator::normalizePhone((string) $lead->phone_number)] ?? null,
                             'smsBadge' => $smsBadges[$lead->id] ?? null])
                     @endforeach
                 </tbody>

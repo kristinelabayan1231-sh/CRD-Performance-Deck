@@ -2,13 +2,16 @@
 
 namespace Tests\Feature;
 
+use App\Models\CustomerAccount;
 use App\Models\CustomerHistory;
+use App\Models\CustomerLink;
 use App\Models\LogisticsOrder;
 use App\Models\PancakeOrder;
 use App\Models\Product;
 use App\Models\Role;
 use App\Models\Setting;
 use App\Models\User;
+use App\Services\BuyerTypes;
 use App\Services\CustomerDatabase;
 use App\Services\LogisticsRetention;
 use App\Services\PancakeSync;
@@ -206,6 +209,52 @@ class CustomerDatabaseTest extends TestCase
             ->assertSeeInOrder(['Ben Reyes', 'Repeat Customer', '₱1,700.00', 'Ana Cruz', 'Retained', '09171111111', '₱1,500.00'])
             ->assertSee('Cara Diaz')->assertSee('Dan Lim')
             ->assertViewHas('counts', ['all' => 5, 'crd' => 4, 'retained' => 3, 'repeat' => 1]);
+    }
+
+    public function test_buyer_type_comes_from_the_latest_tagged_order_of_any_of_the_customers_numbers(): void
+    {
+        [$reseller, $personal] = [config('customers.buyer_type_tags.reseller'), config('customers.buyer_type_tags.personal')];
+        $tag = fn (string $order, string $key, string $day, array $tags) => PancakeOrder::create(['pancake_order_id' => $order, 'ordered_on' => $day, 'phone_key' => $key, 'tags' => $tags]);
+
+        // Rose on two merged numbers: personal use first, then an order with both tags, which counts as reseller.
+        CustomerLink::create(['phone_key' => '9452222222', 'primary_phone_key' => '9451111111']);
+        $tag('R1', '9451111111', '2026-09-01', [$personal]);
+        $tag('R2', '9452222222', '2026-10-01', [$personal, $reseller]);
+        // Sam was a reseller, then bought for himself.
+        $tag('S1', '9453333333', '2026-09-01', [$reseller]);
+        $tag('S2', '9453333333', '2026-10-01', [$personal, 397]);
+        $tag('S3', '9453333333', '2026-10-05', [397]);
+        // Set by hand before the tags: kept until an order is tagged, which then wins.
+        CustomerAccount::create(['phone_key' => '9454444444', 'buyer_type' => BuyerTypes::RESELLER]);
+        CustomerAccount::create(['phone_key' => '9455555555', 'buyer_type' => BuyerTypes::RESELLER]);
+        $tag('T1', '9455555555', '2026-10-01', [$personal]);
+
+        $this->assertSame(
+            ['9451111111' => 'reseller', '9452222222' => 'reseller', '9453333333' => 'personal', '9454444444' => 'reseller', '9455555555' => 'personal'],
+            app(BuyerTypes::class)->forNumbers(['9451111111', '9452222222', '9453333333', '9454444444', '9455555555', '9456666666']),
+        );
+    }
+
+    public function test_the_list_shows_and_filters_by_buyer_type(): void
+    {
+        $this->customers();
+        // Ben: personal use in September, reseller today. Ana: personal use. Dan: set to reseller by hand. Cara and Eve: untagged.
+        PancakeOrder::firstWhere('pancake_order_id', 'B1')->update(['tags' => [config('customers.buyer_type_tags.personal')]]);
+        PancakeOrder::firstWhere('pancake_order_id', 'B2')->update(['tags' => [config('customers.buyer_type_tags.reseller')]]);
+        PancakeOrder::firstWhere('pancake_order_id', 'A2')->update(['tags' => [config('customers.buyer_type_tags.personal')]]);
+        CustomerAccount::create(['phone_key' => '9174444444', 'buyer_type' => BuyerTypes::RESELLER]);
+        $names = fn (string $buyer) => collect($this->actingAs($this->owner)->get(route('customers.index', ['buyer' => $buyer]))->assertOk()
+            ->viewData('customers')->items())->pluck('customer_name')->sort()->values()->all();
+
+        $this->actingAs($this->owner)->get(route('customers.index'))->assertOk()
+            ->assertViewHas('buyerTypes', ['9172222222' => 'reseller', '9171111111' => 'personal', '9174444444' => 'reseller'])
+            ->assertSeeInOrder(['Ben Reyes', 'RESELLER', 'Ana Cruz', 'PERSONAL USE']);
+
+        $this->assertSame(['Ben Reyes', 'Dan Lim'], $names('reseller'));
+        $this->assertSame(['Ana Cruz'], $names('personal'));
+        $this->assertSame(['Cara Diaz', 'Eve Santos'], $names('none'));
+        $this->actingAs($this->owner)->get(route('customers.index', ['buyer' => 'none']))->assertViewHas('customers', fn ($page) => $page->total() === 2);
+        $this->actingAs($this->owner)->get(route('customers.index', ['buyer' => 'wholesale']))->assertSessionHasErrors('buyer');
     }
 
     public function test_pages_and_counts_are_kept_for_a_few_minutes_and_cleared_by_an_account_change(): void

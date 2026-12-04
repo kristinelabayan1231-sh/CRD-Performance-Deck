@@ -24,6 +24,7 @@
     $bar = '<span aria-hidden="true" class="h-4 w-1 rounded-full bg-brand-500"></span>';
     $privacy = app(\App\Support\CustomerPrivacy::class);
     $shownName = $privacy->name($customer['name'], $customer['phone_key']);
+    $buyerType = rescue(fn () => app(\App\Services\BuyerTypes::class)->forNumbers([(string) $customer['phone_key']])[(string) $customer['phone_key']] ?? null);
 @endphp
 
 <div class="space-y-6">
@@ -41,6 +42,7 @@
                 @else
                     <span class="ml-1 rounded-full bg-white px-2 py-0.5 align-middle text-xs font-semibold text-muted">FSD only</span>
                 @endif
+                @include('customers._buyer-pill', ['type' => $buyerType, 'class' => 'ml-1'])
             </h2>
             <p class="text-sm text-muted tabular-nums group-data-[full]/dialog:text-base">{{ $privacy->phone($customer['phone']) }}</p>
             {{-- Their first CRA-handled delivered order, before the covered days too --}}

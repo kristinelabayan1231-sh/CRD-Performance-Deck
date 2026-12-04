@@ -94,6 +94,18 @@
                     </div>
                 </fieldset>
 
+                <fieldset>
+                    <legend class="mb-1.5 text-xs font-semibold tracking-wide text-muted uppercase">Buyer type</legend>
+                    <div class="flex h-9 items-center rounded-lg border border-line p-0.5 text-sm font-semibold">
+                        @foreach ($buyerTypeFilters as $value => $label)
+                            <label class="h-full cursor-pointer">
+                                <input type="radio" name="buyer" value="{{ $value }}" class="peer sr-only" onchange="this.form.submit()" @checked(($filters['buyer'] ?? '') === $value)>
+                                <span class="grid h-full place-items-center rounded-md px-3 text-muted peer-checked:bg-brand-600 peer-checked:text-white peer-focus-visible:ring-2 peer-focus-visible:ring-brand-200">{{ $label }}</span>
+                            </label>
+                        @endforeach
+                    </div>
+                </fieldset>
+
                 {{-- Date range on the right --}}
                 <div class="ml-auto flex flex-wrap items-end gap-x-5 gap-y-4">
                     <fieldset>
@@ -106,7 +118,7 @@
                                    aria-label="To" onchange="this.form.submit()" @class([$control, 'text-ink', 'border-brand-500 ring-2 ring-brand-200' => $filters['period'] === 'range'])>
                         </div>
                     </fieldset>
-                @if (filled($filters['search'] ?? null) || $segment || $filters['period'] !== 'all')
+                @if (filled($filters['search'] ?? null) || $segment || filled($filters['buyer'] ?? null) || $filters['period'] !== 'all')
                     <a href="{{ route('customers.index') }}" class="h-9 content-center text-sm font-medium text-muted hover:text-brand-600">Clear</a>
                 @endif
                 </div>
@@ -117,7 +129,7 @@
         </form>
 
         {{-- Customers --}}
-        <x-panel :title="$segment ? $segments[$segment] : 'All customers'" icon="database" :tinted="false" body-class="">
+        <x-panel :title="($segment ? $segments[$segment] : 'All customers').(filled($filters['buyer'] ?? null) ? ' · '.$buyerTypeFilters[$filters['buyer']] : '')" icon="database" :tinted="false" body-class="">
             <x-slot:badges>
                 <span class="rounded-full bg-white px-2 py-0.5 text-xs font-bold text-brand-700 tabular-nums shadow-sm">{{ number_format($customers->total()) }}</span>
             </x-slot:badges>
@@ -162,6 +174,7 @@
                                         @elseif ($high['high_aov'] ?? false)
                                             <span class="ml-1.5 rounded-full bg-brand-100 px-2 py-0.5 text-[0.6875rem] font-bold tracking-wide whitespace-nowrap text-brand-700">HIGH AOV</span>
                                         @endif
+                                        @include('customers._buyer-pill', ['type' => $buyerTypes[(string) $customer->phone_key] ?? null, 'class' => 'ml-1.5'])
                                         @if ($customer->possible_matches ?? 0)
                                             <span class="ml-1.5 rounded-full bg-[#ffe5a0] px-2 py-0.5 text-[0.6875rem] font-semibold whitespace-nowrap text-[#473821]"
                                                   title="{{ $customer->possible_matches }} other {{ Str::plural('customer', $customer->possible_matches) }} with the same name. Open to check if it's the same person.">Possible match</span>
