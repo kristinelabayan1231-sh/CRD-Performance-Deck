@@ -208,17 +208,24 @@ class CustomerReassignment
 
         $soonBy = $today->addDays(self::SOON_DAYS);
         $claims = CustomerClaim::get(['phone_key', 'claimed_at'])->keyBy('phone_key');
-        $lastOrdered = DB::table('pancake_orders as po')
-            ->leftJoin('customer_links as cl', 'cl.phone_key', '=', 'po.phone_key')
-            ->whereNotNull('po.phone_key')
-            ->where(fn ($q) => $q->whereNull('po.status')->orWhereNotIn('po.status', PancakeOrder::NOT_COUNTED_STATUSES))
-            ->groupBy(DB::raw('coalesce(cl.primary_phone_key, po.phone_key)'))
-            ->selectRaw('coalesce(cl.primary_phone_key, po.phone_key) as customer_key, max(po.ordered_on) as last_ordered')
-            ->pluck('last_ordered', 'customer_key');
 
-        $rows = [];
+        // A reorder only ever stops a customer opening, so the opening day without one picks the candidates, and only
+        // their last orders are read (every customer's would run the live server out of memory).
+        $candidates = [];
         foreach (DB::query()->fromSub($this->customers->craCustomers(), 'c')->cursor() as $customer) {
             $key = (string) $customer->phone_key;
+            $opensOn = self::opensOn($customer->last_delivered, null, $claims[$key]?->claimed_at ?? null);
+
+            if ($opensOn !== null && ! $opensOn->greaterThan($soonBy)) {
+                $candidates[$key] = $customer;
+            }
+        }
+
+        $lastOrdered = $this->lastOrdered(array_map('strval', array_keys($candidates)));
+
+        $rows = [];
+        foreach ($candidates as $key => $customer) {
+            $key = (string) $key;
             $opensOn = self::opensOn($customer->last_delivered, $lastOrdered[$key] ?? null, $claims[$key]?->claimed_at ?? null);
 
             if ($opensOn !== null && ! $opensOn->greaterThan($soonBy)) {
@@ -253,5 +260,34 @@ class CustomerReassignment
             ])
             ->sortBy([['opens_on', 'desc'], ['total_spent', 'desc']])
             ->values()->all();
+    }
+
+    /**
+     * Each customer's latest counted order date over all their numbers.
+     *
+     * @param  list<string>  $customerKeys  main numbers
+     * @return array<string, string> main number => last ordered on
+     */
+    private function lastOrdered(array $customerKeys): array
+    {
+        $lastOrdered = [];
+
+        foreach (array_chunk($customerKeys, 1000) as $chunk) {
+            $numbers = [...$chunk, ...CustomerLink::whereIn('primary_phone_key', $chunk)->pluck('phone_key')->map(fn ($key) => (string) $key)->all()];
+
+            DB::table('pancake_orders as po')
+                ->leftJoin('customer_links as cl', 'cl.phone_key', '=', 'po.phone_key')
+                ->whereIn('po.phone_key', $numbers)
+                ->where(fn ($q) => $q->whereNull('po.status')->orWhereNotIn('po.status', PancakeOrder::NOT_COUNTED_STATUSES))
+                ->groupBy(DB::raw('coalesce(cl.primary_phone_key, po.phone_key)'))
+                ->selectRaw('coalesce(cl.primary_phone_key, po.phone_key) as customer_key, max(po.ordered_on) as last_ordered')
+                ->pluck('last_ordered', 'customer_key')
+                ->filter()
+                ->each(function ($date, $key) use (&$lastOrdered) {
+                    $lastOrdered[(string) $key] = (string) $date;
+                });
+        }
+
+        return $lastOrdered;
     }
 }
