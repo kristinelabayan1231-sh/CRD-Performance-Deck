@@ -601,6 +601,48 @@ class PancakeClient
     }
 
     /**
+     * The customer's latest POS orders (newest first, deleted ones left out) for Ready to order's Information tab: status
+     * and its history, items, address, tags, page, the courier (partner: tracking number, waybill PDF, delivery attempts)
+     * and the customer with their notes.
+     *
+     * @return list<array<string, mixed>>
+     *
+     * @throws RuntimeException when Pancake can't be read
+     */
+    public function customerOrders(string $phoneKey, int $limit = 5): array
+    {
+        $response = Http::connectTimeout(10)->timeout(60)->get($this->posOrdersUrl(['search' => $phoneKey, 'page_size' => 30], [
+            'id', 'display_id', 'inserted_at', 'updated_at', 'status', 'status_name', 'status_history', 'bill_full_name', 'bill_phone_number',
+            'shipping_address', 'items', 'total_price', 'cod', 'note', 'note_print', 'tags', 'page', 'partner', 'assigning_seller', 'customer',
+        ]));
+
+        if ($response->failed() || ! $response->json('success')) {
+            throw new RuntimeException("Couldn't read the customer's orders from Pancake (HTTP {$response->status()}).");
+        }
+
+        return collect($response->json('data') ?? [])
+            ->filter(fn (array $order) => (int) ($order['status'] ?? 0) !== 7
+                && str_ends_with(preg_replace('/\D+/', '', (string) ($order['bill_phone_number'] ?? '')), $phoneKey))
+            ->sortByDesc(fn (array $order) => (string) ($order['inserted_at'] ?? ''))
+            ->take($limit)->values()->all();
+    }
+
+    /**
+     * Add a note to a POS customer (Pancake's customer id, the customer's "customer_id"), shown in Pancake's Information tab.
+     *
+     * @throws RuntimeException when Pancake refuses it
+     */
+    public function addCustomerNote(string $customerId, string $message): void
+    {
+        $url = str_replace('/orders?', '/customers/'.rawurlencode($customerId).'/create_note?', $this->posOrdersUrl([], []));
+        $response = Http::connectTimeout(10)->timeout(30)->post(rtrim($url, '&'), ['message' => $message]);
+
+        if ($response->failed() || ! $response->json('success')) {
+            throw new RuntimeException('Pancake didn\'t save the note (HTTP '.$response->status().'): '.($response->json('message') ?? mb_substr($response->body(), 0, 200)));
+        }
+    }
+
+    /**
      * The shop's products to add to an order, by variation (name, variation and product id, retail price in pesos), A–Z,
      * kept an hour.
      *

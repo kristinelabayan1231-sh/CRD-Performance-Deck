@@ -6,6 +6,7 @@ use App\Models\OrderDraft;
 use App\Models\RestockReminder;
 use App\Models\User;
 use App\Services\PancakeClient;
+use App\Services\PancakeCustomerPanel;
 use App\Services\PancakeOrderCreator;
 use App\Services\SmsConversations;
 use Illuminate\Http\RedirectResponse;
@@ -16,13 +17,14 @@ use Throwable;
 
 /**
  * Exclusive Lead Tracker → Ready to order: customers who replied YES and haven't ordered since, newest first, with their
- * chat, Call, Create order and Mark reordered. Create order opens the order filled in from their last Pancake order
- * (PancakeOrderCreator); Save draft keeps it here, Create makes it in Pancake POS. A CRA sees her own customers; who
- * sees every CRA's texts picks the CRA.
+ * chat, Call and Mark reordered, and a customer panel like Pancake's. Information shows their notes (a CRA adds one to
+ * the customer in Pancake) and latest orders with waybills (PancakeCustomerPanel). Create order is the order filled in
+ * from their last Pancake order (PancakeOrderCreator); Save draft keeps it here, Create makes it in Pancake POS. A CRA
+ * sees her own customers; who sees every CRA's texts picks the CRA.
  */
 class ReadyToOrderController extends Controller
 {
-    public function index(Request $request, SmsConversations $conversations, PancakeOrderCreator $creator, PancakeClient $pancake): View
+    public function index(Request $request, SmsConversations $conversations, PancakeOrderCreator $creator, PancakeClient $pancake, PancakeCustomerPanel $panel): View
     {
         $user = $request->user();
         $filters = $request->validate([
@@ -49,14 +51,48 @@ class ReadyToOrderController extends Controller
             }
         }
 
+        // Information: their notes and latest orders from Pancake.
+        $info = null;
+        $infoError = null;
+        if (! ($filters['order'] ?? false) && $page['thread']) {
+            try {
+                $info = $panel->for($page['phone']);
+            } catch (Throwable $e) {
+                report($e);
+                $infoError = 'Couldn\'t read their orders from Pancake: '.$e->getMessage().' Try again in a minute.';
+            }
+        }
+
         return view('sms-reminders.ready', [
             ...$page,
+            'tab' => ($filters['order'] ?? false) ? 'order' : 'info',
+            'info' => $info,
+            'infoError' => $infoError,
             'threads' => $threads,
             'drafts' => $drafts,
             'form' => $form,
             'formError' => $formError,
             'products' => $form !== null ? rescue(fn () => $pancake->productVariations(), [], false) : [],
         ]);
+    }
+
+    /**
+     * Information → add a note: saved on the customer in Pancake, signed with the CRA's name.
+     */
+    public function note(Request $request, string $phoneKey, PancakeCustomerPanel $panel): RedirectResponse
+    {
+        $latest = RestockReminder::where('phone_key', $phoneKey)->orderByDesc('remind_on')->orderByDesc('id')->firstOrFail();
+        abort_unless($latest->user_id === $request->user()->id || $request->user()->can('sms_reminders.view_all'), 403);
+        $data = $request->validate(['message' => ['required', 'string', 'max:500']]);
+        $back = redirect()->route('sms-reminders.ready.index', array_filter(['cra' => $request->input('cra'), 'phone' => $phoneKey]));
+
+        try {
+            $panel->addNote($phoneKey, $data['message'], $request->user());
+        } catch (RuntimeException $e) {
+            return $back->withInput()->withErrors(['note' => $e->getMessage()]);
+        }
+
+        return $back->with('status', 'Note saved to the customer in Pancake.');
     }
 
     public function draft(Request $request, string $phoneKey): RedirectResponse
@@ -78,6 +114,7 @@ class ReadyToOrderController extends Controller
             return redirect()->route('sms-reminders.ready.index', $this->query($request, $phoneKey))->withErrors(['order' => $e->getMessage()]);
         }
 
+        app(PancakeCustomerPanel::class)->forget($phoneKey);
         $status = "Order #{$orderId} created in Pancake (New). ".($draft->data['bill_full_name'] ?: 'The customer').' is marked reordered.';
         if ($warnings !== []) {
             $status .= ' Check it in Pancake: '.implode('; ', $warnings).'.';
@@ -113,7 +150,10 @@ class ReadyToOrderController extends Controller
             'page_id' => ['nullable', 'string', 'max:40'],
             'warehouse_id' => ['nullable', 'string', 'max:64'],
             'shipping_fee' => ['required', 'integer', 'min:0', 'max:100000'],
+            'free_shipping' => ['nullable', 'boolean'],
+            'discount' => ['nullable', 'integer', 'min:0', 'max:1000000'],
             'note' => ['nullable', 'string', 'max:500'],
+            'note_print' => ['nullable', 'string', 'max:300'],
             'last_order' => ['nullable', 'string', 'max:40'],
         ]);
 
@@ -128,6 +168,13 @@ class ReadyToOrderController extends Controller
 
             return $item;
         })->all();
+
+        // Free shipping: no shipping fee on the order.
+        $data['free_shipping'] = (bool) ($data['free_shipping'] ?? false);
+        if ($data['free_shipping']) {
+            $data['shipping_fee'] = 0;
+        }
+        $data['discount'] = (int) ($data['discount'] ?? 0);
 
         $addressKept = trim($data['address']) === trim((string) ($data['original_address'] ?? ''));
         $form = [
