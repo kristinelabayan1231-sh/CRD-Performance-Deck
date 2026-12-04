@@ -879,7 +879,7 @@ class SmsRemindersTest extends TestCase
         $this->withToken($this->anna->issueRecordingToken())->postJson(route('api.sms-replies.store'), ['number' => '09170000001', 'message' => 'Yes'])->assertCreated();
     }
 
-    public function test_a_follow_up_is_not_sent_to_another_cras_customer_an_opted_out_number_or_at_night(): void
+    public function test_a_follow_up_is_not_sent_to_another_cras_customer_or_an_opted_out_number(): void
     {
         $this->turnOn();
         $annas = $this->delivered('09170000001', cra: $this->anna);
@@ -892,30 +892,26 @@ class SmsRemindersTest extends TestCase
 
         $this->actingAs($this->mika)->post(route('sms-reminders.text', RestockReminder::firstWhere('phone_key', $annas)), $text)->assertForbidden();
         $this->actingAs($this->anna)->post(route('sms-reminders.text', RestockReminder::firstWhere('phone_key', $optedOut)), $text)->assertSessionHasErrors('text');
-        $this->travelTo(CarbonImmutable::parse('2026-11-20 21:00', 'Asia/Manila'));
-        $this->actingAs($this->anna)->post(route('sms-reminders.text', RestockReminder::firstWhere('phone_key', $annas)), $text)->assertSessionHasErrors('text');
 
         Http::assertNothingSent();
         $this->assertDatabaseCount('sms_messages', 0);
     }
 
-    public function test_after_8_pm_only_a_customer_whose_reply_is_still_unanswered_can_be_texted(): void
+    public function test_a_text_typed_by_hand_goes_out_at_any_hour(): void
     {
         $this->turnOn();
-        $this->travelTo(CarbonImmutable::parse('2026-11-20 20:30', 'Asia/Manila'));
-        $unanswered = $this->reply($this->anna, '09170000001', SmsReply::OTHER, 'Pila man mam');
-        $unanswered->update(['received_at' => now()->subDays(3)]);
+        $this->travelTo(CarbonImmutable::parse('2026-11-20 23:30', 'Asia/Manila'));
         $answered = $this->reply($this->anna, '09170000002', SmsReply::OTHER, 'Ok po', handled: true)->phone_key;
+        $annas = $this->delivered('09170000001', cra: $this->anna);
+        $this->artisan('reminders:build');
         Http::preventStrayRequests();
         Http::fake(['trigger.macrodroid.com/*' => Http::response('ok')]);
         $text = ['message' => 'Promo po kami ngayon 3+2 = 999'];
 
-        $this->actingAs($this->anna)->post(route('sms-reminders.conversations.text', $unanswered->phone_key), $text)->assertSessionHasNoErrors();
-        $this->actingAs($this->anna)->post(route('sms-reminders.conversations.text', $answered), $text)
-            ->assertSessionHasErrors(['message' => 'Texts can be sent between 8:00 AM and 8:00 PM, or at any hour to a customer whose reply is still unanswered.']);
+        $this->actingAs($this->anna)->post(route('sms-reminders.conversations.text', $answered), $text)->assertSessionHasNoErrors();
+        $this->actingAs($this->anna)->post(route('sms-reminders.text', RestockReminder::firstWhere('phone_key', $annas)), $text)->assertSessionHasNoErrors();
 
-        Http::assertSentCount(1);
-        Http::assertSent(fn (Request $request) => $request['number'] === '09170000001');
+        Http::assertSentCount(2);
     }
 
     public function test_the_text_box_offers_every_active_template_starting_on_the_customers_reminder_template(): void

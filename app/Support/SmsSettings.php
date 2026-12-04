@@ -5,7 +5,6 @@ namespace App\Support;
 use App\Models\Lead;
 use App\Models\RestockReminder;
 use App\Models\Setting;
-use App\Models\SmsReply;
 use App\Models\User;
 use Carbon\CarbonImmutable;
 
@@ -262,37 +261,6 @@ class SmsSettings
     public static function timeLabel(string $time): string
     {
         return CarbonImmutable::createFromFormat('H:i', $time)->format('g:i A');
-    }
-
-    /**
-     * Whether a follow-up typed by hand may go out now (config sms_reminders.manual_hours).
-     */
-    public static function withinManualHours(?CarbonImmutable $at = null): bool
-    {
-        $time = ($at ?? self::now())->format('H:i');
-        $hours = config('sms_reminders.manual_hours');
-
-        return $time >= $hours['from'] && $time < $hours['until'];
-    }
-
-    /**
-     * Whether a text typed by hand may go to the customer now: within manual_hours, or at any hour while the customer
-     * is waiting for an answer (a reply not answered yet).
-     */
-    public static function mayTextByHand(string $phoneKey): bool
-    {
-        return self::withinManualHours() || SmsReply::where('phone_key', $phoneKey)->needsAnswer()->exists();
-    }
-
-    /**
-     * Why a text typed by hand can't go out now: outside manual_hours to a customer who isn't waiting for an answer.
-     */
-    public static function textByHandHoursMessage(): string
-    {
-        $hours = config('sms_reminders.manual_hours');
-
-        return 'Texts can be sent between '.self::timeLabel($hours['from']).' and '.self::timeLabel($hours['until'])
-            .', or at any hour to a customer whose reply is still unanswered.';
     }
 
     /**
