@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\CustomerAccount;
 use App\Models\CustomerClaim;
+use App\Models\CustomerLink;
 use App\Models\Lead;
 use App\Models\LogisticsOrder;
 use App\Models\PancakeOrder;
@@ -102,6 +103,16 @@ class CraDashboardTest extends TestCase
         // Her own customer isn't hers to claim; she sees it as at risk instead.
         $this->actingAs($this->regina)->get(route('cra-dashboard'))->assertOk()
             ->assertDontSee('Open Customer')->assertSee('1 open to other CRAs');
+    }
+
+    public function test_a_reorder_from_the_customers_other_number_keeps_them_off_the_claim_list(): void
+    {
+        $this->delivered($this->regina, 'Linked Customer', '9174444444', '2026-11-12');
+        CustomerLink::create(['phone_key' => '9175555555', 'primary_phone_key' => '9174444444']);
+        PancakeOrder::create(['pancake_order_id' => 'NEW', 'ordered_on' => '2026-12-05', 'phone_key' => '9175555555', 'seller_name' => 'CRD REJ', 'status' => 0]);
+        $this->at('2026-12-15');
+
+        $this->actingAs($this->july)->get(route('cra-dashboard'))->assertOk()->assertDontSee('Linked Customer');
     }
 
     public function test_claiming_makes_the_customer_and_their_uncontacted_leads_the_cras_until_30_days_without_a_reorder(): void
