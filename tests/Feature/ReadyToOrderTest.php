@@ -128,6 +128,38 @@ class ReadyToOrderTest extends TestCase
         ], $changes);
     }
 
+    public function test_a_reply_the_app_missed_is_marked_ready_to_order_by_the_cra(): void
+    {
+        $key = $this->saidYes('09170000102');
+        SmsReply::where('phone_key', $key)->update(['body' => 'yes po tama po, pasensiya na po kauwi lang po galing work', 'kind' => SmsReply::OTHER,
+            'handled_at' => now(), 'handled_by' => $this->regina->id]);
+        $this->actingAs($this->regina)->get(route('sms-reminders.ready.index'))->assertViewHas('threads', fn ($threads) => $threads->isEmpty());
+        $this->actingAs($this->regina)->get(route('sms-reminders.conversations.index', ['phone' => $key, 'show' => 'all']))->assertSee('Mark ready to order');
+
+        $this->actingAs($this->lhea)->post(route('sms-reminders.conversations.ready', $key))->assertForbidden();
+        $this->actingAs($this->regina)->post(route('sms-reminders.conversations.ready', $key))
+            ->assertRedirect(route('sms-reminders.ready.index', ['phone' => $key]));
+
+        $reply = SmsReply::where('phone_key', $key)->sole();
+        $this->assertSame([SmsReply::YES, null, 'Marked ready to order by Regina'], [$reply->kind, $reply->handled_at, $reply->action]);
+        $this->actingAs($this->regina)->get(route('sms-reminders.ready.index'))->assertViewHas('threads', fn ($threads) => $threads->pluck('phone_key')->all() === [$key]);
+        $this->actingAs($this->regina)->get(route('sms-reminders.conversations.index', ['phone' => $key, 'show' => 'all']))->assertDontSee('Mark ready to order');
+    }
+
+    public function test_marking_ready_a_customer_who_already_ordered_since_their_reply_keeps_them_off_the_list(): void
+    {
+        $key = $this->saidYes('09170000102');
+        SmsReply::where('phone_key', $key)->update(['kind' => SmsReply::OTHER]);
+        PancakeOrder::create(['pancake_order_id' => 'P-2', 'ordered_on' => '2026-12-04', 'ordered_at' => '2026-12-04 01:30:00', 'seller_name' => 'CRD REJ',
+            'phone_key' => $key, 'status' => 0, 'total_price' => 895]);
+
+        $this->actingAs($this->regina)->from(route('sms-reminders.conversations.index', ['phone' => $key]))
+            ->post(route('sms-reminders.conversations.ready', $key))
+            ->assertRedirect(route('sms-reminders.conversations.index', ['phone' => $key]))
+            ->assertSessionHas('status', fn (string $status) => str_contains($status, 'already has a Pancake order'));
+        $this->actingAs($this->regina)->get(route('sms-reminders.ready.index'))->assertViewHas('threads', fn ($threads) => $threads->isEmpty());
+    }
+
     public function test_ready_to_order_lists_who_said_yes_and_has_not_ordered_since(): void
     {
         $this->saidYes('09170000102');
