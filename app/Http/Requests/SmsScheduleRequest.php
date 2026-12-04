@@ -9,8 +9,8 @@ use Illuminate\Validation\Validator;
 
 /**
  * A CRA's schedule for automatic restock texts, from SMS Reminders → Schedule or Settings → SMS Reminders: on/off, and
- * either the default schedule or her own send time, sending windows and days. Her windows stay inside the hours texts may
- * go out at all (config sms_reminders.manual_hours).
+ * either the default schedule or her own send time, sending windows and days. Her windows stay inside config
+ * sms_reminders.manual_hours.
  */
 class SmsScheduleRequest extends FormRequest
 {

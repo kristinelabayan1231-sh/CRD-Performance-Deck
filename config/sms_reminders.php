@@ -24,8 +24,8 @@ return [
         ['from' => '13:30', 'until' => '16:00'],
     ],
 
-    // Follow-up texts a CRA sends by hand (one at a time, right away) may go out between these hours (Manila), outside
-    // the sending windows too: a customer who replied shouldn't wait for the next window.
+    // A CRA's own sending windows have to fall between these hours (Manila). Texts a CRA types by hand (Conversations,
+    // the Text button) go out at any hour.
     'manual_hours' => ['from' => '08:00', 'until' => '20:00'],
 
     // Defaults until set in Settings → SMS Reminders. The daily cap is shared between the windows, each window half list

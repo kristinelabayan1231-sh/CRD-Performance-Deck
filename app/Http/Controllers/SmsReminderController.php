@@ -289,7 +289,7 @@ class SmsReminderController extends Controller
 
     /**
      * A follow-up text typed by hand, sent right away from the customer's CRA's phone (so replies come back to them).
-     * Allowed outside the sending windows (manual_hours, or any hour to a customer who texted lately), not counted against the phone's daily cap, never to a number on
+     * Allowed at any hour, outside the sending windows too, not counted against the phone's daily cap, never to a number on
      * the do-not-text list.
      */
     public function text(Request $request, RestockReminder $restockReminder, SmsSender $sender): RedirectResponse
@@ -301,7 +301,6 @@ class SmsReminderController extends Controller
             ! SmsSettings::enabled() => 'SMS Reminders is turned off in Settings → SMS Reminders, so nothing is sent.',
             ! $cra => 'This customer has no CRA, so there\'s no phone to text from.',
             DoNotText::has($restockReminder->phone_key) => 'This customer asked not to be texted.',
-            ! SmsSettings::mayTextByHand($restockReminder->phone_key) => SmsSettings::textByHandHoursMessage(),
             default => null,
         };
 

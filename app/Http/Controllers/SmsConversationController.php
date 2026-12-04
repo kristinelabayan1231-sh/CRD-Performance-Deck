@@ -72,8 +72,8 @@ class SmsConversationController extends Controller
     }
 
     /**
-     * A text typed in the chat, sent right away from the customer's CRA's phone. Not counted in the daily limit; only in
-     * manual_hours (or any hour to a customer who texted lately), never to a number on the do-not-text list. Their open replies count as answered.
+     * A text typed in the chat, sent right away from the customer's CRA's phone. Not counted in the daily limit; any hour,
+     * never to a number on the do-not-text list. Their open replies count as answered.
      */
     public function text(Request $request, string $phoneKey, SmsSender $sender): RedirectResponse
     {
@@ -84,7 +84,6 @@ class SmsConversationController extends Controller
             ! SmsSettings::enabled() => 'SMS Reminders is turned off in Settings → SMS Reminders, so nothing is sent.',
             ! $cra => 'This customer has no CRA, so there\'s no phone to text from.',
             DoNotText::has($phoneKey) => 'This customer asked not to be texted.',
-            ! SmsSettings::mayTextByHand($phoneKey) => SmsSettings::textByHandHoursMessage(),
             default => null,
         };
 
