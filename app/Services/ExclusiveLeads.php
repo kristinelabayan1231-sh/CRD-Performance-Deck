@@ -84,6 +84,14 @@ class ExclusiveLeads
 
     public const CRD_OLDER = 'crd_older';
 
+    /**
+     * recheck()'s groups from fsd_accounts_only_from: untouched FSD leads she holds, and FSD leads held for her days ahead,
+     * whose customer isn't hers (not her buddy accounts' customer on a CRA page, ExclusiveFsaCustomers).
+     */
+    public const FSD_NOT_BUDDY = 'fsd_not_buddy';
+
+    public const FSD_HELD_NOT_BUDDY = 'fsd_held_not_buddy';
+
     /** Pool leads hold() reads at a time. */
     private const HOLD_BATCH = 2000;
 
@@ -601,7 +609,7 @@ class ExclusiveLeads
             ->get(['id', 'assigned_to', 'phone_number', 'product_name', 'listed_on', 'est_out_of_stock_date', 'lead_type']);
         $classify = $this->classifier($cra, $day, $leads);
 
-        DB::transaction(fn () => $this->release($cra, $day, $leads->map(fn (Lead $lead) => $this->notHers($classify($lead), $lead))->filter()));
+        DB::transaction(fn () => $this->release($cra, $day, $leads->map(fn (Lead $lead) => $this->notHers($classify($lead), $lead, $day))->filter()));
     }
 
     /**
@@ -649,14 +657,18 @@ class ExclusiveLeads
 
     /**
      * Where a lead goes if the rules don't make it the CRA's, null if they do: High AOV / VIP and handled customers stay,
-     * as does an FSD lead no other CRA owns. A customer another CRA owns goes to that CRA; any other CRD lead to the pool.
+     * as does an FSD lead no other CRA owns until fsd_accounts_only_from. A customer another CRA owns goes to that CRA; any
+     * other CRD lead to the pool, and from fsd_accounts_only_from any other FSD lead too (not her buddy accounts' customer
+     * on a CRA page, ExclusiveFsaCustomers).
      *
      * @param  array{owner: ?int, source: string}  $classified
      * @return array{lead: Lead, to: ?int}|null
      */
-    private function notHers(array $classified, Lead $lead): ?array
+    private function notHers(array $classified, Lead $lead, CarbonImmutable $day): ?array
     {
-        if ($classified['source'] !== self::RANDOM || ($classified['owner'] === null && $lead->lead_type === Lead::TYPE_FSD)) {
+        $randomFsdAllowed = $classified['owner'] === null && $lead->lead_type === Lead::TYPE_FSD && ! self::fsdFromAccountsOnly($day);
+
+        if ($classified['source'] !== self::RANDOM || $randomFsdAllowed) {
             return null;
         }
 
@@ -692,7 +704,8 @@ class ExclusiveLeads
 
     /**
      * Every open lead the CRA holds, on any day, checked against the rules: for putting right what was listed before them.
-     * Leads with a purchase or on Reserve, on a status that doesn't carry over, and POS sales are left out.
+     * Leads with a purchase or on Reserve, on a status that doesn't carry over, and POS sales are left out. An FSD lead she
+     * had on a list before exclusive_leads.keep_listed_before stays with her (keptFromBefore), as at the leftover release.
      *
      * @return array<string, Collection<int, array{lead: Lead, to: ?int}>>
      */
@@ -706,15 +719,18 @@ class ExclusiveLeads
         $untouched = Lead::where('assigned_to', $cra->id)->untouched()->pluck('id')->flip();
         $onList = ExclusiveListLead::where('user_id', $cra->id)->whereDate('list_date', $day)->pluck('lead_id')->flip();
         $classify = $this->classifier($cra, $day, $leads);
-        $groups = [self::OWNED_UNTOUCHED => collect(), self::OWNED_CONTACTED => collect(), self::CRD_ON_LIST => collect(), self::CRD_OLDER => collect()];
+        $kept = $this->keptFromBefore($cra)->pluck('lead_id')->flip();
+        $groups = [self::OWNED_UNTOUCHED => collect(), self::OWNED_CONTACTED => collect(), self::CRD_ON_LIST => collect(), self::CRD_OLDER => collect(),
+            self::FSD_NOT_BUDDY => collect(), self::FSD_HELD_NOT_BUDDY => collect()];
 
         foreach ($leads as $lead) {
-            $move = $this->notHers($classify($lead), $lead);
+            $move = $this->notHers($classify($lead), $lead, $day);
             $isUntouched = isset($untouched[$lead->id]);
             $group = match (true) {
                 $move === null => null,
                 $move['to'] !== null => $isUntouched ? self::OWNED_UNTOUCHED : self::OWNED_CONTACTED,
                 ! $isUntouched => null,
+                $lead->lead_type === Lead::TYPE_FSD => isset($kept[$lead->id]) ? null : self::FSD_NOT_BUDDY,
                 isset($onList[$lead->id]) => self::CRD_ON_LIST,
                 default => self::CRD_OLDER,
             };
@@ -724,22 +740,42 @@ class ExclusiveLeads
             }
         }
 
+        if (self::fsdFromAccountsOnly($day)) {
+            $held = Lead::whereIn('id', ExclusiveReservedLead::where('user_id', $cra->id)->select('lead_id'))
+                ->whereNull('assigned_to')->where('lead_type', Lead::TYPE_FSD)
+                ->get(['id', 'assigned_to', 'customer_name', 'phone_number', 'product_name', 'lead_type']);
+            $classifyHeld = $this->classifier($cra, $day, $held);
+            $groups[self::FSD_HELD_NOT_BUDDY] = $held->filter(fn (Lead $lead) => $classifyHeld($lead)['source'] === self::RANDOM)
+                ->map(fn (Lead $lead) => ['lead' => $lead, 'to' => $classifyHeld($lead)['owner']])->values();
+        }
+
         return $groups;
     }
 
     /**
-     * Move what recheck() found, but for the older CRD leads, which were never on a list.
+     * Move what recheck() found, but for the older CRD leads, which were never on a list. FSD leads held for her that
+     * aren't hers stop being held, back in the pool.
      *
      * @param  array<string, Collection<int, array{lead: Lead, to: ?int}>>  $found
+     * @param  list<string>|null  $groups  only these of recheck()'s groups; null for all of them
      * @return int leads moved
      */
-    public function applyRecheck(User $cra, CarbonImmutable $day, array $found): int
+    public function applyRecheck(User $cra, CarbonImmutable $day, array $found, ?array $groups = null): int
     {
-        $moves = collect([self::OWNED_UNTOUCHED, self::OWNED_CONTACTED, self::CRD_ON_LIST])->flatMap(fn (string $group) => $found[$group]);
+        $groups ??= [self::OWNED_UNTOUCHED, self::OWNED_CONTACTED, self::CRD_ON_LIST, self::FSD_NOT_BUDDY, self::FSD_HELD_NOT_BUDDY];
+        $moves = collect(array_diff($groups, [self::CRD_OLDER, self::FSD_HELD_NOT_BUDDY]))->flatMap(fn (string $group) => $found[$group]);
+        $unheld = in_array(self::FSD_HELD_NOT_BUDDY, $groups, true)
+            ? $found[self::FSD_HELD_NOT_BUDDY]->map(fn (array $held) => $held['lead']->id)
+            : collect();
 
-        DB::transaction(fn () => $this->release($cra, $day, $moves));
+        DB::transaction(function () use ($cra, $day, $moves, $unheld) {
+            $this->release($cra, $day, $moves);
+            foreach ($unheld->chunk(500) as $ids) {
+                ExclusiveReservedLead::where('user_id', $cra->id)->whereIn('lead_id', $ids->all())->delete();
+            }
+        });
 
-        return $moves->count();
+        return $moves->count() + $unheld->count();
     }
 
     /**

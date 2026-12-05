@@ -3,13 +3,16 @@
 namespace Tests\Feature;
 
 use App\Models\ExclusiveFsaAccount;
+use App\Models\ExclusiveListLead;
 use App\Models\ExclusiveReservedLead;
 use App\Models\Lead;
 use App\Models\PancakeOrder;
+use App\Models\PancakePage;
 use App\Models\Product;
 use App\Models\Role;
 use App\Models\User;
 use App\Services\BacklogFill;
+use App\Services\ExclusiveFsaCustomers;
 use App\Services\ExclusiveLeads;
 use App\Services\LeadGenerator;
 use Carbon\CarbonImmutable;
@@ -26,6 +29,9 @@ class ExclusiveFsaLeadsTest extends TestCase
     private const FSA = 'KIM GAN';
 
     private const OTHER_FSA = 'BRIE DLPRD';
+
+    /** A CRA page (Settings → Pancake Pages): the buddy system only covers these. */
+    private const CRA_PAGE = '1001';
 
     private User $joanna;
 
@@ -50,6 +56,8 @@ class ExclusiveFsaLeadsTest extends TestCase
         $this->regina = $this->cra('Regina', 'CRD REJ VERGARA');
         $this->supervisor = User::create(['email' => 'lead@example.com', 'display_name' => 'Lead', 'role_id' => Role::firstWhere('slug', Role::CRA_SUPERVISOR)->id, 'is_active' => true]);
         ExclusiveFsaAccount::create(['user_id' => $this->joanna->id, 'seller_name' => self::FSA]);
+        PancakePage::create(['name' => 'Clear Sight Hub', 'page_id' => self::CRA_PAGE, 'access_token' => 'token']);
+        config(['exclusive_leads.page_leads.pages' => ['2002' => 'Clear Eye Sight']]);
     }
 
     private function cra(string $name, string $pancake, ?string $exclusiveFrom = null): User
@@ -71,10 +79,11 @@ class ExclusiveFsaLeadsTest extends TestCase
         ]);
     }
 
-    private function soldBy(string $seller, Lead $lead, string $on, int $status = 3): void
+    private function soldBy(string $seller, Lead $lead, string $on, int $status = 3, ?string $pageId = self::CRA_PAGE, ?string $pageName = null): void
     {
         PancakeOrder::create(['pancake_order_id' => 'P'.++$this->seq, 'ordered_on' => $on, 'ordered_at' => $on.' 02:00:00',
-            'seller_name' => $seller, 'phone_key' => LeadGenerator::normalizePhone($lead->phone_number), 'status' => $status, 'total_price' => 300]);
+            'seller_name' => $seller, 'phone_key' => LeadGenerator::normalizePhone($lead->phone_number), 'status' => $status, 'total_price' => 300,
+            'page_id' => $pageId, 'page_name' => $pageName]);
     }
 
     private function sync(string $day): void
@@ -165,6 +174,75 @@ class ExclusiveFsaLeadsTest extends TestCase
         $this->assertSame('fsa', ExclusiveReservedLead::where('lead_id', $fsa->id)->value('source') ?? $this->listOn('2026-11-06')[$fsa->id]);
         $this->assertCount(3, $handled);
         $this->assertCount(2, array_intersect($handled, $randoms->pluck('id')->all()));
+    }
+
+    public function test_a_buddy_sale_makes_the_customer_hers_only_on_a_cra_or_unpublished_page(): void
+    {
+        $onCraPage = $this->lead('2026-11-06');
+        $this->soldBy(self::FSA, $onCraPage, '2026-06-01');
+        $byPageName = $this->lead('2026-11-06');
+        $this->soldBy(self::FSA, $byPageName, '2026-06-01', pageId: null, pageName: ' clear sight  HUB');
+        $unpublishedPage = $this->lead('2026-11-06');
+        $this->soldBy(self::FSA, $unpublishedPage, '2026-06-01', pageId: '2002');
+        $otherPage = $this->lead('2026-11-06');
+        $this->soldBy(self::FSA, $otherPage, '2026-06-01', pageId: '9999', pageName: 'Madam Mystic');
+        $noPage = $this->lead('2026-11-06');
+        $this->soldBy(self::FSA, $noPage, '2026-06-01', pageId: null);
+        // Her buddy sold on a CRA page first, then on another page last: the latest order rules her out.
+        $movedPage = $this->lead('2026-11-06');
+        $this->soldBy(self::FSA, $movedPage, '2026-05-01');
+        $this->soldBy(self::FSA, $movedPage, '2026-06-01', pageId: '9999');
+
+        $owners = app(ExclusiveFsaCustomers::class)->for(collect([$onCraPage, $byPageName, $unpublishedPage, $otherPage, $noPage, $movedPage])
+            ->map(fn (Lead $lead) => LeadGenerator::normalizePhone($lead->phone_number))->all());
+
+        $this->assertSame([
+            LeadGenerator::normalizePhone($onCraPage->phone_number) => $this->joanna->id,
+            LeadGenerator::normalizePhone($byPageName->phone_number) => $this->joanna->id,
+            LeadGenerator::normalizePhone($unpublishedPage->phone_number) => $this->joanna->id,
+        ], $owners);
+    }
+
+    public function test_the_recheck_takes_untouched_off_page_buddy_leads_off_her_from_buddy_only(): void
+    {
+        config(['exclusive_leads.fsd_accounts_only_from' => '2026-11-01', 'exclusive_leads.keep_listed_before' => null]);
+        $day = CarbonImmutable::parse('2026-11-06');
+        $listed = function (Lead $lead) use ($day): Lead {
+            $lead->forceFill(['assigned_to' => $this->joanna->id, 'listed_on' => $day->toDateString()])->save();
+            ExclusiveListLead::create(['user_id' => $this->joanna->id, 'list_date' => $day->toDateString(), 'lead_id' => $lead->id, 'source' => ExclusiveLeads::FSA]);
+
+            return $lead;
+        };
+        $offPage = $listed($this->lead('2026-11-06'));
+        $this->soldBy(self::FSA, $offPage, '2026-06-01', pageId: '9999');
+        $contacted = $listed($this->lead('2026-11-06'));
+        $this->soldBy(self::FSA, $contacted, '2026-06-01', pageId: '9999');
+        $contacted->forceFill(['contact_time' => now()])->save();
+        $onPage = $listed($this->lead('2026-11-06'));
+        $this->soldBy(self::FSA, $onPage, '2026-06-01');
+        // Another CRA's customer: an older rule's group, which the buddy cleanup leaves alone.
+        $reginas = $listed($this->lead('2026-11-06'));
+        $this->soldBy($this->regina->pancake_name, $reginas, '2026-06-01');
+        $heldOffPage = $this->lead('2026-11-10');
+        $this->soldBy(self::FSA, $heldOffPage, '2026-06-01', pageId: '9999');
+        ExclusiveReservedLead::create(['user_id' => $this->joanna->id, 'month' => '2026-11-01', 'lead_id' => $heldOffPage->id, 'source' => ExclusiveLeads::FSA]);
+
+        $exclusive = app(ExclusiveLeads::class);
+        $found = $exclusive->recheck($this->joanna, $day);
+
+        $this->assertSame([$offPage->id], $found[ExclusiveLeads::FSD_NOT_BUDDY]->pluck('lead.id')->all());
+        $this->assertSame([$heldOffPage->id], $found[ExclusiveLeads::FSD_HELD_NOT_BUDDY]->pluck('lead.id')->all());
+
+        $this->assertSame([$reginas->id], $found[ExclusiveLeads::OWNED_UNTOUCHED]->pluck('lead.id')->all());
+
+        $this->assertSame(2, $exclusive->applyRecheck($this->joanna, $day, $found, [ExclusiveLeads::FSD_NOT_BUDDY, ExclusiveLeads::FSD_HELD_NOT_BUDDY]));
+        $this->assertSame($this->joanna->id, $reginas->fresh()->assigned_to);
+        $this->assertNull($offPage->fresh()->assigned_to);
+        $this->assertFalse(ExclusiveListLead::where('lead_id', $offPage->id)->exists());
+        $this->assertFalse(ExclusiveReservedLead::where('lead_id', $heldOffPage->id)->exists());
+        // A contacted lead never moves, and a buddy customer on a CRA page stays hers.
+        $this->assertSame($this->joanna->id, $contacted->fresh()->assigned_to);
+        $this->assertSame($this->joanna->id, $onPage->fresh()->assigned_to);
     }
 
     public function test_a_supervisor_adds_and_removes_an_fsa_account_and_the_customer_follows(): void
