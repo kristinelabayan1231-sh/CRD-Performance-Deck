@@ -1,8 +1,8 @@
 {{-- The Exclusive Lead Tracker's header, the same on every one of its screens: the title (Settings and My schedule on
-     the right), the tabs under it (Leads and goals · Conversations · Ready to order), then the open tab's sub-tabs with the
-     CRA picker. Pass $headerCra (the exclusive CRA shown), $tab ('leads' | 'conversations' | 'ready' | 'none') and $sub ('day' | 'month' |
-     'texts' | 'replies' | 'followups' | 'noresponse' | null); on the tracker page also $goalView and $readOnly, on
-     Conversations $counts (reply, follow_ups, no_response). --}}
+     the right), the tabs under it (Leads and goals · Conversations · Opted out · Ready to order), then the open tab's sub-tabs with the
+     CRA picker. Pass $headerCra (the exclusive CRA shown), $tab ('leads' | 'conversations' | 'optedout' | 'ready' | 'none') and $sub ('day' | 'month' |
+     'texts' | 'replies' | 'followups' | 'noresponse' | 'stop' | 'asked' | null); on the tracker page also $goalView and $readOnly, on
+     Conversations $counts (reply, follow_ups, no_response), on Opted out $optedOutCounts (all, stop, asked). --}}
 @php
     $headerUser = auth()->user();
     $headerCra ??= null;
@@ -21,6 +21,8 @@
     ];
     if ($canSms) {
         $tabs[] = ['Conversations', route('sms-reminders.conversations.index', $craQuery), $tab === 'conversations', $toAnswer, 'M4 5h16v11H9l-5 4z'];
+        $optedOutCounts ??= app(\App\Services\SmsConversations::class)->optedOutCounts(! $viewAllTexts ? $headerUser->id : $headerCra?->id);
+        $tabs[] = ['Opted out', route('sms-reminders.opted-out.index', $craQuery), $tab === 'optedout', $optedOutCounts['all'], 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M5.6 5.6l12.8 12.8'];
         $readyCount = $counts['ready'] ?? app(\App\Services\SmsConversations::class)->readyCount(! $viewAllTexts ? $headerUser->id : $headerCra?->id);
         $tabs[] = ['Ready to order', route('sms-reminders.ready.index', $craQuery), $tab === 'ready', $readyCount, 'M6 6h15l-1.5 9h-12zM6 6 5 3H2'];
     }
@@ -37,6 +39,11 @@
             ['Replies', route('sms-reminders.conversations.index', $craQuery), $sub === 'replies', $counts['reply'] ?? null, null],
             ['Follow-ups', route('sms-reminders.follow-ups.index', $craQuery), $sub === 'followups', $counts['follow_ups'] ?? null, null],
             ['No response', route('sms-reminders.no-response', $craQuery), $sub === 'noresponse', $counts['no_response'] ?? null, null],
+        ],
+        'optedout' => [
+            ['All', route('sms-reminders.opted-out.index', $craQuery), $sub === null, $optedOutCounts['all'] ?? null, null],
+            ['Replied STOP', route('sms-reminders.opted-out.index', [...$craQuery, 'how' => 'stop']), $sub === 'stop', $optedOutCounts['stop'] ?? null, null],
+            ['Asked their CRA', route('sms-reminders.opted-out.index', [...$craQuery, 'how' => 'asked']), $sub === 'asked', $optedOutCounts['asked'] ?? null, null],
         ],
         default => [],
     };
@@ -75,7 +82,9 @@
                 <svg @class(['size-4', 'text-brand-500' => $active]) fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{ $icon }}"/></svg>
                 {{ $label }}
                 @if ($badge)
-                    <span title="{{ $label === 'Ready to order' ? 'Customers waiting for their order' : 'Replies to answer' }}" @class(['grid min-w-5 place-items-center rounded-full px-1.5 text-xs font-bold tabular-nums', 'bg-coral-700 text-white' => $label !== 'Ready to order', 'bg-brand-500 text-ink' => $label === 'Ready to order'])>{{ number_format($badge) }}</span>
+                    <span title="{{ match ($label) { 'Ready to order' => 'Customers waiting for their order', 'Opted out' => 'Customers who get no texts', default => 'Replies to answer' } }}" @class(['grid min-w-5 place-items-center rounded-full px-1.5 text-xs font-bold tabular-nums',
+                        'bg-coral-700 text-white' => $label === 'Conversations', 'bg-brand-500 text-ink' => $label === 'Ready to order',
+                        'bg-[#ececea] text-ink' => $label === 'Opted out'])>{{ number_format($badge) }}</span>
                 @endif
             </a>
         @endforeach

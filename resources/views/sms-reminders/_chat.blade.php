@@ -1,5 +1,6 @@
 {{-- One customer's chat: header actions, steps, messages and the reply box. Conversations and the tracker's conversation panel.
-     Needs: $thread, $phone, $optedOut, $canDial, $templates, $counts, $earlierUrl; optional $createOrderUrl (Ready to order). --}}
+     Needs: $thread, $phone, $optedOut, $canDial, $templates, $counts, $earlierUrl; optional $createOrderUrl (Ready to order),
+     $optOutFacts (label => value) and $allowButton (Opted out). --}}
 @php($tz = config('segmentation.timezone'))
 {{-- $compact (the tracker's customer panel, whose header already has the customer and Call): small steps, and Follow-up /
      Answered / Mark reordered under the reply box --}}
@@ -51,6 +52,15 @@
             </div>
         </div>
         @endunless
+
+        {{-- Opted out: how and when they asked to get no texts, their CRA, products and last text --}}
+        @isset($optOutFacts)
+            <p class="flex flex-wrap gap-x-5 gap-y-1 border-b border-line px-4 py-2.5 text-xs text-muted">
+                @foreach ($optOutFacts as $label => $value)
+                    <span>{{ $label }}: <b class="font-semibold text-ink">{{ $value }}</b></span>
+                @endforeach
+            </p>
+        @endisset
 
         {{-- The reminder and its follow-ups, each with why it didn't bring a reorder --}}
         @if ($thread['steps'] && $compact)
@@ -112,7 +122,15 @@
         </div>
 
         <div @class(['border-t border-line', 'px-4 py-3' => ! $compact, 'shrink-0 px-3 py-2.5' => $compact])>
-            @if ($optedOut)
+            @if ($optedOut && ($allowButton ?? false))
+                {{-- Opted out tab: a plain button, confirmed first --}}
+                <form method="POST" action="{{ route('sms-reminders.conversations.allow', $phone) }}" class="flex flex-wrap items-center gap-3 rounded-xl border border-[#d9d9d6] px-3.5 py-3"
+                      onsubmit="return confirm(@js(($latest->customer_name ?: 'This customer').' asked not to be texted. Text them again? Their reminders for today or later go back on Today\'s texts.'))">
+                    @csrf
+                    <p class="min-w-56 flex-1 text-sm">Only allow texts again if the customer asked for them, for example on a call.</p>
+                    <button type="submit" class="h-9 rounded-full bg-ink px-4 text-xs font-semibold text-white hover:bg-black">Allow texts again</button>
+                </form>
+            @elseif ($optedOut)
                 <form method="POST" action="{{ route('sms-reminders.conversations.allow', $phone) }}" class="flex flex-wrap items-center justify-between gap-2">
                     @csrf
                     <p class="text-sm text-coral-700">This customer asked not to be texted: they get no texts.</p>

@@ -116,6 +116,75 @@ class SmsConversations
     }
 
     /**
+     * Opted out: customers who get no texts, because they replied STOP (or HINTO, AYAW…) or their CRA marked them
+     * "Asked not to be texted". Newest first; $how narrows to 'stop' or 'asked'. A customer belongs to the CRA of their
+     * latest text; numbers with no text show only when every CRA is shown.
+     *
+     * @return LengthAwarePaginator<int, array{phone_key: string, name: ?string, number: string, products: string, how: string, reason: string, at: CarbonImmutable, last_texted: ?CarbonImmutable}>
+     */
+    public function optedOut(?int $craId, ?string $how, ?string $search, int $page): LengthAwarePaginator
+    {
+        $rows = $this->optedOutRows($craId)
+            ->when($how, fn (Collection $rows) => $rows->where('how', $how));
+
+        if ($search !== null && trim($search) !== '') {
+            $term = mb_strtolower(trim($search));
+            $digits = substr((string) preg_replace('/\D+/', '', $term), -10);
+            $rows = $rows->filter(fn (array $row) => str_contains(mb_strtolower((string) $row['name']), $term)
+                || (strlen($digits) >= 4 && str_contains($row['phone_key'], $digits)));
+        }
+
+        $pageRows = $rows->values()->forPage($page, self::PER_PAGE)->values();
+        $lastTexted = RestockReminder::whereIn('phone_key', $pageRows->pluck('phone_key'))->where('status', RestockReminder::SENT)
+            ->selectRaw('phone_key, max(sent_at) as last_at')->groupBy('phone_key')->pluck('last_at', 'phone_key');
+        $pageRows = $pageRows->map(fn (array $row) => [...$row,
+            'last_texted' => isset($lastTexted[$row['phone_key']]) ? CarbonImmutable::parse($lastTexted[$row['phone_key']], 'UTC') : null]);
+
+        return new LengthAwarePaginator($pageRows, $rows->count(), self::PER_PAGE, $page, ['path' => request()->url(), 'query' => request()->query()]);
+    }
+
+    /**
+     * How many customers opted out for $craId (null = every CRA): all, replied STOP, asked their CRA.
+     *
+     * @return array{all: int, stop: int, asked: int}
+     */
+    public function optedOutCounts(?int $craId): array
+    {
+        $rows = $this->optedOutRows($craId);
+
+        return ['all' => $rows->count(), 'stop' => $rows->where('how', 'stop')->count(), 'asked' => $rows->where('how', 'asked')->count()];
+    }
+
+    /**
+     * Every opted-out number of $craId, newest first, with the customer from their latest text.
+     *
+     * @return Collection<int, array{phone_key: string, name: ?string, number: string, products: string, how: string, reason: string, at: CarbonImmutable}>
+     */
+    private function optedOutRows(?int $craId): Collection
+    {
+        $optedOut = DoNotText::orderByDesc('created_at')->orderByDesc('id')->get(['phone_key', 'reason', 'created_at']);
+        $latest = RestockReminder::whereIn('phone_key', $optedOut->pluck('phone_key'))->orderByDesc('remind_on')->orderByDesc('id')
+            ->get(['phone_key', 'customer_name', 'phone_number', 'products', 'user_id'])->unique('phone_key')->keyBy('phone_key');
+
+        return $optedOut
+            ->filter(fn (DoNotText $row) => $craId === null || $latest->get($row->phone_key)?->user_id === $craId)
+            ->map(function (DoNotText $row) use ($latest) {
+                $text = $latest->get($row->phone_key);
+
+                return [
+                    'phone_key' => $row->phone_key,
+                    'name' => $text?->customer_name,
+                    'number' => (string) ($text?->phone_number ?? $row->phone_key),
+                    'products' => (string) $text?->products,
+                    'how' => str_starts_with($row->reason, 'Replied') ? 'stop' : 'asked',
+                    'reason' => $row->reason,
+                    'at' => CarbonImmutable::parse($row->created_at),
+                ];
+            })
+            ->values();
+    }
+
+    /**
      * How many customers are ready to order for $craId (null = every CRA): the Ready to order tab's count.
      */
     public function readyCount(?int $craId): int
