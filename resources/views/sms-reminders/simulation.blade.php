@@ -1,4 +1,4 @@
-{{-- Conversations → Simulation (super admin): a made-up chat with the AI follow-up agent. Nothing is sent. --}}
+{{-- Conversations → Simulation (super admins and CRA supervisors): a made-up chat with the AI follow-up agent. Nothing is sent. --}}
 @php
     $control = 'h-10 w-full rounded-lg border border-line bg-white px-3 text-sm focus:border-brand-500 focus:ring-2 focus:ring-brand-200 focus:outline-none';
     $exclusiveHeaderCra = auth()->user()->can('exclusive_leads.view') ? \App\Support\SmsSettings::exclusiveCra(auth()->user()) : null;
