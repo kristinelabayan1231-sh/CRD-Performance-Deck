@@ -235,7 +235,17 @@
                                             @endif
                                             @include('customers._buyer-pill', ['type' => $buyerTypes[(string) $row['phone_key']] ?? null, 'class' => 'ml-1'])
                                         </td>
-                                        <td class="px-4 py-2.5 tabular-nums">{{ $row['phone_number'] }}</td>
+                                        <td class="px-4 py-2.5 tabular-nums">
+                                            <span class="inline-flex items-center gap-1.5">
+                                                <span>{{ $row['phone_number'] }}</span>
+                                                {{-- Copies the number; a check shows for a moment --}}
+                                                <button type="button" aria-label="Copy {{ $row['customer_name'] }}'s number" title="Copy number" class="rounded p-0.5 text-muted hover:text-ink"
+                                                        onclick="navigator.clipboard.writeText(this.previousElementSibling.textContent.trim()); const icons = this.children; icons[0].classList.add('hidden'); icons[1].classList.remove('hidden'); this.title = 'Copied'; setTimeout(() => { icons[0].classList.remove('hidden'); icons[1].classList.add('hidden'); this.title = 'Copy number'; }, 1500)">
+                                                    <svg class="size-[0.9375rem]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg>
+                                                    <svg class="hidden size-[0.9375rem] text-teal-700" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="m5 12 5 5 9-10"/></svg>
+                                                </button>
+                                            </span>
+                                        </td>
                                         <td class="px-4 py-2.5 tabular-nums">{{ $row['last_delivered'] ? \Carbon\CarbonImmutable::parse($row['last_delivered'])->format('M j, Y') : '—' }}</td>
                                         <td class="px-4 py-2.5 tabular-nums">
                                             <span class="font-semibold text-coral-700">{{ $opensOn->format('M j') }}</span>
