@@ -161,14 +161,14 @@ class RetentionDaily
                 ->orWhereIn('cvr.user_id', $cras->pluck('id')))
             ->toBase()
             ->select(['pancake_orders.id', 'pancake_orders.ordered_on', 'pancake_orders.seller_name', 'pancake_orders.status',
-                'pancake_orders.phone_key', 'pancake_orders.total_price', 'pancake_orders.total_discount', 'pancake_orders.shecom_sales', 'cvr.user_id as counted_for'])
+                'pancake_orders.phone_key', 'pancake_orders.total_price', 'pancake_orders.total_discount', 'pancake_orders.items_total', 'pancake_orders.shecom_sales', 'cvr.user_id as counted_for'])
             ->lazyById(2000, 'pancake_orders.id', 'id')
             ->each(function (object $order) use (&$orders, $accounts) {
                 $orders[substr((string) $order->ordered_on, 0, 10)][] = [
                     'cra' => $order->counted_for !== null ? (int) $order->counted_for : $accounts[$order->seller_name],
                     'status' => $order->status === null ? null : (int) $order->status,
                     // PancakeOrder::sales(): Shecom's amount once synced, else Pancake's total plus its discount.
-                    'sales' => (float) ($order->shecom_sales ?? $order->total_price + ($order->total_discount ?? 0)),
+                    'sales' => (float) ($order->shecom_sales ?? $order->items_total ?? $order->total_price + ($order->total_discount ?? 0)),
                     'phone_key' => $order->phone_key,
                 ];
             });

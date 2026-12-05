@@ -7,6 +7,7 @@ never needs to re-read the whole PDF. Newest first.
 
 <!-- Add one line per user-facing change: `- YYYY-MM-DD · <Module> · <what changed> · shots: <screenshot names>` -->
 
+- 2026-12-05 · CVR Tracker + sales figures · Before Shecom has an order, its Amount is the items at their price (no shipping fee). A GCash-prepaid order discounted to 0 is no longer counted twice (₱8,000 showed as ₱16,000); the Discounted pill still shows · shots: none
 - 2026-12-05 · CRA Dashboard · Your customers at risk list: a copy button beside each contact number and a copy-all by the Contact # header, copied like the trackers' so Pancake's search reads them · shots: cra-dashboard
 - 2026-12-05 · CRA Dashboard · The Your customers at risk card opens a list of the CRA's own customers (tabs Open now · Within 7 days, with the date each opens to other CRAs). Claim again on a row keeps the customer for 30 more days; a CRA can only claim their own customer when it's open or opens within 7 days · shots: cra-dashboard
 - 2026-12-04 · Customer Database · Reseller / Personal Use pills from the Pancake order tags CRD - RESELLER and CRD - PERSONAL USE (latest tagged order decides; both tags = Reseller), shown wherever High AOV / VIP shows (Customer Database, customer pop-up, High AOV CVR & VIP, Churn, Segmentation Tracker, CRA dashboard, Presentation Board customers, Conversion orders). New Buyer type filter (All · Reseller · Personal use · Not tagged) on Customers. High AOV CVR & VIP's PU/Reseller column is now the read-only pill (no dropdown) · shots: customers, high-value

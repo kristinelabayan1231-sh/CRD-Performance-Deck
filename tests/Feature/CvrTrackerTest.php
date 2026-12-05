@@ -72,6 +72,35 @@ class CvrTrackerTest extends TestCase
         ]);
     }
 
+    public function test_an_order_counts_its_items_until_shecom_has_it_not_pancakes_total_plus_discount(): void
+    {
+        Http::swap(new Factory);
+        config(['services.pancake.key' => 'pos-key', 'services.pancake.shop_id' => '1']);
+        $tag = config('segmentation.conversion_tags.segmentation');
+        $order = fn (int $id, float $total, float $discount, int $price) => ['display_id' => $id, 'inserted_at' => '2026-10-12T02:00:00',
+            'status' => 1, 'total_price' => $total, 'total_discount' => $discount, 'tags' => [$tag],
+            'assigning_seller' => ['id' => 'rv', 'name' => 'Regina V'], 'bill_phone_number' => "0917000{$id}",
+            'items' => [['quantity' => 1, 'variation_info' => ['name' => 'Pterygium Drops', 'retail_price' => $price]]]];
+        Http::fake(fn (Request $request) => Http::response(['success' => true, 'total_pages' => 1, 'data' => [
+            // Paid by GCash, discounted to 0 on the waybill, but Pancake still sends the full total (order 1402512).
+            $order(1001, 8000, 8000, 8000),
+            // Pancake's total adds the ₱40 shipping fee, which Shecom doesn't count.
+            $order(1002, 579, 0, 539),
+        ]]));
+
+        $this->artisan('pancake:sync', ['--orders' => true, '--from' => self::DAY, '--to' => self::DAY])->assertSuccessful();
+
+        $response = $this->actingAs($this->regina)->get(route('cvr-tracker.index', ['date' => self::DAY]))->assertOk();
+        $data = $response->viewData('data');
+        $this->assertSame([8000.0, 539.0], array_column($data['orders'], 'amount'));
+        $this->assertSame(8539.0, $data['summary']['gross']);
+        $response->assertSee('Discounted: ₱8,000');
+
+        // Shecom's amount, once synced, still comes first.
+        PancakeOrder::where('pancake_order_id', '1001')->update(['shecom_sales' => 7500]);
+        $this->assertSame(7500.0, PancakeOrder::firstWhere('pancake_order_id', '1001')->sales());
+    }
+
     public function test_cra_sees_their_tagged_orders_and_the_days_numbers(): void
     {
         // Assigned: the number is an assigned lead, even on another CRA's list.

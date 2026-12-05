@@ -41,7 +41,7 @@ class CraPerformance
         PancakeOrder::where(fn ($q) => $q->whereIn('seller_name', array_keys($sellers) ?: [''])->orWhereIn('pancake_order_id', $claimedHere ?: ['']))
             ->where('ordered_on', '>=', $from->toDateString())->where('ordered_on', '<', $to->addDay()->toDateString())
             ->where(fn ($q) => $q->whereNull('status')->orWhere('status', '!=', self::DELETED))
-            ->toBase()->select(['id', 'pancake_order_id', 'seller_name', 'status', 'items', 'total_price', 'shecom_sales', 'total_discount', 'ordered_on'])
+            ->toBase()->select(['id', 'pancake_order_id', 'seller_name', 'status', 'items', 'total_price', 'shecom_sales', 'total_discount', 'items_total', 'ordered_on'])
             ->lazyById(2000, 'id')
             ->each(function (object $order) use (&$orders, &$keys, $claimed, $sellers) {
                 // A CRA's other account counts on their own account's row when that row is shown.
@@ -58,7 +58,7 @@ class CraPerformance
                     'status' => $order->status === null ? -1 : (int) $order->status,
                     'product' => $this->mainProduct(json_decode((string) $order->items, true) ?? [], substr((string) $order->ordered_on, 0, 10)),
                     // The order's value before Pancake's discount (PancakeOrder::sales()).
-                    'sales' => (float) ($order->shecom_sales ?? $order->total_price + ($order->total_discount ?? 0)),
+                    'sales' => (float) ($order->shecom_sales ?? $order->items_total ?? $order->total_price + ($order->total_discount ?? 0)),
                     'discount' => (float) ($order->total_discount ?? 0),
                 ];
             });

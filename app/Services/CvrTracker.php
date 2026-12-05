@@ -52,7 +52,7 @@ class CvrTracker
 
         // Canceled: not listed, but in gross sales as on the dashboard (by their Type of Order, corrected or tagged). Deleted: left out.
         $notCounted = $this->ordersQuery($cra, $day, counted: false)->where('status', PancakeOrder::CANCELED)
-            ->get(['pancake_order_id', 'phone_key', 'conversion_type', 'total_price', 'total_discount', 'shecom_sales']);
+            ->get(['pancake_order_id', 'phone_key', 'conversion_type', 'total_price', 'total_discount', 'items_total', 'shecom_sales']);
         $types = CvrOrderEntry::whereIn('pancake_order_id', $notCounted->pluck('pancake_order_id'))->whereNotNull('order_type')->pluck('order_type', 'pancake_order_id');
         $canceled = $notCounted->map(fn (PancakeOrder $order) => [
             'type' => $types[$order->pancake_order_id] ?? $order->conversion_type,
@@ -72,7 +72,7 @@ class CvrTracker
                 'page' => $order->page_name,
                 'customer' => $order->customer_name,
                 'amount' => $order->sales(),
-                // Pancake's discount on the order (the Amount is after it).
+                // Pancake's discount on the order (the Amount is before it, as Shecom counts it).
                 'discount' => (float) ($order->total_discount ?? 0),
                 'assigned' => self::isAssignedLead($order, $entry, $assigned),
                 'matched' => $matched,
@@ -123,7 +123,7 @@ class CvrTracker
 
         foreach ($cras as $cra) {
             $totals[$cra->id] = [];
-            foreach ($this->ordersQuery($cra, $day)->get(['page_id', 'page_name', 'total_price', 'total_discount', 'shecom_sales']) as $order) {
+            foreach ($this->ordersQuery($cra, $day)->get(['page_id', 'page_name', 'total_price', 'total_discount', 'items_total', 'shecom_sales']) as $order) {
                 $missingPage = $missingPage || ($order->page_id === null && $order->page_name === null);
                 $page = $pageOf($order);
                 if ($page !== null) {
@@ -142,7 +142,7 @@ class CvrTracker
     private function orders(User $cra, CarbonImmutable $day): Collection
     {
         return $this->ordersQuery($cra, $day)
-            ->get(['id', 'pancake_order_id', 'ordered_at', 'seller_name', 'customer_name', 'phone_number', 'phone_key', 'page_name', 'conversion_type', 'total_price', 'total_discount', 'shecom_sales']);
+            ->get(['id', 'pancake_order_id', 'ordered_at', 'seller_name', 'customer_name', 'phone_number', 'phone_key', 'page_name', 'conversion_type', 'total_price', 'total_discount', 'items_total', 'shecom_sales']);
     }
 
     /**

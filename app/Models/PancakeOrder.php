@@ -12,7 +12,7 @@ use Illuminate\Database\Eloquent\Model;
  */
 #[Fillable([
     'pancake_order_id', 'ordered_on', 'ordered_at', 'seller_pancake_id', 'seller_name', 'customer_name',
-    'phone_number', 'phone_key', 'status', 'status_name', 'total_price', 'total_discount', 'items', 'non_crd', 'tsd_upsell', 'page_name', 'page_id', 'conversation_id', 'tags', 'conversion_type',
+    'phone_number', 'phone_key', 'status', 'status_name', 'total_price', 'total_discount', 'items_total', 'items', 'non_crd', 'tsd_upsell', 'page_name', 'page_id', 'conversation_id', 'tags', 'conversion_type',
 ])]
 class PancakeOrder extends Model
 {
@@ -51,6 +51,7 @@ class PancakeOrder extends Model
             'shecom_tsd_sales' => 'decimal:2',
             'shecom_product_cost' => 'decimal:2',
             'total_discount' => 'decimal:2',
+            'items_total' => 'decimal:2',
             'tags' => 'array',
             'items' => 'array',
             'non_crd' => 'boolean',
@@ -59,13 +60,34 @@ class PancakeOrder extends Model
     }
 
     /**
-     * The CRA's sale, as Shecom counts it: Shecom's amount (without the child TSD row) once synced, else Pancake's total
-     * plus its discount (a GCash payment or prepayment is entered in Pancake as a discount; Shecom counts the full price).
-     * Load total_discount with total_price and shecom_sales.
+     * sales() in SQL, for queries that sum it.
+     */
+    public const SALES_SQL = 'coalesce(shecom_sales, items_total, total_price + coalesce(total_discount, 0))';
+
+    /**
+     * The CRA's sale, as Shecom counts it: Shecom's amount (without the child TSD row) once synced, else the items at
+     * their price, else Pancake's total plus its discount. Shecom counts the full price before a discount (a GCash
+     * payment or prepayment is entered in Pancake as a discount) and without the shipping fee. Pancake's total can't be
+     * trusted for that: a GCash order discounted to 0 can still come with the full total.
+     * Load items_total and total_discount with total_price and shecom_sales.
      */
     public function sales(): float
     {
-        return (float) ($this->shecom_sales ?? $this->total_price + ($this->total_discount ?? 0));
+        return (float) ($this->shecom_sales ?? $this->items_total ?? $this->total_price + ($this->total_discount ?? 0));
+    }
+
+    /**
+     * The items at their price (qty × price), or null when an item has no price.
+     *
+     * @param  list<array{qty?: int, price?: float|int|null}>  $items
+     */
+    public static function itemsTotalOf(array $items): ?float
+    {
+        if ($items === [] || in_array(null, array_map(fn (array $item) => $item['price'] ?? null, $items), true)) {
+            return null;
+        }
+
+        return (float) array_sum(array_map(fn (array $item) => max(1, (int) ($item['qty'] ?? 1)) * (float) $item['price'], $items));
     }
 
     /**

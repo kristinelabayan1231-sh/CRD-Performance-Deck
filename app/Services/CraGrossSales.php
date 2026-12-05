@@ -103,7 +103,7 @@ class CraGrossSales
             return [];
         }
 
-        $sales = 'coalesce(shecom_sales, total_price + coalesce(total_discount, 0))';
+        $sales = PancakeOrder::SALES_SQL;
         $orders = fn () => PancakeAccounts::whereSoldAsCrd(PancakeOrder::query()->crdSales())
             ->where('ordered_on', '>=', $year.'-01-01')->where('ordered_on', '<', ($year + 1).'-01-01')
             ->where(fn ($query) => $query->whereNull('status')->orWhere('status', '!=', CraPerformance::DELETED));
