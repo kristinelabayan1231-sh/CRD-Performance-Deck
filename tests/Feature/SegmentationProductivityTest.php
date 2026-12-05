@@ -6,6 +6,7 @@ use App\Models\CvrOrderEntry;
 use App\Models\DeliveredOrder;
 use App\Models\DutyLogin;
 use App\Models\Lead;
+use App\Models\PancakeOrder;
 use App\Models\PancakePage;
 use App\Models\Product;
 use App\Models\Role;
@@ -354,6 +355,27 @@ class SegmentationProductivityTest extends TestCase
 
         $this->assertDatabaseHas('pancake_engagements', ['date' => '2026-07-15', 'staff_name' => 'CRD LHEI', 'engagements' => 12]);
         $this->assertDatabaseMissing('pancake_engagements', ['staff_name' => 'LHEA GATDULA']);
+    }
+
+    public function test_an_order_transferred_to_a_cra_page_is_saved_on_that_page(): void
+    {
+        $offPage = ['page_id' => '2002', 'page' => ['id' => '2002', 'name' => 'Gabay ng Kapalaran']];
+        $transferred = [...$this->order('09170000001', 'CRD REJ'), ...$offPage, 'account' => '1001', 'account_name' => 'Daily Lucky'];
+        $notCraAccount = [...$this->order('09170000002', 'CRD REJ'), ...$offPage, 'account' => '3003', 'account_name' => 'Other Shop'];
+        $this->orders = [$transferred, $notCraAccount];
+
+        app(PancakeSync::class)->sync(Lead::today());
+
+        $this->assertDatabaseHas('pancake_orders', ['pancake_order_id' => (string) $transferred['display_id'], 'page_id' => '1001', 'page_name' => 'Trusted Eye Care']);
+        $this->assertDatabaseHas('pancake_orders', ['pancake_order_id' => (string) $notCraAccount['display_id'], 'page_id' => '2002', 'page_name' => 'Gabay ng Kapalaran']);
+
+        // Transferred after it was saved: the changed-orders refresh moves it too.
+        PancakeOrder::where('pancake_order_id', (string) $transferred['display_id'])->update(['page_id' => '2002', 'page_name' => 'Gabay ng Kapalaran']);
+
+        app(PancakeSync::class)->refreshTags(Lead::today());
+
+        $this->assertDatabaseHas('pancake_orders', ['pancake_order_id' => (string) $transferred['display_id'], 'page_id' => '1001', 'page_name' => 'Trusted Eye Care']);
+        $this->assertDatabaseHas('pancake_orders', ['pancake_order_id' => (string) $notCraAccount['display_id'], 'page_id' => '2002']);
     }
 
     public function test_orders_use_the_api_key_before_an_access_token_and_ask_only_for_needed_fields(): void
