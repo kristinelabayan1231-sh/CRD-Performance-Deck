@@ -260,7 +260,7 @@ class PancakeSync
                 $chunk->map(fn (array $row) => [...$row, 'created_at' => $now, 'updated_at' => $now])->all(),
                 ['pancake_order_id'],
                 ['ordered_on', 'ordered_at', 'seller_pancake_id', 'seller_name', 'customer_name', 'phone_number',
-                    'phone_key', 'status', 'status_name', 'total_price', 'total_discount', 'items', 'non_crd', 'tsd_upsell', 'page_name', 'page_id', 'conversation_id', 'tags', 'conversion_type', 'updated_at'],
+                    'phone_key', 'status', 'status_name', 'total_price', 'total_discount', 'items_total', 'items', 'non_crd', 'tsd_upsell', 'page_name', 'page_id', 'conversation_id', 'tags', 'conversion_type', 'updated_at'],
             );
         }
     }
@@ -354,6 +354,7 @@ class PancakeSync
                     ...(array_key_exists('total_price', $order) ? [
                         'total_price' => (float) ($order['total_price'] ?? 0),
                         'total_discount' => (float) ($order['total_discount'] ?? 0),
+                        'items_total' => PancakeOrder::itemsTotalOf($order['items'] ?? []),
                         'items' => $order['items'] ?? [],
                     ] : []),
                     // Orders sent without the field stay on their saved day.
@@ -367,7 +368,7 @@ class PancakeSync
         foreach ($changed->keys()->chunk(500) as $ids) {
             PancakeOrder::whereIn('pancake_order_id', $ids->values())
                 ->get(['id', 'pancake_order_id', 'ordered_on', 'ordered_at', 'phone_key', 'tags', 'conversion_type', 'status', 'status_name', 'seller_pancake_id', 'seller_name',
-                    'total_price', 'total_discount', 'items', 'non_crd', 'tsd_upsell'])
+                    'total_price', 'total_discount', 'items_total', 'items', 'non_crd', 'tsd_upsell'])
                 ->each(function (PancakeOrder $order) use ($changed, &$updated, &$movedOrders) {
                     $fresh = $changed[$order->pancake_order_id];
                     $savedDay = $order->ordered_on;
@@ -721,6 +722,7 @@ class PancakeSync
             'status_name' => $order['status_name'] ?? null,
             'total_price' => (float) ($order['total_price'] ?? 0),
             'total_discount' => (float) ($order['total_discount'] ?? 0),
+            'items_total' => PancakeOrder::itemsTotalOf($order['items'] ?? []),
             'items' => json_encode($order['items'] ?? []),
             // No product from the Product Consumption list: left out of sales, conversions and the Customer Database.
             // (A product added later counts from its day: ProductCatalog.)
