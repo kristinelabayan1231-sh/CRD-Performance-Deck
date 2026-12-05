@@ -47,7 +47,8 @@ class SmsReplyReader
 
     private const STOP = [
         '/\b(wag|huwag) (na )?(kayo |ka |niyo |mo )?(mag ?text|text|i ?text)/',
-        '/\bstop (na )?(text|pag text|pagtext|sending|sms)\b/',
+        // "stop" anywhere ("please stop", "ok stop", "paki stop na"), except "nag stop" / "na stop": they stopped taking it.
+        '/(?<!nag |na )\bstop\b/',
         '/\bunsubscribe\b/',
     ];
 

@@ -39,6 +39,7 @@ use App\Http\Controllers\MonthlyCostController;
 use App\Http\Controllers\MonthlyMniController;
 use App\Http\Controllers\NicheController;
 use App\Http\Controllers\OnDutyController;
+use App\Http\Controllers\OptedOutController;
 use App\Http\Controllers\OrderDatabaseController;
 use App\Http\Controllers\OrderIssueRecheckController;
 use App\Http\Controllers\PancakeAccountController;
@@ -202,6 +203,8 @@ Route::middleware(['auth', EnsureUserIsActive::class])->group(function () {
             Route::post('/call', [SmsConversationController::class, 'call'])->middleware('throttle:20,1')->name('call');
         });
         Route::patch('/conversations/reason/{restockReminder}', [SmsConversationController::class, 'reason'])->name('conversations.reason');
+        // Opted out: customers who replied STOP or asked their CRA not to be texted.
+        Route::get('/opted-out', [OptedOutController::class, 'index'])->name('opted-out.index');
         // Ready to order: customers who said YES, with their Pancake notes and orders, and Create order (a draft until Create makes it in Pancake POS).
         Route::prefix('ready')->name('ready.')->group(function () {
             Route::get('/', [ReadyToOrderController::class, 'index'])->name('index');
