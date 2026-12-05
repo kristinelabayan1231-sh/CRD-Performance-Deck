@@ -350,6 +350,44 @@ class SmsAiAgentTest extends TestCase
         $this->assertNotNull($second->fresh()->handed_at);
     }
 
+    public function test_the_answer_format_sent_to_claude_follows_the_structured_output_rules(): void
+    {
+        $this->text('09170000001');
+        $this->reply('09170000001', 'order po');
+
+        $problems = [];
+        $check = function (array $node, string $path) use (&$check, &$problems): void {
+            if (isset($node['type']) && ! is_string($node['type'])) {
+                $problems[] = "{$path}: a list of types (use anyOf with null)";
+            }
+            foreach ($node['enum'] ?? [] as $value) {
+                if (! is_string($value) || ($node['type'] ?? null) !== 'string') {
+                    $problems[] = "{$path}: enum value ".var_export($value, true).' does not match the type';
+                }
+            }
+            if (($node['type'] ?? null) === 'object') {
+                if (($node['additionalProperties'] ?? null) !== false) {
+                    $problems[] = "{$path}: objects need additionalProperties false";
+                }
+                if (array_diff(array_keys($node['properties'] ?? []), $node['required'] ?? []) !== []) {
+                    $problems[] = "{$path}: every property must be required";
+                }
+            }
+            foreach ($node['properties'] ?? [] as $name => $child) {
+                $check($child, "{$path}.{$name}");
+            }
+            foreach ($node['anyOf'] ?? [] as $i => $child) {
+                $check($child, "{$path}.anyOf[{$i}]");
+            }
+            if (isset($node['items'])) {
+                $check($node['items'], "{$path}[]");
+            }
+        };
+        $check($this->brain->schemas[0], 'schema');
+
+        $this->assertSame([], $problems);
+    }
+
     public function test_an_admin_sets_each_cras_shift_and_ai_switch_in_settings(): void
     {
         $admin = User::create(['email' => 'admin@example.com', 'role_id' => Role::superAdmin()->id, 'is_active' => true]);
@@ -423,6 +461,9 @@ class FakeSmsBrain implements SmsAiBrain
     /** @var list<string> */
     public array $contexts = [];
 
+    /** @var list<array<string, mixed>> */
+    public array $schemas = [];
+
     /**
      * Readings for the next calls, in order: says('picked', ['promo_number' => 1], 'confirmed', []).
      */
@@ -437,6 +478,7 @@ class FakeSmsBrain implements SmsAiBrain
     public function decide(string $system, string $context, array $schema): array
     {
         $this->contexts[] = $context;
+        $this->schemas[] = $schema;
 
         if ($this->fails) {
             throw new RuntimeException('Claude is unreachable.');

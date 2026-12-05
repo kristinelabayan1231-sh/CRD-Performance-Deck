@@ -376,7 +376,7 @@ class SmsAiAgent
             'properties' => [
                 'category' => ['type' => 'string', 'enum' => array_keys(self::CATEGORIES)],
                 'summary' => ['type' => 'string'],
-                'promo_number' => ['type' => ['integer', 'null']],
+                'promo_number' => self::nullable(['type' => 'integer']),
                 'same_as_last' => ['type' => 'boolean'],
                 'items' => ['type' => 'array', 'items' => [
                     'type' => 'object',
@@ -384,13 +384,24 @@ class SmsAiAgent
                     'required' => ['product', 'quantity'],
                     'additionalProperties' => false,
                 ]],
-                'new_address' => ['type' => ['string', 'null']],
-                'follow_up_on' => ['type' => ['string', 'null']],
-                'reason_category' => ['type' => ['string', 'null'], 'enum' => [...array_keys(SmsDeclineReason::CATEGORIES), null]],
+                'new_address' => self::nullable(['type' => 'string']),
+                'follow_up_on' => self::nullable(['type' => 'string']),
+                'reason_category' => self::nullable(['type' => 'string', 'enum' => array_keys(SmsDeclineReason::CATEGORIES)]),
             ],
             'required' => ['category', 'summary', 'promo_number', 'same_as_last', 'items', 'new_address', 'follow_up_on', 'reason_category'],
             'additionalProperties' => false,
         ];
+    }
+
+    /**
+     * A field Claude may leave empty: anyOf the type and null (structured outputs reject a type list with an enum).
+     *
+     * @param  array<string, mixed>  $schema
+     * @return array<string, mixed>
+     */
+    private static function nullable(array $schema): array
+    {
+        return ['anyOf' => [$schema, ['type' => 'null']]];
     }
 
     /**
