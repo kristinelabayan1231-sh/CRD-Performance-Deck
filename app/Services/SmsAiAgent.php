@@ -162,7 +162,7 @@ class SmsAiAgent
         }
 
         if ($effects['opt_out'] && ! DoNotText::has($reply->phone_key)) {
-            DoNotText::create(['phone_key' => $reply->phone_key, 'reason' => $effects['opt_out'] === 'opt_out' ? 'Asked to stop (AI)' : 'Wrong number (AI)']);
+            DoNotText::create(['phone_key' => $reply->phone_key, 'reason' => $effects['opt_out'] === 'opt_out' ? 'Replied asking to stop (AI)' : 'Replied: wrong number (AI)']);
             RestockReminder::where('phone_key', $reply->phone_key)->changeable()->update(['status' => RestockReminder::SKIPPED, 'error' => 'Opted out']);
         }
 

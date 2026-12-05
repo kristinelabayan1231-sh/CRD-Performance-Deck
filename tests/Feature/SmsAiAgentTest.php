@@ -264,7 +264,7 @@ class SmsAiAgentTest extends TestCase
 
         $this->reply('09170000001', 'wag nyo na po ako i-text');
 
-        $this->assertDatabaseHas('do_not_texts', ['phone_key' => '9170000001']);
+        $this->assertDatabaseHas('do_not_texts', ['phone_key' => '9170000001', 'reason' => 'Replied asking to stop (AI)']);
         $this->assertSame(RestockReminder::SKIPPED, $waiting->fresh()->status);
         $this->assertSame('opted_out', SmsDeclineReason::sole()->category);
     }
