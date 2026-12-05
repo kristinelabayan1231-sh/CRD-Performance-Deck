@@ -42,8 +42,8 @@
             ['Follow-ups', route('sms-reminders.follow-ups.index', $craQuery), $sub === 'followups', $counts['follow_ups'] ?? null, null],
             ['No response', route('sms-reminders.no-response', $craQuery), $sub === 'noresponse', $counts['no_response'] ?? null, null],
             ['Reasons', route('sms-reminders.reasons.index', $craQuery), $sub === 'reasons', null, null],
-            // A made-up chat with the AI follow-up agent, for super admins only.
-            $headerUser->isSuperAdmin() ? ['Simulation', route('sms-reminders.simulation.index', $craQuery), $sub === 'simulation', null, null] : null,
+            // A made-up chat with the AI follow-up agent, for super admins and CRA supervisors.
+            $headerUser->canSimulateAi() ? ['Simulation', route('sms-reminders.simulation.index', $craQuery), $sub === 'simulation', null, null] : null,
         ])),
         'optedout' => [
             ['All', route('sms-reminders.opted-out.index', $craQuery), $sub === null, $optedOutCounts['all'] ?? null, null],
