@@ -213,7 +213,17 @@
                             <thead class="bg-coral/5 text-xs text-muted">
                                 <tr>
                                     <th scope="col" class="px-4 py-2.5 font-semibold">Customer</th>
-                                    <th scope="col" class="px-4 py-2.5 font-semibold">Contact #</th>
+                                    <th scope="col" class="px-4 py-2.5 font-semibold">
+                                        <span class="flex items-center gap-1">
+                                            Contact #
+                                            {{-- Every number in this list, like a Google Sheets column so Pancake's search reads them (segmentation.js) --}}
+                                            <button type="button" data-copy-phones title="Copy all contact numbers" aria-label="Copy all contact numbers in Your customers at risk"
+                                                    class="grid size-6 place-items-center rounded-md text-muted hover:bg-white hover:text-brand-600">
+                                                <svg data-copy-icon class="size-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path stroke-linecap="round" stroke-linejoin="round" d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>
+                                                <svg data-copied-icon class="hidden size-3.5 text-teal-700" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="m5 13 4 4L19 7"/></svg>
+                                            </button>
+                                        </span>
+                                    </th>
                                     <th scope="col" class="px-4 py-2.5 font-semibold">Last delivered</th>
                                     <th scope="col" class="px-4 py-2.5 font-semibold">{{ $risk === 'open' ? 'Open since' : 'Opens to other CRAs' }}</th>
                                     <th scope="col" class="px-4 py-2.5 text-right font-semibold">Total spent</th>
@@ -235,14 +245,14 @@
                                             @endif
                                             @include('customers._buyer-pill', ['type' => $buyerTypes[(string) $row['phone_key']] ?? null, 'class' => 'ml-1'])
                                         </td>
-                                        <td class="px-4 py-2.5 tabular-nums">
+                                        <td data-col="contact_number" class="px-4 py-2.5 whitespace-nowrap tabular-nums">
                                             <span class="inline-flex items-center gap-1.5">
-                                                <span>{{ $row['phone_number'] }}</span>
-                                                {{-- Copies the number; a check shows for a moment --}}
-                                                <button type="button" aria-label="Copy {{ $row['customer_name'] }}'s number" title="Copy number" class="rounded p-0.5 text-muted hover:text-ink"
-                                                        onclick="navigator.clipboard.writeText(this.previousElementSibling.textContent.trim()); const icons = this.children; icons[0].classList.add('hidden'); icons[1].classList.remove('hidden'); this.title = 'Copied'; setTimeout(() => { icons[0].classList.remove('hidden'); icons[1].classList.add('hidden'); this.title = 'Copy number'; }, 1500)">
-                                                    <svg class="size-[0.9375rem]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg>
-                                                    <svg class="hidden size-[0.9375rem] text-teal-700" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="m5 12 5 5 9-10"/></svg>
+                                                <a href="tel:{{ $row['phone_number'] }}" class="hover:text-brand-600 hover:underline">{{ $row['phone_number'] }}</a>
+                                                {{-- Copied like the trackers' numbers, so Pancake's search reads it (segmentation.js) --}}
+                                                <button type="button" data-copy-phone="{{ $row['phone_number'] }}" title="Copy number" aria-label="Copy {{ $row['customer_name'] }}'s number"
+                                                        class="grid size-6 place-items-center rounded-md text-muted hover:bg-canvas hover:text-brand-600">
+                                                    <svg data-copy-icon class="size-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path stroke-linecap="round" stroke-linejoin="round" d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>
+                                                    <svg data-copied-icon class="hidden size-3.5 text-teal-700" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="m5 13 4 4L19 7"/></svg>
                                                 </button>
                                             </span>
                                         </td>
