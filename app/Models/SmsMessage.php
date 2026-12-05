@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\TextedLeads;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -13,6 +14,14 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 #[Fillable(['restock_reminder_id', 'phone_user_id', 'sent_by', 'phone_number', 'body', 'sent_at', 'is_ai'])]
 class SmsMessage extends Model
 {
+    /**
+     * Saved only once the text went out: it caters the customer's leads on the day's exclusive list (TextedLeads).
+     */
+    protected static function booted(): void
+    {
+        static::created(fn (SmsMessage $message) => app(TextedLeads::class)->markCatered((string) $message->phone_number));
+    }
+
     protected function casts(): array
     {
         return [

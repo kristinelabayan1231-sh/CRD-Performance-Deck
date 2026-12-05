@@ -9,6 +9,7 @@ use App\Models\User;
 use App\Services\RestockReminders;
 use App\Services\SmsAiAgent;
 use App\Services\SmsSender;
+use App\Services\TextedLeads;
 use App\Support\SmsAiSettings;
 use App\Support\SmsSettings;
 use App\Support\WorkingDate;
@@ -25,7 +26,7 @@ class SendRestockSms extends Command
 
     protected $description = 'The restock text queue: on each CRA\'s schedule queue the customers of CRAs with automatic sending on, then send each CRA\'s next queued text from their phone (one a minute per phone)';
 
-    public function handle(RestockReminders $reminders, SmsSender $sender, SmsAiAgent $agent): int
+    public function handle(RestockReminders $reminders, SmsSender $sender, SmsAiAgent $agent, TextedLeads $texted): int
     {
         if (! SmsSettings::enabled()) {
             return self::SUCCESS;
@@ -121,6 +122,11 @@ class SendRestockSms extends Command
                 default => ['status' => RestockReminder::FAILED, 'attempts' => $attempts, 'error' => SmsSender::explain($result)],
             });
             $sent += $result === SmsSender::SENT ? 1 : 0;
+
+            // Sent without the phone confirming: the customer was texted, so their exclusive list leads are catered now.
+            if ($reminder->status === RestockReminder::SENT) {
+                $texted->markCatered((string) $reminder->phone_number, $reminder->lead_ids ?? []);
+            }
 
             if ($byAi && $result === SmsSender::SENT) {
                 [$least, $most] = config('sms_ai.gap_minutes');

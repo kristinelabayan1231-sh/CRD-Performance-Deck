@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\RestockReminder;
 use App\Models\User;
 use App\Services\SmsSender;
+use App\Services\TextedLeads;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -17,7 +18,7 @@ use Illuminate\Http\Request;
  */
 class SmsSentController extends Controller
 {
-    public function __invoke(Request $request): JsonResponse
+    public function __invoke(Request $request, TextedLeads $texted): JsonResponse
     {
         $phoneOwner = User::findByRecordingToken($request->bearerToken());
 
@@ -35,11 +36,16 @@ class SmsSentController extends Controller
             return response()->json(['message' => 'Phone confirmed.'], 200);
         }
 
-        $confirmed = RestockReminder::whereKey((int) $ref)->where('user_id', $phoneOwner->id)
-            ->whereIn('status', [RestockReminder::QUEUED, RestockReminder::FAILED])->whereNotNull('handed_at')
-            ->update(['status' => RestockReminder::SENT, 'sent_at' => now(), 'error' => null]);
+        $text = RestockReminder::whereKey((int) $ref)->where('user_id', $phoneOwner->id)
+            ->whereIn('status', [RestockReminder::QUEUED, RestockReminder::FAILED])->whereNotNull('handed_at')->first();
+        $text?->update(['status' => RestockReminder::SENT, 'sent_at' => now(), 'error' => null]);
 
-        return $confirmed
+        // The customer was texted: their leads on the day's exclusive list count as catered.
+        if ($text !== null) {
+            $texted->markCatered((string) $text->phone_number, $text->lead_ids ?? []);
+        }
+
+        return $text !== null
             ? response()->json(['message' => 'Text marked sent.'], 200)
             : response()->json(['message' => 'No text of this phone is waiting with that ref; ignored.'], 202);
     }

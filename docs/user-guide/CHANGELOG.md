@@ -7,6 +7,8 @@ never needs to re-read the whole PDF. Newest first.
 
 <!-- Add one line per user-facing change: `- YYYY-MM-DD · <Module> · <what changed> · shots: <screenshot names>` -->
 
+- 2026-12-05 · Exclusive Lead Tracker · A customer the system texts (list text, follow-up, hand-typed or AI reply) has their open leads on that day's list marked catered: they count in that day's catered figures and don't carry over. Leads a CRA already worked stay as they are · shots: none
+- 2026-12-05 · SMS Reminders · The reply box in Conversations and the Text box on the list grow with the message, so the whole text shows instead of two lines and a scrollbar · shots: none
 - 2026-12-05 · Conversations · Simulation sub-tab now open to CRA supervisors too (was super admin only); CRAs still can't open it · shots: none
 - 2026-12-05 · Exclusive Lead Tracker · Buddy system covers only the CRA pages (Settings → Pancake Pages) and the unpublished Clear Eye Sight page: a buddy's sale on any other page no longer makes the customer the CRA's. Untouched FSD leads that aren't a buddy customer leave her list for the pool · shots: none
 - 2026-12-05 · Exclusive Lead Tracker · New Orders Confirmed tab after Ready to order (green count = this month): every order a customer made within 7 days after our text, marked AI-assisted / Replied YES / Texted, canceled orders kept in red (own count, not in the ₱ sales). Today / This week / This month or a From–To range, newest or oldest date first, grouped by day; tiles for orders, sales, reply → order time, TSD add-ons and canceled · shots: none
