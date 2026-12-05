@@ -7,6 +7,7 @@ never needs to re-read the whole PDF. Newest first.
 
 <!-- Add one line per user-facing change: `- YYYY-MM-DD · <Module> · <what changed> · shots: <screenshot names>` -->
 
+- 2026-12-05 · Exclusive Lead Tracker · New Orders Confirmed tab after Ready to order (green count = this month): every order a customer made within 7 days after our text, marked AI-assisted / Replied YES / Texted, canceled orders kept in red (own count, not in the ₱ sales). Today / This week / This month or a From–To range, newest or oldest date first, grouped by day; tiles for orders, sales, reply → order time, TSD add-ons and canceled · shots: none
 - 2026-12-05 · Exclusive Lead Tracker · New Opted out tab before Ready to order: customers who get no texts (replied STOP / HINTO / AYAW / UNSUBSCRIBE, or asked their CRA), filters All · Replied STOP · Asked their CRA, search, their chat, and Allow texts again (confirmed first). A reply with the word "stop" anywhere ("please stop", "ok stop", "paki stop na po") now counts as STOP; "nag stop" (stopped taking it) doesn't · shots: none
 - 2026-12-05 · CVR Tracker + sales figures · Before Shecom has an order, its Amount is the items at their price (no shipping fee). A GCash-prepaid order discounted to 0 is no longer counted twice (₱8,000 showed as ₱16,000); the Discounted pill still shows · shots: none
 - 2026-12-05 · CRA Dashboard · Your customers at risk list: a copy button beside each contact number and a copy-all by the Contact # header, copied like the trackers' so Pancake's search reads them · shots: cra-dashboard

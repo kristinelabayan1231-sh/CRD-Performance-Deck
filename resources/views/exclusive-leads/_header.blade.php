@@ -1,6 +1,6 @@
 {{-- The Exclusive Lead Tracker's header, the same on every one of its screens: the title (Settings and My schedule on
      the right), the tabs under it (Leads and goals · Conversations · Opted out · Ready to order), then the open tab's sub-tabs with the
-     CRA picker. Pass $headerCra (the exclusive CRA shown), $tab ('leads' | 'conversations' | 'optedout' | 'ready' | 'none') and $sub ('day' | 'month' |
+     CRA picker. Pass $headerCra (the exclusive CRA shown), $tab ('leads' | 'conversations' | 'optedout' | 'ready' | 'confirmed' | 'none') and $sub ('day' | 'month' |
      'texts' | 'replies' | 'followups' | 'noresponse' | 'reasons' | 'simulation' | 'stop' | 'asked' | null); on the tracker page also $goalView and $readOnly, on
      Conversations $counts (reply, follow_ups, no_response), on Opted out $optedOutCounts (all, stop, asked). --}}
 @php
@@ -25,6 +25,8 @@
         $tabs[] = ['Opted out', route('sms-reminders.opted-out.index', $craQuery), $tab === 'optedout', $optedOutCounts['all'], 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M5.6 5.6l12.8 12.8'];
         $readyCount = $counts['ready'] ?? app(\App\Services\SmsConversations::class)->readyCount(! $viewAllTexts ? $headerUser->id : $headerCra?->id);
         $tabs[] = ['Ready to order', route('sms-reminders.ready.index', $craQuery), $tab === 'ready', $readyCount, 'M6 6h15l-1.5 9h-12zM6 6 5 3H2'];
+        // Orders from our texts this month (kept 10 minutes).
+        $tabs[] = ['Orders Confirmed', route('sms-reminders.orders-confirmed.index', $craQuery), $tab === 'confirmed', app(\App\Services\SmsOrdersFromTexts::class)->monthCount(! $viewAllTexts ? $headerUser->id : $headerCra?->id), 'M5 12l4 4L19 6'];
     }
 
     // [label, href (null = a Day / Month switch on the tracker page), active, count]
@@ -85,9 +87,9 @@
                 <svg @class(['size-4', 'text-brand-500' => $active]) fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{ $icon }}"/></svg>
                 {{ $label }}
                 @if ($badge)
-                    <span title="{{ match ($label) { 'Ready to order' => 'Customers waiting for their order', 'Opted out' => 'Customers who get no texts', default => 'Replies to answer' } }}" @class(['grid min-w-5 place-items-center rounded-full px-1.5 text-xs font-bold tabular-nums',
+                    <span title="{{ match ($label) { 'Ready to order' => 'Customers waiting for their order', 'Opted out' => 'Customers who get no texts', 'Orders Confirmed' => 'Orders from our texts this month', default => 'Replies to answer' } }}" @class(['grid min-w-5 place-items-center rounded-full px-1.5 text-xs font-bold tabular-nums',
                         'bg-coral-700 text-white' => $label === 'Conversations', 'bg-brand-500 text-ink' => $label === 'Ready to order',
-                        'bg-[#ececea] text-ink' => $label === 'Opted out'])>{{ number_format($badge) }}</span>
+                        'bg-[#ececea] text-ink' => $label === 'Opted out', 'bg-[#16a34a] text-white' => $label === 'Orders Confirmed'])>{{ number_format($badge) }}</span>
                 @endif
             </a>
         @endforeach

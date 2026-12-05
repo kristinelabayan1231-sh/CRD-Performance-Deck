@@ -42,6 +42,7 @@ use App\Http\Controllers\OnDutyController;
 use App\Http\Controllers\OptedOutController;
 use App\Http\Controllers\OrderDatabaseController;
 use App\Http\Controllers\OrderIssueRecheckController;
+use App\Http\Controllers\OrdersConfirmedController;
 use App\Http\Controllers\PancakeAccountController;
 use App\Http\Controllers\PancakePageController;
 use App\Http\Controllers\PancakeReservationController;
@@ -231,6 +232,7 @@ Route::middleware(['auth', EnsureUserIsActive::class])->group(function () {
         Route::delete('/follow-ups/{restockReminder}', [SmsFollowUpController::class, 'destroy'])->name('follow-ups.destroy');
         Route::get('/no-response', [SmsFollowUpController::class, 'noResponse'])->name('no-response');
         Route::get('/reasons', [SmsReasonController::class, 'index'])->name('reasons.index');
+        Route::get('/orders-confirmed', [OrdersConfirmedController::class, 'index'])->name('orders-confirmed.index');
         Route::patch('/replies/{smsReply}', [SmsReplyController::class, 'handle'])->name('replies.handle');
         Route::post('/replies/{smsReply}/call', [SmsReplyController::class, 'call'])->middleware('throttle:20,1')->name('replies.call');
         Route::get('/reorder-alerts', [SmsReplyController::class, 'alerts'])->middleware('throttle:30,1')->name('reorder-alerts');
