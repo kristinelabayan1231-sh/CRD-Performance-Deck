@@ -227,6 +227,15 @@ class User extends Authenticatable
         return (bool) $this->role?->isSuperAdmin();
     }
 
+    /**
+     * Whether they may open Conversations → Simulation (a made-up chat with the AI follow-up agent): super admins and
+     * CRA supervisors.
+     */
+    public function canSimulateAi(): bool
+    {
+        return $this->isSuperAdmin() || $this->role?->slug === Role::CRA_SUPERVISOR;
+    }
+
     public function hasPermission(string $permission): bool
     {
         return (bool) $this->role?->allows($permission);

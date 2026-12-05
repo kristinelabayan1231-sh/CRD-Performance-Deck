@@ -60,7 +60,8 @@ class ExclusiveFsdFillTest extends TestCase
 
     private function order(string $phoneKey, string $day, ?string $seller = null): void
     {
-        PancakeOrder::create(['pancake_order_id' => 'P'.++$this->seq, 'ordered_on' => $day, 'phone_key' => $phoneKey, 'seller_name' => $seller, 'status' => 3, 'total_price' => 300, 'items' => []]);
+        PancakeOrder::create(['pancake_order_id' => 'P'.++$this->seq, 'ordered_on' => $day, 'phone_key' => $phoneKey, 'seller_name' => $seller, 'status' => 3, 'total_price' => 300, 'items' => [],
+            'page_id' => array_key_first(config('exclusive_leads.page_leads.pages'))]);
     }
 
     public function test_only_fsd_customers_no_cra_handled_past_their_out_of_stock_date_become_leads_held_for_her(): void

@@ -15,7 +15,7 @@ use Illuminate\View\View;
 use Throwable;
 
 /**
- * Conversations → Simulation (super admin only): a made-up chat with the AI follow-up agent. Pick the CRA, the product
+ * Conversations → Simulation (super admins and CRA supervisors): a made-up chat with the AI follow-up agent. Pick the CRA, the product
  * and its follow-up text (one of the CRA's follow-up templates, or typed), then type as the customer and see how the AI
  * reads each reply and what the system texts back: her promos, the order confirmation, the draft, or the CRA. Nothing is sent or saved but
  * each AI call's cost (it counts toward the monthly limit). The chat lives in the session.
@@ -26,7 +26,7 @@ class SmsAiSimulationController extends Controller
 
     public function index(Request $request): View
     {
-        $this->authorizeSuperAdmin($request);
+        $this->authorizeSimulation($request);
         $simulation = $request->session()->get(self::KEY);
         $cras = LeadGenerator::cras();
 
@@ -45,7 +45,7 @@ class SmsAiSimulationController extends Controller
      */
     public function start(Request $request, RestockReminders $reminders): RedirectResponse
     {
-        $this->authorizeSuperAdmin($request);
+        $this->authorizeSimulation($request);
         $data = $request->validate([
             'cra_id' => ['required', 'integer'],
             'product_id' => ['required', 'integer', 'exists:products,id'],
@@ -81,7 +81,7 @@ class SmsAiSimulationController extends Controller
      */
     public function message(Request $request, SmsAiAgent $agent): RedirectResponse
     {
-        $this->authorizeSuperAdmin($request);
+        $this->authorizeSimulation($request);
         $data = $request->validate(['body' => ['required', 'string', 'max:480']]);
         $simulation = $request->session()->get(self::KEY);
         abort_unless(is_array($simulation), 422, 'Start a simulation first.');
@@ -124,7 +124,7 @@ class SmsAiSimulationController extends Controller
      */
     public function order(Request $request): RedirectResponse
     {
-        $this->authorizeSuperAdmin($request);
+        $this->authorizeSimulation($request);
         $simulation = $request->session()->get(self::KEY);
         abort_unless(is_array($simulation), 422, 'Start a simulation first.');
 
@@ -137,14 +137,14 @@ class SmsAiSimulationController extends Controller
 
     public function reset(Request $request): RedirectResponse
     {
-        $this->authorizeSuperAdmin($request);
+        $this->authorizeSimulation($request);
         $request->session()->forget(self::KEY);
 
         return redirect()->route('sms-reminders.simulation.index');
     }
 
-    private function authorizeSuperAdmin(Request $request): void
+    private function authorizeSimulation(Request $request): void
     {
-        abort_unless($request->user()->isSuperAdmin(), 403);
+        abort_unless($request->user()->canSimulateAi(), 403);
     }
 }

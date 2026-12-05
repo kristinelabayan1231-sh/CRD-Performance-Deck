@@ -414,13 +414,14 @@ class SmsAiAgentTest extends TestCase
             ->assertSee('medyo mahal po')->assertSee('Price / no budget')->assertDontSee('iba na po iniinom ko');
     }
 
-    public function test_only_a_super_admin_opens_the_simulation(): void
+    public function test_super_admins_and_cra_supervisors_open_the_simulation_and_cras_do_not(): void
     {
         $admin = User::create(['email' => 'admin@example.com', 'role_id' => Role::superAdmin()->id, 'is_active' => true]);
         $supervisor = User::create(['email' => 'lead@example.com', 'role_id' => Role::firstWhere('slug', Role::CRA_SUPERVISOR)->id, 'is_active' => true]);
 
-        $this->actingAs($supervisor)->get(route('sms-reminders.simulation.index'))->assertForbidden();
         $this->actingAs($this->anna)->get(route('sms-reminders.simulation.index'))->assertForbidden();
+        $this->actingAs($this->anna)->post(route('sms-reminders.simulation.message'), ['body' => 'order po'])->assertForbidden();
+        $this->actingAs($supervisor)->get(route('sms-reminders.simulation.index'))->assertOk()->assertSee('New simulation');
         $this->actingAs($admin)->get(route('sms-reminders.simulation.index'))->assertOk()->assertSee('New simulation');
     }
 
