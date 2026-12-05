@@ -204,7 +204,7 @@
                                                     </label>
                                                     <label class="sr-only" for="text-{{ $reminder->id }}">Text to {{ $reminder->customer_name }}</label>
                                                     <textarea id="text-{{ $reminder->id }}" name="message" rows="4" required maxlength="480"
-                                                              class="w-full min-w-[18rem] rounded-lg border border-line bg-white px-3 py-2 text-xs leading-relaxed text-ink focus:border-brand-500 focus:ring-2 focus:ring-brand-200 focus:outline-none">{{ app(\App\Services\RestockReminders::class)->messageFor($reminder) }}</textarea>
+                                                              class="field-sizing-content min-h-20 max-h-80 w-full min-w-[18rem] rounded-lg border border-line bg-white px-3 py-2 text-xs leading-relaxed text-ink focus:border-brand-500 focus:ring-2 focus:ring-brand-200 focus:outline-none">{{ app(\App\Services\RestockReminders::class)->messageFor($reminder) }}</textarea>
                                                     <div class="flex items-center justify-between gap-2">
                                                         <span class="text-[0.6875rem] text-muted">From {{ $reminder->cra->displayName() }}'s phone, right away</span>
                                                         <button type="submit" class="h-8 rounded-lg bg-brand-600 px-3 text-xs font-semibold text-white hover:bg-brand-700">Send</button>

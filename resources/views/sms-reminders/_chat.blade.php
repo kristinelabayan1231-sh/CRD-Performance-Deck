@@ -179,7 +179,7 @@
                             <textarea id="chat-message" name="message" rows="2" maxlength="480" required title="Enter sends · Shift+Enter for a new line · not counted in the daily limit"
                                       placeholder="Reply from {{ $latest->cra?->displayName() ?? 'their CRA' }}'s phone"
                                       onkeydown="if (event.key === 'Enter' && ! event.shiftKey) { event.preventDefault(); if (this.value.trim()) this.form.requestSubmit(); }"
-                                      class="min-w-0 flex-1 resize-y rounded-xl border border-[#d9d9d6] px-3 py-2 text-sm focus:border-brand-500 focus:ring-2 focus:ring-brand-200 focus:outline-none">{{ old('message') }}</textarea>
+                                      class="field-sizing-content min-h-16 max-h-72 min-w-0 flex-1 resize-y rounded-xl border border-[#d9d9d6] px-3 py-2 text-sm focus:border-brand-500 focus:ring-2 focus:ring-brand-200 focus:outline-none">{{ old('message') }}</textarea>
                             <button type="submit" aria-label="Send reply" title="Send" class="grid size-10 shrink-0 place-items-center rounded-full bg-brand-500 text-ink hover:bg-brand-400">
                                 <svg class="size-4.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linejoin="round" d="M4 12 20 4l-6 16-2-6z"/></svg>
                             </button>
@@ -211,7 +211,7 @@
                     <textarea id="chat-message" name="message" rows="2" maxlength="480" required
                               placeholder="Reply to {{ $latest->firstName() ?: 'the customer' }}… (sends from {{ $latest->cra?->displayName() ?? 'their CRA' }}'s phone)"
                               onkeydown="if (event.key === 'Enter' && ! event.shiftKey) { event.preventDefault(); if (this.value.trim()) this.form.requestSubmit(); }"
-                              class="w-full resize-y rounded-lg border border-line px-3 py-2 text-sm focus:border-brand-500 focus:ring-2 focus:ring-brand-200 focus:outline-none">{{ old('message') }}</textarea>
+                              class="field-sizing-content min-h-16 max-h-72 w-full resize-y rounded-lg border border-line px-3 py-2 text-sm focus:border-brand-500 focus:ring-2 focus:ring-brand-200 focus:outline-none">{{ old('message') }}</textarea>
                     <div class="flex flex-wrap items-center justify-between gap-2">
                         <span class="text-xs text-muted">Enter sends · Shift+Enter for a new line · not counted in the daily limit</span>
                         <div class="flex items-center gap-2">
