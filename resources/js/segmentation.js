@@ -633,6 +633,23 @@ function initCopyPhones() {
         }, 1500);
     });
 
+    // One row's number (CRA dashboard's at-risk list), copied the same way so Pancake's search reads it.
+    document.addEventListener('click', async (event) => {
+        const button = event.target.closest('[data-copy-phone]');
+        if (!button) return;
+
+        await copyColumn([button.dataset.copyPhone]);
+        const restTitle = button.title;
+        button.title = 'Copied';
+        button.querySelector('[data-copy-icon]').classList.add('hidden');
+        button.querySelector('[data-copied-icon]').classList.remove('hidden');
+        setTimeout(() => {
+            button.title = restTitle;
+            button.querySelector('[data-copy-icon]').classList.remove('hidden');
+            button.querySelector('[data-copied-icon]').classList.add('hidden');
+        }, 1500);
+    });
+
     // Exclusive Lead Tracker's "All": the page only holds 30-50 rows, so the whole month's numbers come from the server.
     document.addEventListener('click', async (event) => {
         const button = event.target.closest('[data-copy-all-phones]');
@@ -1146,8 +1163,9 @@ export function initSegmentation() {
         new ResizeObserver(() => fitVisibleRows()).observe(document.body);
     }
     if (document.querySelector('[data-lead-section]')) initRowMenu();
-    // The Exclusive Leads Dashboard's customer list has the same copy buttons, without the tracker's lead sections.
-    if (document.querySelector('[data-lead-section], [data-copy-all-phones]')) initCopyPhones();
+    // The Exclusive Leads Dashboard's customer list and the CRA dashboard's at-risk list have the same copy buttons,
+    // without the tracker's lead sections.
+    if (document.querySelector('[data-lead-section], [data-copy-all-phones], [data-copy-phones], [data-copy-phone]')) initCopyPhones();
     if (document.querySelector('[data-lead-section]')) initOrderHistory();
     if (document.querySelector('[data-call-url]')) initCallButtons();
     initRecordingPlayer();

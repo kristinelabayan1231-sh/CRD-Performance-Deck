@@ -159,6 +159,8 @@ class CraDashboardTest extends TestCase
             ->assertViewHas('riskList', fn ($rows) => $rows->pluck('customer_name')->all() === ['Open Customer']);
         $this->get(route('cra-dashboard', ['risk' => 'soon']))->assertOk()
             ->assertSeeInOrder(['Soon Customer', 'Dec 18', 'in 3 days', 'Claim again'])
+            // Numbers copy like the trackers' (one or the whole list), so Pancake's search reads them.
+            ->assertSee('data-copy-phones', false)->assertSee('data-copy-phone="9172222222"', false)
             ->assertViewHas('riskList', fn ($rows) => $rows->pluck('customer_name')->all() === ['Soon Customer']);
         $this->get(route('cra-dashboard', ['risk' => 'later']))->assertSessionHasErrors('risk');
     }
