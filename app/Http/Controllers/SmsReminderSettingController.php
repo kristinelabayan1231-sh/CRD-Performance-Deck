@@ -5,10 +5,12 @@ namespace App\Http\Controllers;
 use App\Http\Requests\SmsScheduleRequest;
 use App\Models\RestockReminder;
 use App\Models\Setting;
+use App\Models\SmsAiCall;
 use App\Models\SmsReply;
 use App\Models\User;
 use App\Services\LeadGenerator;
 use App\Services\SmsSender;
+use App\Support\SmsAiSettings;
 use App\Support\SmsSettings;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -34,6 +36,20 @@ class SmsReminderSettingController extends Controller
             'replyUrl' => route('api.sms-replies.store'),
             'sentUrl' => route('api.sms-sent.store'),
             'windows' => SmsSettings::windows(),
+            // The AI follow-up agent's website switches, and this month's spend.
+            'ai' => [
+                'hasKey' => SmsAiSettings::hasKey(),
+                'model' => (string) config('sms_ai.model'),
+                'exclusive' => SmsAiSettings::trackerOn(SmsAiSettings::EXCLUSIVE),
+                'segmentation' => SmsAiSettings::trackerOn(SmsAiSettings::SEGMENTATION),
+                'limit' => SmsAiSettings::monthlyLimit(),
+                'spent' => SmsAiCall::spentThisMonth(),
+                'auto' => SmsAiSettings::auto(),
+                'cras' => LeadGenerator::cras()->filter(fn (User $cra) => $cra->sms_ai_enabled)->map(fn (User $cra) => $cra->displayName())->values(),
+            ],
+            // CRA shifts: the AI agent works only inside each CRA's shift.
+            'shiftCras' => LeadGenerator::cras(),
+            'defaultShift' => config('sms_ai.default_shift'),
         ]);
     }
 

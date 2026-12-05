@@ -4,21 +4,28 @@ namespace App\Console\Commands;
 
 use App\Models\DoNotText;
 use App\Models\RestockReminder;
+use App\Models\SmsReply;
 use App\Models\User;
 use App\Services\RestockReminders;
+use App\Services\SmsAiAgent;
 use App\Services\SmsSender;
+use App\Support\SmsAiSettings;
 use App\Support\SmsSettings;
 use App\Support\WorkingDate;
 use Carbon\CarbonImmutable;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\Cache;
 
 class SendRestockSms extends Command
 {
     protected $signature = 'reminders:send';
 
+    /** Waiting replies the AI agent answers per run (the command runs every minute). */
+    private const WAITING_PER_RUN = 3;
+
     protected $description = 'The restock text queue: on each CRA\'s schedule queue the customers of CRAs with automatic sending on, then send each CRA\'s next queued text from their phone (one a minute per phone)';
 
-    public function handle(RestockReminders $reminders, SmsSender $sender): int
+    public function handle(RestockReminders $reminders, SmsSender $sender, SmsAiAgent $agent): int
     {
         if (! SmsSettings::enabled()) {
             return self::SUCCESS;
@@ -31,6 +38,14 @@ class SendRestockSms extends Command
         // went out (SmsSender::NOT_READY).
         $autoCras = User::where('sms_auto_send', true)->where('is_active', true)->whereNotNull('sms_confirmed_at')->get(['id', 'sms_schedule'])
             ->filter(fn (User $cra) => SmsSettings::autoSendsNow($cra, $now))->pluck('id');
+
+        // The AI follow-up agent sends for its CRAs during their shift instead, whatever their own schedule says.
+        $aiCras = User::where('sms_ai_enabled', true)->where('is_active', true)->whereNotNull('sms_confirmed_at')->get()
+            ->filter(fn (User $cra) => SmsAiSettings::worksFor($cra) && SmsAiSettings::sendingWindow($cra, $now) !== null)->pluck('id');
+        $autoCras = $autoCras->concat($aiCras)->unique()->values();
+
+        // Replies that came in before her shift are answered first once it starts (a few a minute).
+        $this->answerWaitingReplies($agent, $aiCras->all());
 
         if ($autoCras->isNotEmpty()) {
             RestockReminder::toSendOn(WorkingDate::realToday())->where('status', RestockReminder::PENDING)->whereIn('user_id', $autoCras)
@@ -47,18 +62,28 @@ class SendRestockSms extends Command
 
         // A disabled CRA's phone never sends; their texts go to the customer's new CRA (DisabledCraHandover).
         foreach (User::whereIn('id', $craIds)->where('is_active', true)->get() as $cra) {
-            // Each phone only in its CRA's sending windows (her own or the default ones), up to her daily limit.
-            $window = SmsSettings::currentWindow($now, $cra);
-            if (! $window || SmsSettings::sentToday($cra->id) >= SmsSettings::dailyLimitFor($cra)) {
-                continue;
-            }
-
+            $byAi = SmsAiSettings::worksFor($cra);
             $ready = fn () => RestockReminder::where('user_id', $cra->id)->where('status', RestockReminder::QUEUED)->whereNull('handed_at')
                 ->where(fn ($query) => $query->whereNull('next_attempt_at')->orWhere('next_attempt_at', '<=', now()));
-            $kind = $this->nextKind($cra, $window, $now, $ready()->distinct()->pluck('kind')->all());
 
-            // Earlier days' texts carried over go first.
-            $reminder = $kind === null ? null : $ready()->where('kind', $kind)->orderBy('remind_on')->orderBy('queued_at')->orderBy('id')->first();
+            if ($byAi) {
+                // The AI agent: only during her shift, paced so the SIM isn't flagged; earlier days' texts first.
+                if (! $this->aiMaySendNow($cra, $now)) {
+                    continue;
+                }
+                $reminder = $ready()->orderBy('remind_on')->orderBy('queued_at')->orderBy('id')->first();
+            } else {
+                // Each phone only in its CRA's sending windows (her own or the default ones), up to her daily limit.
+                $window = SmsSettings::currentWindow($now, $cra);
+                if (! $window || SmsSettings::sentToday($cra->id) >= SmsSettings::dailyLimitFor($cra)) {
+                    continue;
+                }
+
+                $kind = $this->nextKind($cra, $window, $now, $ready()->distinct()->pluck('kind')->all());
+
+                // Earlier days' texts carried over go first.
+                $reminder = $kind === null ? null : $ready()->where('kind', $kind)->orderBy('remind_on')->orderBy('queued_at')->orderBy('id')->first();
+            }
 
             if (! $reminder) {
                 continue;
@@ -96,6 +121,11 @@ class SendRestockSms extends Command
                 default => ['status' => RestockReminder::FAILED, 'attempts' => $attempts, 'error' => SmsSender::explain($result)],
             });
             $sent += $result === SmsSender::SENT ? 1 : 0;
+
+            if ($byAi && $result === SmsSender::SENT) {
+                [$least, $most] = config('sms_ai.gap_minutes');
+                Cache::put(self::aiNextKey($cra), now()->addSeconds(random_int($least * 60, $most * 60))->getTimestamp(), now()->addHour());
+            }
         }
 
         if ($sent > 0) {
@@ -103,6 +133,48 @@ class SendRestockSms extends Command
         }
 
         return self::SUCCESS;
+    }
+
+    /**
+     * The AI agent's replies waiting from before the shift (the last 3 days), oldest first, up to WAITING_PER_RUN.
+     *
+     * @param  list<int>  $craIds
+     */
+    private function answerWaitingReplies(SmsAiAgent $agent, array $craIds): void
+    {
+        if ($craIds === []) {
+            return;
+        }
+
+        $waiting = SmsReply::with(['reminder', 'cra'])->whereIn('user_id', $craIds)->whereNull('ai_read_at')->whereNull('handled_at')
+            ->whereNotNull('restock_reminder_id')->where('kind', '!=', SmsReply::STOP)->where('received_at', '>=', now()->subDays(3))
+            ->orderBy('received_at')->limit(self::WAITING_PER_RUN)->get();
+
+        foreach ($waiting as $reply) {
+            if ($agent->handles($reply)) {
+                $agent->answer($reply);
+            }
+        }
+    }
+
+    /**
+     * Whether the AI agent may hand her phone its next text now: inside her shift (not on her day off), past the random
+     * gap after the last one, under the cap per 30 minutes and the daily cap.
+     */
+    private function aiMaySendNow(User $cra, CarbonImmutable $now): bool
+    {
+        if (SmsAiSettings::sendingWindow($cra, $now) === null || (int) Cache::get(self::aiNextKey($cra), 0) > now()->getTimestamp()) {
+            return false;
+        }
+
+        $lastHalfHour = RestockReminder::where('user_id', $cra->id)->where('handed_at', '>=', now()->subMinutes(30))->count();
+
+        return $lastHalfHour < (int) config('sms_ai.per_30_minutes') && SmsSettings::sentToday($cra->id) < (int) config('sms_ai.daily_follow_ups');
+    }
+
+    private static function aiNextKey(User $cra): string
+    {
+        return 'sms_ai.next_send.'.$cra->id;
     }
 
     /**

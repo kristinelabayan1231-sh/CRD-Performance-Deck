@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\DoNotText;
 use App\Models\PancakeOrder;
 use App\Models\RestockReminder;
+use App\Models\SmsAiFlow;
 use App\Models\SmsMessage;
 use App\Models\SmsReply;
 use App\Models\SmsTemplate;
@@ -50,6 +51,7 @@ class SmsConversations
             'counts' => [
                 'reply' => $forCra(SmsReply::needsAnswer())->distinct()->count('phone_key'),
                 'reorder' => $forCra(SmsReply::wantsToReorder())->distinct()->count('phone_key'),
+                'ai' => $forCra(self::aiHandling())->distinct()->count('phone_key'),
                 'ready' => $this->readyToOrder($forCra)->count(),
                 'follow_ups' => $forCra(RestockReminder::followUpsToSend())->count(),
                 'no_response' => $forCra(RestockReminder::noResponse())->count(),
@@ -74,6 +76,7 @@ class SmsConversations
         $last = match ($show) {
             'reply' => (clone $open)->selectRaw('phone_key, max(received_at) as last_at')->groupBy('phone_key')->pluck('last_at', 'phone_key'),
             'reorder' => $forCra(SmsReply::wantsToReorder())->selectRaw('phone_key, max(received_at) as last_at')->groupBy('phone_key')->pluck('last_at', 'phone_key'),
+            'ai' => $forCra(self::aiHandling())->selectRaw('phone_key, max(updated_at) as last_at')->groupBy('phone_key')->pluck('last_at', 'phone_key'),
             'ready' => $this->readyToOrder($forCra),
             default => $this->lastActivity($forCra, $replies),
         };
@@ -94,8 +97,9 @@ class SmsConversations
         $latestReminder = RestockReminder::whereIn('phone_key', $pageKeys)->orderByDesc('remind_on')->get(['phone_key', 'customer_name', 'phone_number', 'products'])->unique('phone_key')->keyBy('phone_key');
         $latestReply = SmsReply::whereIn('phone_key', $pageKeys)->latest('received_at')->get(['phone_key', 'body', 'kind', 'follow_up_on', 'received_at'])->unique('phone_key')->keyBy('phone_key');
         $latestSent = RestockReminder::whereIn('phone_key', $pageKeys)->where('status', RestockReminder::SENT)->latest('sent_at')->get(['phone_key', 'message', 'sent_at'])->unique('phone_key')->keyBy('phone_key');
+        $aiStage = SmsAiFlow::whereIn('phone_key', $pageKeys)->where('updated_at', '>=', $since)->orderBy('id')->pluck('stage', 'phone_key');
 
-        $rows = collect($pageKeys)->map(function (string $key) use ($last, $openCounts, $latestReminder, $latestReply, $latestSent) {
+        $rows = collect($pageKeys)->map(function (string $key) use ($last, $openCounts, $latestReminder, $latestReply, $latestSent, $aiStage) {
             $reply = $latestReply[$key] ?? null;
             $sent = $latestSent[$key] ?? null;
             $lastText = $reply && (! $sent || $reply->received_at->gte($sent->sent_at)) ? $reply->body : (string) $sent?->message;
@@ -109,10 +113,29 @@ class SmsConversations
                 'last_text' => $lastText,
                 'kind' => $reply,
                 'open' => (int) ($openCounts[$key] ?? 0),
+                'ai' => self::AI_BADGES[$aiStage[$key] ?? ''] ?? null,
             ];
         });
 
         return new LengthAwarePaginator($rows, $keys->count(), self::PER_PAGE, $page, ['path' => request()->url(), 'query' => request()->query()]);
+    }
+
+    /** The AI follow-up agent's stage with a customer => [badge, classes] in the Conversations list. */
+    public const AI_BADGES = [
+        SmsAiFlow::OFFERED => ['AI taking the order', 'bg-brand-500 text-ink'],
+        SmsAiFlow::ASKED_SAME => ['AI taking the order', 'bg-brand-500 text-ink'],
+        SmsAiFlow::CONFIRMING => ['AI taking the order', 'bg-brand-500 text-ink'],
+        SmsAiFlow::CONFIRMED => ['Confirmed by customer', 'bg-teal/15 text-teal-700'],
+        SmsAiFlow::HANDED_OVER => ['Handed over by AI', 'bg-[#fff1e6] text-[#9a3d06]'],
+        SmsAiFlow::REASON_ASKED => ['AI asked why', 'bg-canvas text-muted'],
+    ];
+
+    /**
+     * Customers the AI follow-up agent is in the middle of (taking an order, asked why, asked what they meant).
+     */
+    private static function aiHandling(): Builder
+    {
+        return SmsAiFlow::whereIn('stage', SmsAiFlow::OPEN)->where('updated_at', '>=', now()->subDays(SmsAiFlow::EXPIRES_DAYS));
     }
 
     /**
@@ -279,11 +302,17 @@ class SmsConversations
 
         SmsMessage::with('sender')->whereIn('restock_reminder_id', $texts->modelKeys())->get()
             ->each(fn (SmsMessage $message) => $items->push(['type' => 'out', 'body' => $message->body, 'at' => CarbonImmutable::parse($message->sent_at),
-                'meta' => 'Typed by '.($message->sender?->displayName() ?? 'a CRA').' · '.$message->sent_at->timezone($tz)->format('g:i A')]));
+                'ai' => $message->is_ai,
+                'meta' => ($message->is_ai ? 'AI agent' : 'Typed by '.($message->sender?->displayName() ?? 'a CRA')).' · '.$message->sent_at->timezone($tz)->format('g:i A')]));
         $replies = SmsReply::where('phone_key', $phoneKey)->orderBy('received_at')->get();
         $replies->each(function (SmsReply $reply) use ($items, $tz) {
             $items->push(['type' => 'in', 'body' => $reply->body, 'at' => CarbonImmutable::parse($reply->received_at),
                 'meta' => $reply->received_at->timezone($tz)->format('g:i A')]);
+            // What the AI made of it (SmsAiAgent): "AI sorted: Ready to order · 2 box CanPro".
+            if ($reply->ai_category) {
+                $items->push(['type' => 'event', 'ai' => true, 'body' => 'AI sorted: '.(SmsAiAgent::labels()[$reply->ai_category] ?? $reply->ai_category)
+                    .($reply->ai_summary ? ' · '.$reply->ai_summary : ''), 'at' => CarbonImmutable::parse($reply->received_at)->addSeconds(2), 'meta' => '']);
+            }
             // What the app read in it and did: "Read as Still has stock · Next follow-up moved to Dec 16".
             if ($reply->action) {
                 $items->push(['type' => 'event', 'body' => 'Read as '.$reply->kindLabel().' · '.$reply->action,

@@ -8,11 +8,92 @@
         <div role="status" class="mb-4 rounded-lg border border-teal/50 bg-teal/10 px-4 py-3 text-sm text-teal-700">{{ session('status') }}</div>
     @endif
 
+    {{-- The AI follow-up agent: which trackers it works on, what it answers on its own, the monthly spend limit --}}
+    <form method="POST" action="{{ route('settings.sms-reminders.ai') }}" class="mb-4 space-y-4 rounded-xl bg-white p-4 shadow-sm">
+        @csrf @method('PUT')
+        <div>
+            <h2 class="text-base font-semibold">AI follow-up agent</h2>
+            <p class="text-sm text-muted">For each CRA turned on (CRA shifts, below), the AI sends her product follow-ups and answers replies during her shift, signed with her name in texts, takes orders by text and sorts each customer. Where it's on, it replaces Send automatically and the sending windows for that tracker. On now for: {{ $ai['cras']->isEmpty() ? 'no CRA yet' : $ai['cras']->join(', ') }}.</p>
+            @unless ($ai['hasKey'])
+                <p class="mt-2 text-sm font-semibold">No Claude API key yet: set ANTHROPIC_API_KEY on the server. Until then the agent stays off and replies go by the rules.</p>
+            @endunless
+        </div>
+        <div class="grid gap-2 sm:grid-cols-2">
+            @foreach (['exclusive' => ['Exclusive Lead Tracker', 'All CRAs are here now.'], 'segmentation' => ['Segmentation Tracker', 'Off by default: no CRA is on Segmentation now. Its texts keep the schedule.']] as $tracker => [$name, $hint])
+                <label @class(['flex items-start gap-3 rounded-xl border p-3 text-sm', 'border-brand-400 bg-brand-50' => $ai[$tracker], 'border-line' => ! $ai[$tracker]])>
+                    <input type="hidden" name="{{ $tracker }}" value="0">
+                    <input type="checkbox" name="{{ $tracker }}" value="1" @checked($ai[$tracker]) class="mt-0.5 size-4.5 rounded accent-brand-600">
+                    <span><span class="font-semibold">{{ $name }}</span><span class="block text-xs text-muted">{{ $hint }}</span></span>
+                </label>
+            @endforeach
+        </div>
+        <fieldset class="grid gap-1.5">
+            <legend class="mb-1 text-sm font-semibold">What the AI answers on its own</legend>
+            @foreach (\App\Support\SmsAiSettings::AUTO as $key => $label)
+                <label class="flex items-center gap-2.5 text-sm">
+                    <input type="checkbox" name="auto[]" value="{{ $key }}" @checked(in_array($key, $ai['auto'], true)) class="size-4.5 rounded accent-brand-600">
+                    {{ $label }}
+                </label>
+            @endforeach
+            <p class="text-xs text-muted">Always the CRA's: any product question (how to take it, ingredients, delivery, health), prices or discounts outside her promos, complaints, refunds and missing orders. The AI only says the personal order assistant will reach out. A reply left off here waits for the CRA unanswered.</p>
+        </fieldset>
+        <div class="flex flex-wrap items-end gap-4">
+            <label class="flex flex-col gap-1.5 text-sm font-semibold">
+                Monthly AI spend limit (USD)
+                <input type="number" name="monthly_limit_usd" value="{{ $ai['limit'] }}" min="0" max="1000" step="1" required class="{{ $control }} w-36 font-normal">
+            </label>
+            <p class="pb-2.5 text-sm text-muted">This month: <span class="font-semibold text-ink">${{ number_format($ai['spent'], 2) }}</span> · model {{ $ai['model'] }} · at the limit the AI stops until next month and replies go by the rules.</p>
+            <button type="submit" class="h-10 rounded-lg bg-brand-600 px-5 text-sm font-semibold text-white hover:bg-brand-700">Save</button>
+        </div>
+    </form>
+
+    {{-- CRA shifts: the AI agent texts and answers only inside each CRA's shift; days off come from CRA Schedule --}}
+    <form method="POST" action="{{ route('settings.sms-reminders.shifts') }}" id="cra-shifts" class="mb-4 space-y-3 rounded-xl bg-white p-4 shadow-sm">
+        @csrf @method('PUT')
+        <div>
+            <h2 class="text-base font-semibold">CRA shifts</h2>
+            <p class="text-sm text-muted">The AI agent works only inside each CRA's shift: follow-ups go out and replies are answered between these times. Replies that come in earlier wait for her shift. Days off and leave still come from CRA Schedule.</p>
+        </div>
+        @error('shifts')
+            <p role="alert" class="rounded-lg border border-coral/60 bg-coral/10 px-3 py-2 text-sm text-coral-700">{{ $message }}</p>
+        @enderror
+        <div class="overflow-x-auto rounded-lg border border-line">
+            <table class="w-full min-w-[36rem] text-sm">
+                <thead class="bg-canvas/50 text-left text-[0.6875rem] font-semibold tracking-wide text-muted uppercase">
+                    <tr><th scope="col" class="px-3 py-2">CRA</th><th scope="col" class="px-3 py-2">Shift starts</th><th scope="col" class="px-3 py-2">Shift ends</th><th scope="col" class="px-3 py-2">AI agent</th></tr>
+                </thead>
+                <tbody class="divide-y divide-line">
+                    @foreach ($shiftCras as $shiftCra)
+                        <tr>
+                            <th scope="row" class="px-3 py-2 text-left font-semibold">{{ $shiftCra->displayName() }}</th>
+                            <td class="px-3 py-2"><label class="sr-only" for="shift-start-{{ $shiftCra->id }}">{{ $shiftCra->displayName() }}'s shift starts</label>
+                                <input type="time" id="shift-start-{{ $shiftCra->id }}" name="shifts[{{ $shiftCra->id }}][start]" required value="{{ old('shifts.'.$shiftCra->id.'.start', $shiftCra->shift_start ?: $defaultShift[0]) }}" class="{{ $control }} w-36 font-normal"></td>
+                            <td class="px-3 py-2"><label class="sr-only" for="shift-end-{{ $shiftCra->id }}">{{ $shiftCra->displayName() }}'s shift ends</label>
+                                <input type="time" id="shift-end-{{ $shiftCra->id }}" name="shifts[{{ $shiftCra->id }}][end]" required value="{{ old('shifts.'.$shiftCra->id.'.end', $shiftCra->shift_end ?: $defaultShift[1]) }}" class="{{ $control }} w-36 font-normal"></td>
+                            <td class="px-3 py-2">
+                                <label class="flex items-center gap-2">
+                                    <input type="hidden" name="shifts[{{ $shiftCra->id }}][ai]" value="0">
+                                    <input type="checkbox" name="shifts[{{ $shiftCra->id }}][ai]" value="1" @checked(old('shifts.'.$shiftCra->id.'.ai', $shiftCra->sms_ai_enabled)) class="size-4.5 rounded accent-brand-600">
+                                    On
+                                </label>
+                            </td>
+                        </tr>
+                    @endforeach
+                </tbody>
+            </table>
+        </div>
+        <div class="flex flex-wrap items-center gap-3">
+            <button type="submit" class="h-10 rounded-lg bg-brand-600 px-5 text-sm font-semibold text-white hover:bg-brand-700">Save shifts</button>
+            <span class="text-xs text-muted">A CRA with no shift set uses {{ \App\Support\SmsAiSettings::timeLabel($defaultShift[0]) }} – {{ \App\Support\SmsAiSettings::timeLabel($defaultShift[1]) }}.</span>
+        </div>
+    </form>
+
     <form method="POST" action="{{ route('settings.sms-reminders.update') }}" class="mb-4 space-y-4 rounded-xl bg-white p-4 shadow-sm">
         @csrf @method('PUT')
         <div>
             <h2 class="text-base font-semibold">Restock texts</h2>
             <p class="text-sm text-muted">Every morning at 6:30 (and again at 8:40) the app lists the customers on each CRA's tracker list for the day, one text each. Texts go out from the CRA's own phone (MacroDroid), one a minute, only in the sending windows; the daily limit is shared between the windows, each half list texts and half follow-ups (a kind with nothing waiting leaves its half to the other). What isn't sent carries over to the next day and goes first. Below is the default schedule; each CRA can set her own in SMS Reminders → Schedule, or you can set it for her under CRA phones.</p>
+            <p class="mt-2 rounded-lg border border-brand-200 bg-brand-50 px-3 py-2 text-sm text-ink">For CRAs with the AI agent on, the AI sends during their shift instead; these times apply only when the AI is off or can't answer.</p>
         </div>
         <label class="flex items-center gap-2.5 text-sm font-semibold">
             <input type="hidden" name="enabled" value="0">

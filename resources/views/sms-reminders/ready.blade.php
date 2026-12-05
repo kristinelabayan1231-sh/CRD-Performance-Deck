@@ -36,8 +36,21 @@
                 @if ($threads->isEmpty())
                     <p class="px-4 py-10 text-center text-sm text-muted">Nobody is waiting for their order.</p>
                 @else
-                    <ul class="max-h-[40rem] divide-y divide-line overflow-y-auto">
-                        @foreach ($threads as $row)
+                    @php($stageOf = fn ($row) => ($aiFlows[$row['phone_key']] ?? null)?->stage)
+                    @php($groups = [
+                        'Confirmed by customer' => $threads->filter(fn ($row) => $stageOf($row) === \App\Models\SmsAiFlow::CONFIRMED),
+                        'Needs you · from the AI' => $threads->filter(fn ($row) => $stageOf($row) === \App\Models\SmsAiFlow::HANDED_OVER),
+                        'Replied YES' => $threads->filter(fn ($row) => ! in_array($stageOf($row), [\App\Models\SmsAiFlow::CONFIRMED, \App\Models\SmsAiFlow::HANDED_OVER], true)),
+                    ])
+                    <div class="max-h-[40rem] overflow-y-auto">
+                        @foreach ($groups as $groupLabel => $groupRows)
+                            @continue($groupRows->isEmpty())
+                            <h3 class="flex items-center justify-between border-b border-line bg-canvas/50 px-3.5 py-2 text-[0.6875rem] font-bold tracking-wide uppercase">
+                                {{ $groupLabel }}
+                                <span @class(['rounded-md px-1.5 py-px', 'bg-brand-500 text-ink' => $loop->first, 'bg-[#fff1e6] text-[#9a3d06]' => $groupLabel === 'Needs you · from the AI', 'bg-canvas text-muted' => $groupLabel === 'Replied YES'])>{{ $groupRows->count() }}</span>
+                            </h3>
+                            <ul class="divide-y divide-line border-b border-line">
+                                @foreach ($groupRows as $row)
                             <li @class(['flex items-center', 'bg-[#fffbea]' => $row['phone_key'] === $phone])>
                                 <a href="{{ route('sms-reminders.ready.index', $query(['phone' => $row['phone_key'], 'page' => $threads->currentPage() > 1 ? $threads->currentPage() : null])) }}"
                                    @if ($row['phone_key'] === $phone) aria-current="true" @endif
@@ -47,6 +60,13 @@
                                         <span class="flex justify-between gap-2"><strong class="truncate text-sm">{{ $row['name'] ?: $row['number'] }}</strong>
                                             <span class="shrink-0 text-[0.6875rem] text-muted">{{ $row['last_at']->timezone($tz)->isToday() ? $row['last_at']->timezone($tz)->format('g:i A') : ($row['last_at']->timezone($tz)->isYesterday() ? 'Yesterday' : $row['last_at']->timezone($tz)->format('M j')) }}</span></span>
                                         <span class="truncate text-[0.8125rem] text-[#44443f]">“{{ $row['last_text'] }}”</span>
+                                        @php($rowFlow = $aiFlows[$row['phone_key']] ?? null)
+                                        @if ($rowFlow?->stage === \App\Models\SmsAiFlow::CONFIRMED)
+                                            <span class="truncate text-[0.75rem]">{{ str_replace("\n", ' · ', \App\Services\SmsAiOrderFlow::itemLines($rowFlow->items ?? [])) }}</span>
+                                            <span class="flex flex-wrap gap-1"><span class="rounded-md bg-brand-500 px-1.5 py-px text-[0.6875rem] font-semibold text-ink">AI-assisted</span>@if ($rowFlow->form['address_changed'] ?? false)<span class="rounded-md bg-[#fff1e6] px-1.5 py-px text-[0.6875rem] font-semibold text-[#9a3d06]">New address · check it</span>@endif</span>
+                                        @elseif ($rowFlow?->stage === \App\Models\SmsAiFlow::HANDED_OVER)
+                                            <span class="truncate text-[0.75rem] text-[#9a3d06]">{{ $rowFlow->note }}</span>
+                                        @endif
                                         <span class="text-[0.6875rem] text-muted">{{ $row['products'] }}@if (isset($drafts[$row['phone_key']])) · <strong class="text-brand-700">order draft saved</strong>@endif</span>
                                     </span>
                                 </a>
@@ -55,8 +75,10 @@
                                     @include('sms-reminders._call-button', ['callUrl' => route('sms-reminders.conversations.call', $row['phone_key']), 'customer' => $row['name'], 'class' => 'mr-3 shrink-0'])
                                 @endif
                             </li>
+                                @endforeach
+                            </ul>
                         @endforeach
-                    </ul>
+                    </div>
                     @if ($threads->hasPages())
                         <div class="border-t border-line px-3 py-2 text-xs">{{ $threads->links() }}</div>
                     @endif
@@ -72,6 +94,19 @@
             @if ($thread)
                 @php($latest = $thread['latest'])
                 <aside aria-label="Customer panel" class="min-w-0 lg:col-span-2 xl:col-span-1">
+                    @php($panelFlow = $aiFlows[$phone] ?? null)
+                    @if ($panelFlow?->stage === \App\Models\SmsAiFlow::CONFIRMED)
+                        <div class="m-3 mb-0 rounded-xl bg-brand-500 px-3.5 py-3 text-ink">
+                            <p class="text-[0.6875rem] font-bold tracking-wide uppercase">Confirmed by text · {{ $panelFlow->updated_at->timezone($tz)->format('M j, g:i A') }}</p>
+                            <p class="text-sm font-bold">{{ str_replace("\n", ' · ', \App\Services\SmsAiOrderFlow::itemLines($panelFlow->items ?? [])) }} + shipping</p>
+                            <p class="text-xs">Filled in by the AI. Call to confirm the shipping fee and payment, offer a TSD add-on, then Create order.</p>
+                        </div>
+                    @elseif ($panelFlow?->stage === \App\Models\SmsAiFlow::HANDED_OVER)
+                        <div class="m-3 mb-0 rounded-xl border border-[#f97316] bg-[#fff1e6] px-3.5 py-3 text-ink">
+                            <p class="text-[0.6875rem] font-bold tracking-wide uppercase">Handed over by the AI</p>
+                            <p class="text-sm">{{ $panelFlow->note }}</p>
+                        </div>
+                    @endif
                     <nav aria-label="Customer panel tabs" class="grid grid-cols-2 border-b border-line">
                         @foreach (['info' => ['Information', route('sms-reminders.ready.index', $query(['phone' => $phone]))], 'order' => ['Create order', route('sms-reminders.ready.index', $query(['phone' => $phone, 'order' => 1]))]] as $key => [$label, $url])
                             <a href="{{ $url }}" @if ($tab === $key) aria-current="page" @endif

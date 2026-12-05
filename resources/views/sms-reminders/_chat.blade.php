@@ -28,6 +28,21 @@
                         Create order
                     </a>
                 @endisset
+                {{-- The AI follow-up agent answers this customer until the CRA takes the chat over --}}
+                @if (! $optedOut && \App\Support\SmsAiSettings::worksFor($latest->cra))
+                    @php($takenOver = \App\Models\SmsAiTakeover::has($phone))
+                    <form method="POST" action="{{ route('sms-reminders.conversations.ai-takeover', $phone) }}" class="flex items-center gap-2">
+                        @csrf
+                        @if ($takenOver)
+                            <input type="hidden" name="back" value="1">
+                            <span class="text-xs text-muted">You answer this chat</span>
+                            <button type="submit" class="h-9 rounded-lg border border-line px-3 text-xs font-semibold hover:border-brand-400 hover:text-brand-600">Hand back to AI</button>
+                        @else
+                            <span class="rounded-full bg-brand-500 px-2.5 py-1 text-xs font-semibold text-ink">AI is handling this chat</span>
+                            <button type="submit" class="h-9 rounded-lg border border-line px-3 text-xs font-semibold hover:border-brand-400 hover:text-brand-600">Take over</button>
+                        @endif
+                    </form>
+                @endif
                 @unless ($optedOut)
 @if ($latest->reordered_at)
 <form method="POST" action="{{ route('sms-reminders.conversations.reordered.undo', $phone) }}">
@@ -110,12 +125,18 @@
                     <span class="self-center rounded-full bg-white px-2.5 py-0.5 text-[0.6875rem] text-muted">{{ $itemDay }}</span>
                     @php($day = $itemDay)
                 @endif
-                @if ($item['type'] === 'event')
+                @if ($item['type'] === 'event' && ($item['ai'] ?? false))
+                    {{-- What the AI follow-up agent made of the reply --}}
+                    <p class="self-center rounded-xl border border-dashed border-[#d9d9d6] bg-white px-3 py-1.5 text-center text-xs text-ink">{{ $item['body'] }}</p>
+                @elseif ($item['type'] === 'event')
                     <p class="self-center text-center text-xs text-muted">● {{ $item['body'] }}</p>
                 @else
                     <div @class(['max-w-[78%] rounded-2xl px-3 py-2 text-sm', 'self-start rounded-bl-sm bg-ink font-semibold text-white' => $item['type'] === 'in', 'self-end rounded-br-sm bg-[#e4e4e1] text-ink' => $item['type'] === 'out'])>
                         <p class="whitespace-pre-line">{{ $item['body'] }}</p>
-                        <p @class(['mt-1 text-[0.6875rem] font-normal', 'text-white/75' => $item['type'] === 'in', 'text-muted' => $item['type'] === 'out'])>{{ $item['meta'] }}</p>
+                        <p @class(['mt-1 flex items-center gap-1.5 text-[0.6875rem] font-normal', 'text-white/75' => $item['type'] === 'in', 'text-muted' => $item['type'] === 'out'])>
+                            @if ($item['ai'] ?? false)<span class="rounded-full bg-brand-500 px-1.5 font-bold text-ink">AI</span>@endif
+                            {{ $item['meta'] }}
+                        </p>
                     </div>
                 @endif
             @endforeach

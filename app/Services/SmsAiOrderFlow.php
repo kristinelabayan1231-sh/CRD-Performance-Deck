@@ -1,0 +1,422 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\SmsAiFlow;
+use App\Models\SmsReply;
+use Carbon\CarbonImmutable;
+use Closure;
+
+/**
+ * What the AI follow-up agent does with a customer's reply, given where it is with them (SmsAiFlow) and what Claude read
+ * the reply to mean: a yes gets the CRA's promos in effect (or "same as your last order?"), their pick gets the order
+ * confirmation, their YES saves the order as a draft for the CRA's call (Ready to order), one change is taken and the
+ * next goes to the CRA; a no gets "why?" and the reason is saved. Every text comes from config/sms_ai.php or the CRA's
+ * promo message, never from Claude, so prices and addresses are always the system's. step() saves and sends nothing:
+ * SmsAiAgent does that for real replies, the Simulation keeps the state in the session.
+ */
+class SmsAiOrderFlow
+{
+    /**
+     * The state of a customer with no flow yet.
+     *
+     * @return array{stage: ?string, offered: list<array<string, mixed>>, items: list<array<string, mixed>>, form: ?array<string, mixed>, changes: int, reason_id: ?int, note: ?string}
+     */
+    public static function blank(): array
+    {
+        return ['stage' => null, 'offered' => [], 'items' => [], 'form' => null, 'changes' => 0, 'reason_id' => null, 'note' => null];
+    }
+
+    /**
+     * @param  array{stage: ?string, offered: list<array<string, mixed>>, items: list<array<string, mixed>>, form: ?array<string, mixed>, changes: int, reason_id: ?int, note: ?string}  $state
+     * @param  array{category: string, summary: string, promo_number: ?int, same_as_last: bool, items: list<array{product: string, quantity: int}>, new_address: ?string, follow_up_on: ?string, reason_category: ?string}  $decision
+     * @param  array{first_name: string, cra_name: string, product_id: ?int, product_name: string, promos: list<array{promo_id: int, name: string, price: int, quantity: int}>, promo_body: string, catalog: list<array{id: int, name: string, srp: int}>, last_order: Closure(): ?array<string, mixed>, body: string, today: CarbonImmutable}  $ctx
+     * @return array{state: array<string, mixed>, texts: list<string>, effects: array{kind: string, handled: bool, follow_up_on: ?string, reason: ?array{id: ?int, category: string, text: string}, opt_out: ?string, confirmed: bool, takeover: bool, event: string}}
+     */
+    public function step(array $state, array $decision, array $ctx): array
+    {
+        $category = $decision['category'];
+
+        if (in_array($category, ['opt_out', 'wrong_number'], true)) {
+            return $this->optOut($state, $category, $ctx);
+        }
+
+        return match ($state['stage']) {
+            SmsAiFlow::OFFERED, SmsAiFlow::ASKED_SAME => $this->choosing($state, $decision, $ctx),
+            SmsAiFlow::CONFIRMING => $this->confirming($state, $decision, $ctx),
+            SmsAiFlow::REASON_ASKED => $this->reasonGiven($state, $decision, $ctx),
+            default => $this->fresh($state, $decision, $ctx, $state['stage'] === SmsAiFlow::ASKED_UNCLEAR),
+        };
+    }
+
+    /**
+     * A reply with no order or question of ours open (or after "pakiulit po").
+     */
+    private function fresh(array $state, array $decision, array $ctx, bool $askedUnclear): array
+    {
+        return match ($decision['category']) {
+            'ready_to_order', 'picked', 'confirmed' => $this->startOrder(self::blank(), $ctx),
+            'not_interested', 'reason' => $this->declined(self::blank(), $decision, $ctx),
+            'later', 'has_stock', 'already_ordered' => $this->notNow(self::blank(), $decision, $ctx),
+            'unclear', 'no_promo', 'change' => $askedUnclear
+                ? $this->handOver($state, 'Unclear twice', $ctx, ordering: false)
+                : $this->result([...self::blank(), 'stage' => SmsAiFlow::ASKED_UNCLEAR], [$this->text('unclear', $ctx)], SmsReply::OTHER, true, event: 'Asked what they meant'),
+            default => $this->handOver($state, $decision['summary'] ?: 'Needs the CRA', $ctx, ordering: false),
+        };
+    }
+
+    /**
+     * They want to order: the promos in effect for their product, else "same as your last order?".
+     */
+    private function startOrder(array $state, array $ctx): array
+    {
+        if ($ctx['promos'] !== []) {
+            $offered = array_values(array_map(fn (array $promo, int $index) => ['number' => $index + 1, ...$promo], $ctx['promos'], array_keys($ctx['promos'])));
+            $body = trim(strtr($ctx['promo_body'], [
+                '{first_name}' => $ctx['first_name'], '{product}' => $ctx['product_name'], '{cra_name}' => $ctx['cra_name'], '{promos}' => self::promoLines($offered),
+            ]));
+
+            return $this->result([...$state, 'stage' => SmsAiFlow::OFFERED, 'offered' => $offered], [$body], SmsReply::YES, true, event: 'Sent the promos in effect');
+        }
+
+        return $this->askSame($state, $ctx, 'No promo in effect');
+    }
+
+    private function askSame(array $state, array $ctx, string $why): array
+    {
+        $form = $state['form'] ?? ($ctx['last_order'])();
+        $last = collect($form['items'] ?? [])->map(fn (array $item) => $item['quantity'].' '.$item['name'])->join(', ') ?: $ctx['product_name'];
+
+        return $this->result([...$state, 'stage' => SmsAiFlow::ASKED_SAME, 'form' => $form], [$this->text('same_as_last', $ctx, ['{last_order}' => $last])],
+            SmsReply::YES, true, event: $why.': asked if same as the last order');
+    }
+
+    /**
+     * After the promos or "same as last?": their pick goes to the order confirmation.
+     */
+    private function choosing(array $state, array $decision, array $ctx): array
+    {
+        $category = $decision['category'];
+
+        if ($category === 'no_promo') {
+            return $state['stage'] === SmsAiFlow::OFFERED
+                ? $this->askSame($state, $ctx, "Didn't want the promos")
+                : $this->handOver($state, 'Said no to the same order', $ctx);
+        }
+
+        if (in_array($category, ['not_interested', 'reason'], true)) {
+            return $this->declined(self::blank(), $decision, $ctx);
+        }
+
+        if (in_array($category, ['later', 'has_stock', 'already_ordered'], true)) {
+            return $this->notNow(self::blank(), $decision, $ctx);
+        }
+
+        if (in_array($category, ['picked', 'confirmed', 'ready_to_order'], true)) {
+            $items = $this->itemsFor($state, $decision, $ctx);
+
+            return $items === null
+                ? $this->handOver($state, 'Not one of the choices', $ctx)
+                : $this->confirmation($state, $items, $ctx);
+        }
+
+        return $this->handOver($state, $category === 'unclear' ? 'Not one of the choices' : ($decision['summary'] ?: 'Needs the CRA'), $ctx);
+    }
+
+    /**
+     * After the order confirmation: YES saves the draft; one change is taken, the next goes to the CRA.
+     */
+    private function confirming(array $state, array $decision, array $ctx): array
+    {
+        $category = $decision['category'];
+
+        if ($category === 'confirmed') {
+            return $this->result([...$state, 'stage' => SmsAiFlow::CONFIRMED], [$this->text('confirmed', $ctx)], SmsReply::YES, false,
+                confirmed: true, takeover: true, event: 'Confirmed by customer: draft saved for the CRA');
+        }
+
+        if (in_array($category, ['change', 'picked', 'no_promo'], true)) {
+            if ($state['changes'] >= (int) config('sms_ai.changes')) {
+                return $this->handOver($state, 'Changed the order again', $ctx);
+            }
+
+            $items = $decision['promo_number'] || $decision['same_as_last'] || $decision['items'] !== [] ? $this->itemsFor($state, $decision, $ctx) : $state['items'];
+            $address = trim((string) $decision['new_address']);
+            if ($items === null || ($items === $state['items'] && $address === '')) {
+                return $this->handOver($state, 'A change the AI could not read', $ctx);
+            }
+
+            $form = $state['form'];
+            if ($address !== '') {
+                // A new address loses the last order's location ids: the CRA checks it on the call.
+                $form = [...$form, 'address' => $address, 'location' => '', 'province_id' => null, 'district_id' => null, 'commune_id' => null, 'address_changed' => true];
+            }
+
+            return $this->confirmation([...$state, 'form' => $form, 'changes' => $state['changes'] + 1], $items, $ctx, 'Changed the order: confirmation sent again');
+        }
+
+        if (in_array($category, ['not_interested', 'reason'], true)) {
+            return $this->declined(self::blank(), $decision, $ctx);
+        }
+
+        return $this->handOver($state, $decision['summary'] ?: 'Needs the CRA', $ctx);
+    }
+
+    /**
+     * Their answer to "why?": the reason is saved and the next follow-up stays 7 days out.
+     */
+    private function reasonGiven(array $state, array $decision, array $ctx): array
+    {
+        $category = $decision['category'];
+        if (in_array($category, ['ready_to_order', 'picked', 'confirmed'], true)) {
+            return $this->startOrder(self::blank(), $ctx);
+        }
+
+        if ($category === 'needs_cra') {
+            return $this->handOver($state, $decision['summary'] ?: 'Needs the CRA', $ctx, ordering: false);
+        }
+
+        $date = $this->followUpOn($decision, $ctx, 'no');
+        $reason = ['id' => $state['reason_id'], 'category' => $this->reasonCategory($decision), 'text' => $ctx['body']];
+
+        return $this->result([...$state, 'stage' => SmsAiFlow::DONE], [$this->text('thanks_reason', $ctx, ['{date}' => $this->day($date)])], SmsReply::LATER, true,
+            followUpOn: $date, reason: $reason, event: 'Reason saved: '.$reason['category']);
+    }
+
+    /**
+     * A no: the reason is saved when they gave one, else asked; the next follow-up is 7 days out either way.
+     */
+    private function declined(array $state, array $decision, array $ctx): array
+    {
+        $date = $this->followUpOn($decision, $ctx, 'no');
+        $category = $decision['reason_category'];
+
+        if ($category && $category !== 'no_answer') {
+            return $this->result([...$state, 'stage' => SmsAiFlow::DONE], [$this->text('thanks_reason', $ctx, ['{date}' => $this->day($date)])], SmsReply::LATER, true,
+                followUpOn: $date, reason: ['id' => null, 'category' => $this->reasonCategory($decision), 'text' => $ctx['body']], event: 'Said no: reason saved');
+        }
+
+        return $this->result([...$state, 'stage' => SmsAiFlow::REASON_ASKED], [$this->text('ask_why', $ctx)], SmsReply::LATER, true,
+            followUpOn: $date, reason: ['id' => null, 'category' => 'no_answer', 'text' => $ctx['body']], event: 'Said no: asked why');
+    }
+
+    /**
+     * Later, still has stock or already ordered: saved as their reason; the next follow-up moves to their day (or stops).
+     */
+    private function notNow(array $state, array $decision, array $ctx): array
+    {
+        $category = $decision['category'];
+        $reason = ['id' => null, 'category' => $category, 'text' => $ctx['body']];
+
+        if ($category === 'already_ordered') {
+            return $this->result([...$state, 'stage' => SmsAiFlow::DONE], [$this->text('already_ordered', $ctx)], SmsReply::ORDERED, true,
+                reason: $reason, event: 'Says they ordered: follow-ups stopped');
+        }
+
+        $date = $this->followUpOn($decision, $ctx, $category);
+
+        return $this->result([...$state, 'stage' => SmsAiFlow::DONE], [$this->text('later', $ctx, ['{date}' => $this->day($date)])],
+            $category === 'has_stock' ? SmsReply::HAS_STOCK : SmsReply::LATER, true, followUpOn: $date, reason: $reason, event: 'Next follow-up '.$this->day($date));
+    }
+
+    private function optOut(array $state, string $category, array $ctx): array
+    {
+        return $this->result([...$state, 'stage' => SmsAiFlow::DONE], [$this->text($category, $ctx)], $category === 'opt_out' ? SmsReply::STOP : SmsReply::WRONG_NUMBER, true,
+            reason: ['id' => $state['reason_id'], 'category' => $category === 'opt_out' ? 'opted_out' : 'wrong_number', 'text' => $ctx['body']],
+            optOut: $category, event: $category === 'opt_out' ? 'Opted out' : 'Wrong number');
+    }
+
+    /**
+     * To the CRA: the AI stops answering this customer. One from taking an order waits in Ready to order.
+     */
+    private function handOver(array $state, string $note, array $ctx, ?bool $ordering = null): array
+    {
+        $ordering ??= in_array($state['stage'], SmsAiFlow::ORDERING, true);
+
+        return $this->result([...$state, 'stage' => SmsAiFlow::HANDED_OVER, 'note' => mb_substr($note, 0, 250)], [$this->text('hand_over', $ctx)],
+            $ordering ? SmsReply::YES : SmsReply::OTHER, false, takeover: true, event: 'Handed to the CRA: '.$note);
+    }
+
+    /**
+     * The order confirmation, written from their last Pancake order's name and address; no address goes to the CRA.
+     *
+     * @param  list<array<string, mixed>>  $items
+     */
+    private function confirmation(array $state, array $items, array $ctx, string $event = 'Order confirmation sent'): array
+    {
+        $form = $state['form'] ?? ($ctx['last_order'])();
+        $address = trim(collect([$form['address'] ?? null, $form['location'] ?? null])->filter()->join(', '));
+        if ($form === null || $address === '') {
+            return $this->handOver([...$state, 'form' => $form], 'No address on their last order', $ctx, ordering: true);
+        }
+
+        $state = [...$state, 'stage' => SmsAiFlow::CONFIRMING, 'items' => $items, 'form' => $form];
+        $text = $this->text('confirmation', $ctx, [
+            '{name}' => trim((string) ($form['bill_full_name'] ?? '')) ?: $ctx['first_name'],
+            '{address}' => $address,
+            '{lines}' => self::itemLines($items),
+            '{total}' => 'P'.number_format((int) collect($items)->sum('total')),
+        ]);
+
+        return $this->result($state, [$text], SmsReply::YES, true, event: $event);
+    }
+
+    /**
+     * What they picked: a promo by its number, the same as their last order, or a clear order of a product at its SRP;
+     * null when it's none of these (the CRA takes it).
+     *
+     * @return list<array<string, mixed>>|null
+     */
+    private function itemsFor(array $state, array $decision, array $ctx): ?array
+    {
+        $number = (int) ($decision['promo_number'] ?? 0);
+        if ($number > 0) {
+            $promo = collect($state['offered'])->firstWhere('number', $number);
+
+            return $promo ? [['product_id' => $ctx['product_id'], 'name' => $ctx['product_name'], 'quantity' => (int) $promo['quantity'], 'total' => (int) $promo['price'], 'promo' => $promo['name']]] : null;
+        }
+
+        if ($decision['same_as_last'] || ($state['stage'] === SmsAiFlow::ASKED_SAME && $decision['category'] === 'confirmed' && $decision['items'] === [])) {
+            $form = $state['form'] ?? ($ctx['last_order'])();
+            $items = collect($form['items'] ?? [])->map(fn (array $item) => [
+                'product_id' => null, 'name' => $item['name'], 'quantity' => (int) $item['quantity'], 'total' => (int) $item['quantity'] * (int) $item['price'], 'promo' => null,
+                'variation_id' => $item['variation_id'] ?? null, 'pancake_product_id' => $item['product_id'] ?? null, 'unit_price' => (int) $item['price'],
+            ])->values()->all();
+
+            return $items === [] ? null : $items;
+        }
+
+        $items = [];
+        foreach ($decision['items'] as $wanted) {
+            $product = $this->catalogProduct((string) $wanted['product'], $ctx);
+            $quantity = (int) $wanted['quantity'];
+            if (! $product || $product['srp'] <= 0 || $quantity < 1 || $quantity > 20) {
+                return null;
+            }
+            $items[] = ['product_id' => $product['id'], 'name' => $product['name'], 'quantity' => $quantity, 'total' => $quantity * $product['srp'], 'promo' => null];
+        }
+
+        return $items === [] ? null : $items;
+    }
+
+    /**
+     * The product they named: theirs when they named none (or it), else one product of the catalog by its name.
+     *
+     * @return array{id: int, name: string, srp: int}|null
+     */
+    private function catalogProduct(string $named, array $ctx): ?array
+    {
+        $named = mb_strtolower(trim($named));
+        $theirs = collect($ctx['catalog'])->firstWhere('id', $ctx['product_id']);
+        $fits = fn (array $product) => $named !== '' && (str_contains(mb_strtolower($product['name']), $named) || str_contains($named, mb_strtolower($product['name'])));
+
+        if ($named === '' || ($theirs && $fits($theirs))) {
+            return $theirs;
+        }
+
+        $matches = collect($ctx['catalog'])->filter($fits);
+
+        return $matches->count() === 1 ? $matches->first() : null;
+    }
+
+    /**
+     * The draft's form for Ready to order: their last order's form with the confirmed items (a promo's price as a
+     * discount), and a note of what they confirmed. An item not on their last order is left in the note for the CRA.
+     *
+     * @return array<string, mixed>
+     */
+    public function draftData(array $state, CarbonImmutable $confirmedAt, Closure $productOf): array
+    {
+        $form = $state['form'] ?? [];
+        $items = [];
+        $discount = 0;
+        $missing = [];
+
+        foreach ($state['items'] as $item) {
+            if (isset($item['variation_id'])) {
+                $items[] = ['product_id' => $item['pancake_product_id'] ?? null, 'variation_id' => $item['variation_id'], 'name' => $item['name'], 'quantity' => $item['quantity'], 'price' => $item['unit_price']];
+
+                continue;
+            }
+
+            $match = collect($form['items'] ?? [])->first(fn (array $last) => $productOf((string) $last['name']) === $item['product_id']);
+            if (! $match) {
+                $missing[] = $item['quantity'].'x '.$item['name'];
+
+                continue;
+            }
+
+            $unit = $item['promo'] ? (int) $match['price'] : intdiv((int) $item['total'], max(1, (int) $item['quantity']));
+            $items[] = [...$match, 'quantity' => (int) $item['quantity'], 'price' => $unit];
+            $discount += max(0, $unit * (int) $item['quantity'] - (int) $item['total']);
+        }
+
+        $note = 'Confirmed by text '.$confirmedAt->format('M j, g:i A').': '.str_replace("\n", '; ', self::itemLines($state['items'])).' (AI-assisted)'
+            .($missing ? ' · Add in POS: '.implode(', ', $missing) : '')
+            .(($form['address_changed'] ?? false) ? ' · New address by text: check it' : '');
+
+        return [...$form, 'items' => $items, 'discount' => $discount, 'note' => mb_substr($note, 0, 500)];
+    }
+
+    /**
+     * "1) 2 bottles + 1 free - P899", one line per promo.
+     *
+     * @param  list<array{number: int, name: string, price: int}>  $offered
+     */
+    public static function promoLines(array $offered): string
+    {
+        return collect($offered)->map(fn (array $promo) => $promo['number'].') '.$promo['name'].' - P'.number_format((int) $promo['price']))->join("\n");
+    }
+
+    /**
+     * "3x CanPro Guyabano (2 box + 1 free) - P899", one line per item.
+     *
+     * @param  list<array<string, mixed>>  $items
+     */
+    public static function itemLines(array $items): string
+    {
+        return collect($items)->map(fn (array $item) => $item['quantity'].'x '.$item['name'].($item['promo'] ? ' ('.$item['promo'].')' : '').' - P'.number_format((int) $item['total']))->join("\n");
+    }
+
+    private function reasonCategory(array $decision): string
+    {
+        $category = $decision['reason_category'] ?? null;
+
+        return $category && $category !== 'no_answer' ? $category : 'other';
+    }
+
+    private function followUpOn(array $decision, array $ctx, string $kind): string
+    {
+        $named = $decision['follow_up_on'] ? CarbonImmutable::parse($decision['follow_up_on']) : null;
+
+        return ($named && $named->isAfter($ctx['today']) ? $named : $ctx['today']->addDays((int) config('sms_ai.follow_up_days.'.$kind, 7)))->toDateString();
+    }
+
+    private function day(string $date): string
+    {
+        return CarbonImmutable::parse($date)->format('M j');
+    }
+
+    /**
+     * @param  array<string, string>  $extra
+     */
+    private function text(string $key, array $ctx, array $extra = []): string
+    {
+        return trim(strtr((string) config('sms_ai.texts.'.$key), ['{first_name}' => $ctx['first_name'], '{cra_name}' => $ctx['cra_name'], ...$extra]));
+    }
+
+    /**
+     * @param  list<string>  $texts
+     * @param  array{id: ?int, category: string, text: string}|null  $reason
+     */
+    private function result(array $state, array $texts, string $kind, bool $handled, ?string $followUpOn = null, ?array $reason = null,
+        ?string $optOut = null, bool $confirmed = false, bool $takeover = false, string $event = ''): array
+    {
+        return [
+            'state' => $state,
+            'texts' => $texts,
+            'effects' => ['kind' => $kind, 'handled' => $handled, 'follow_up_on' => $followUpOn, 'reason' => $reason, 'opt_out' => $optOut,
+                'confirmed' => $confirmed, 'takeover' => $takeover, 'event' => $event],
+        ];
+    }
+}

@@ -64,8 +64,12 @@ use App\Http\Controllers\SegmentationController;
 use App\Http\Controllers\SegmentationOptionController;
 use App\Http\Controllers\SegmentationProductivityController;
 use App\Http\Controllers\SegmentationSummaryController;
+use App\Http\Controllers\SmsAiController;
+use App\Http\Controllers\SmsAiSimulationController;
 use App\Http\Controllers\SmsConversationController;
 use App\Http\Controllers\SmsFollowUpController;
+use App\Http\Controllers\SmsPromoController;
+use App\Http\Controllers\SmsReasonController;
 use App\Http\Controllers\SmsReminderController;
 use App\Http\Controllers\SmsReminderSettingController;
 use App\Http\Controllers\SmsReplyController;
@@ -201,6 +205,15 @@ Route::middleware(['auth', EnsureUserIsActive::class])->group(function () {
             Route::post('/allow', [SmsConversationController::class, 'allow'])->name('allow');
             Route::post('/answered', [SmsConversationController::class, 'answered'])->name('answered');
             Route::post('/call', [SmsConversationController::class, 'call'])->middleware('throttle:20,1')->name('call');
+            Route::post('/ai-takeover', [SmsAiController::class, 'takeover'])->name('ai-takeover');
+        });
+        // Conversations → Simulation: a made-up chat with the AI follow-up agent (super admin only, checked in the controller).
+        Route::prefix('simulation')->name('simulation.')->group(function () {
+            Route::get('/', [SmsAiSimulationController::class, 'index'])->name('index');
+            Route::post('/', [SmsAiSimulationController::class, 'start'])->name('start');
+            Route::post('/message', [SmsAiSimulationController::class, 'message'])->middleware('throttle:30,1')->name('message');
+            Route::post('/order', [SmsAiSimulationController::class, 'order'])->name('order');
+            Route::delete('/', [SmsAiSimulationController::class, 'reset'])->name('reset');
         });
         Route::patch('/conversations/reason/{restockReminder}', [SmsConversationController::class, 'reason'])->name('conversations.reason');
         // Opted out: customers who replied STOP or asked their CRA not to be texted.
@@ -217,6 +230,7 @@ Route::middleware(['auth', EnsureUserIsActive::class])->group(function () {
         Route::patch('/follow-ups/{restockReminder}', [SmsFollowUpController::class, 'update'])->name('follow-ups.update');
         Route::delete('/follow-ups/{restockReminder}', [SmsFollowUpController::class, 'destroy'])->name('follow-ups.destroy');
         Route::get('/no-response', [SmsFollowUpController::class, 'noResponse'])->name('no-response');
+        Route::get('/reasons', [SmsReasonController::class, 'index'])->name('reasons.index');
         Route::patch('/replies/{smsReply}', [SmsReplyController::class, 'handle'])->name('replies.handle');
         Route::post('/replies/{smsReply}/call', [SmsReplyController::class, 'call'])->middleware('throttle:20,1')->name('replies.call');
         Route::get('/reorder-alerts', [SmsReplyController::class, 'alerts'])->middleware('throttle:30,1')->name('reorder-alerts');
@@ -226,6 +240,12 @@ Route::middleware(['auth', EnsureUserIsActive::class])->group(function () {
             Route::get('/', [SmsTemplateController::class, 'index'])->name('index');
             Route::post('/', [SmsTemplateController::class, 'store'])->name('store');
             Route::put('/name', [SmsTemplateController::class, 'name'])->name('name');
+            // Her promos per product and promo message, offered by the AI agent (SmsPromoController keeps a CRA to hers).
+            Route::put('/promo-message', [SmsPromoController::class, 'message'])->name('promo-message');
+            Route::post('/promos', [SmsPromoController::class, 'store'])->name('promos.store');
+            Route::put('/promos/{smsPromo}', [SmsPromoController::class, 'update'])->name('promos.update');
+            Route::patch('/promos/{smsPromo}/toggle', [SmsPromoController::class, 'toggle'])->name('promos.toggle');
+            Route::delete('/promos/{smsPromo}', [SmsPromoController::class, 'destroy'])->name('promos.destroy');
             Route::put('/{smsTemplate}', [SmsTemplateController::class, 'update'])->name('update');
             Route::delete('/{smsTemplate}', [SmsTemplateController::class, 'destroy'])->name('destroy');
         });
@@ -427,6 +447,8 @@ Route::middleware(['auth', EnsureUserIsActive::class])->group(function () {
             Route::post('/test', [SmsReminderSettingController::class, 'test'])->middleware('throttle:10,1')->name('test');
             Route::patch('/phones/{user}', [SmsReminderSettingController::class, 'ready'])->name('ready');
             Route::put('/schedules/{user}', [SmsReminderSettingController::class, 'schedule'])->name('schedule');
+            Route::put('/ai', [SmsAiController::class, 'settings'])->name('ai');
+            Route::put('/shifts', [SmsAiController::class, 'shifts'])->name('shifts');
         });
 
         Route::prefix('product-qty')->name('product-qty.')->middleware('can:product_qty.manage')->group(function () {

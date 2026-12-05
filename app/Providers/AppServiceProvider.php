@@ -4,8 +4,10 @@ namespace App\Providers;
 
 use App\Models\SmsReply;
 use App\Models\User;
+use App\Services\ClaudeSmsBrain;
 use App\Services\CraIssues;
 use App\Services\PancakeSync;
+use App\Services\SmsAiBrain;
 use App\Support\CustomerPrivacy;
 use App\Support\SegmentationOptions;
 use Illuminate\Console\Events\CommandFinished;
@@ -24,6 +26,9 @@ class AppServiceProvider extends ServiceProvider
     {
         // One per request, so the VIP / High AOV numbering is worked out once per page.
         $this->app->scoped(CustomerPrivacy::class);
+
+        // The AI follow-up agent asks Claude; tests bind a fake.
+        $this->app->bind(SmsAiBrain::class, ClaudeSmsBrain::class);
     }
 
     /**

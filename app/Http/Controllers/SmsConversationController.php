@@ -6,6 +6,7 @@ use App\Models\CallRecording;
 use App\Models\DoNotText;
 use App\Models\PancakeOrder;
 use App\Models\RestockReminder;
+use App\Models\SmsAiTakeover;
 use App\Models\SmsMessage;
 use App\Models\SmsReply;
 use App\Models\SmsTemplate;
@@ -15,6 +16,7 @@ use App\Services\PhoneDialer;
 use App\Services\RestockReminders;
 use App\Services\SmsConversations;
 use App\Services\SmsSender;
+use App\Support\SmsAiSettings;
 use App\Support\SmsSettings;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -35,7 +37,7 @@ class SmsConversationController extends Controller
         $user = $request->user();
         $filters = $request->validate([
             'cra' => ['nullable', 'integer'],
-            'show' => ['nullable', Rule::in(['reply', 'reorder', 'all'])],
+            'show' => ['nullable', Rule::in(['reply', 'reorder', 'ai', 'all'])],
             'q' => ['nullable', 'string', 'max:100'],
             'phone' => ['nullable', 'string', 'max:20'],
             'all' => ['nullable', 'boolean'],
@@ -106,6 +108,11 @@ class SmsConversationController extends Controller
             'sent_at' => now(),
         ]);
         $this->answerReplies($phoneKey, $request->user());
+
+        // Typing to the customer takes the chat over from the AI follow-up agent.
+        if (SmsAiSettings::worksFor($cra)) {
+            SmsAiTakeover::firstOrCreate(['phone_key' => $phoneKey], ['user_id' => $request->user()->id]);
+        }
 
         return back();
     }

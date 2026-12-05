@@ -1,0 +1,405 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\DoNotText;
+use App\Models\OrderDraft;
+use App\Models\Product;
+use App\Models\RestockReminder;
+use App\Models\SmsAiCall;
+use App\Models\SmsAiFlow;
+use App\Models\SmsAiTakeover;
+use App\Models\SmsDeclineReason;
+use App\Models\SmsMessage;
+use App\Models\SmsReply;
+use App\Models\User;
+use App\Support\SmsAiSettings;
+use App\Support\SmsSettings;
+use Carbon\CarbonImmutable;
+use Closure;
+use Illuminate\Support\Collection;
+use Throwable;
+
+/**
+ * The AI follow-up agent's answers: a customer's reply to a CRA's follow-up (SmsReplyUploadController, right after the
+ * reply is saved, or at the start of her shift for one that came in before it) is read by Claude (SmsAiBrain), which
+ * only says what the reply means. SmsAiOrderFlow decides what happens: promos, the order confirmation, the draft for
+ * Ready to order, asking why not, or the CRA. Every text it sends is the system's, signed with her name in texts. It
+ * answers no product questions, prices or complaints: those go to the CRA. Customers she took over, replies outside her
+ * shift and every reply once the month's spend limit is reached go by SmsReplyReader's rules instead.
+ */
+class SmsAiAgent
+{
+    /** Category => [label, AUTO switch (null: always)]. */
+    public const CATEGORIES = [
+        'ready_to_order' => ['Wants to order', 'ready_to_order'],
+        'picked' => ['Picked an order', 'ready_to_order'],
+        'no_promo' => ['No to the promos', 'ready_to_order'],
+        'confirmed' => ['Confirmed the order', 'ready_to_order'],
+        'change' => ['Changed the order', 'ready_to_order'],
+        'reason' => ['Gave a reason', 'later'],
+        'not_interested' => ['Not ordering', 'later'],
+        'later' => ['Later', 'later'],
+        'has_stock' => ['Still has stock', 'later'],
+        'already_ordered' => ['Says they ordered', 'later'],
+        'opt_out' => ['Opted out', 'opt_out'],
+        'wrong_number' => ['Wrong number', 'opt_out'],
+        'unclear' => ['Unclear', 'unclear'],
+        'needs_cra' => ['Needs CRA', null],
+    ];
+
+    public function __construct(private SmsAiBrain $brain, private SmsSender $sender, private SmsReplyFollowUps $followUps, private SmsAiOrderFlow $flow) {}
+
+    /**
+     * Whether the AI answers this reply now: the CRA's agent is on, it's her shift, the customer wasn't taken over and
+     * the month's spend limit isn't reached. STOP keeps its own instant confirmation.
+     */
+    public function handles(SmsReply $reply): bool
+    {
+        return $reply->kind !== SmsReply::STOP && $reply->restock_reminder_id !== null
+            && SmsAiSettings::worksFor($reply->cra) && SmsAiSettings::answersNow($reply->cra)
+            && ! SmsAiTakeover::has($reply->phone_key) && SmsAiSettings::underLimit();
+    }
+
+    /**
+     * Read and answer a customer's reply. False when the AI couldn't (no key, Claude unreachable…): the reply then goes
+     * by the rules (SmsReplyFollowUps) and waits for the CRA as before.
+     */
+    public function answer(SmsReply $reply): bool
+    {
+        // Each reply is read once, however often it's handed in.
+        if ($reply->fresh()?->ai_read_at) {
+            return true;
+        }
+
+        $reply->loadMissing(['reminder', 'cra']);
+        $text = $reply->reminder;
+        $cra = $reply->cra;
+        $flowRow = SmsAiFlow::openFor($reply->phone_key);
+        $state = $flowRow?->state() ?? SmsAiOrderFlow::blank();
+        $ctx = $this->facts($reply, $text, $cra);
+
+        try {
+            $decision = $this->decide($cra, $this->context($ctx, $state, $this->conversation($reply)), $reply->id);
+        } catch (Throwable $e) {
+            report($e);
+            SmsAiCall::create(['user_id' => $cra?->id, 'sms_reply_id' => $reply->id, 'model' => (string) config('sms_ai.model'), 'error' => mb_substr($e->getMessage(), 0, 250)]);
+            // Marked read so a waiting reply isn't retried every minute; the rules take it and it waits for the CRA.
+            $reply->update(['ai_read_at' => now(), 'ai_summary' => 'The AI couldn\'t read it: left to the rules']);
+            $this->followUps->apply($reply);
+
+            return false;
+        }
+
+        // A kind of reply switched off in Settings: nothing is sent, it waits for the CRA.
+        if (! $this->allowedOnItsOwn($decision['category'])) {
+            $reply->update(['kind' => SmsReply::OTHER, 'ai_category' => $decision['category'], 'ai_summary' => $decision['summary'], 'ai_read_at' => now()]);
+
+            return true;
+        }
+
+        $this->apply($reply, $text, $cra, $flowRow, $decision, $this->flow->step($state, $decision, $ctx));
+
+        return true;
+    }
+
+    /**
+     * Simulation (super admin): what the AI would do with the last customer text of a made-up chat. Nothing is sent or
+     * saved but the call's cost; the flow's state lives in the session.
+     *
+     * @param  array{cra: User, first_name: string, product: Product, customer_name: string, lines: list<array{from: string, body: string, at: string}>, state: ?array<string, mixed>}  $simulation
+     * @return array{decision: array<string, mixed>, label: string, step: array<string, mixed>, allowed: bool}
+     */
+    public function simulate(array $simulation): array
+    {
+        $product = $simulation['product'];
+        $lastLine = end($simulation['lines']);
+        $ctx = $this->baseFacts($simulation['cra'], $simulation['first_name'], $product->id, $product->name, (string) ($lastLine['body'] ?? ''),
+            fn () => ['bill_full_name' => $simulation['customer_name'], 'address' => '(their address from the last Pancake order)', 'location' => '',
+                'items' => [['product_id' => null, 'variation_id' => 'sample', 'name' => $product->name, 'quantity' => 1, 'price' => (int) round((float) $product->srp)]]]);
+        $state = $simulation['state'] ?? SmsAiOrderFlow::blank();
+        $decision = $this->decide($simulation['cra'], $this->context($ctx, $state, $simulation['lines']), null, simulated: true);
+        $allowed = $this->allowedOnItsOwn($decision['category']);
+
+        return [
+            'decision' => $decision,
+            'label' => self::CATEGORIES[$decision['category']][0],
+            'allowed' => $allowed,
+            'step' => $allowed ? $this->flow->step($state, $decision, $ctx) : ['state' => $state, 'texts' => [], 'effects' => ['event' => 'Switched off in Settings: waits for the CRA']],
+        ];
+    }
+
+    /**
+     * Save what the step decided and send its texts from the CRA's phone.
+     *
+     * @param  array<string, mixed>  $decision
+     * @param  array{state: array<string, mixed>, texts: list<string>, effects: array<string, mixed>}  $step
+     */
+    private function apply(SmsReply $reply, RestockReminder $text, ?User $cra, ?SmsAiFlow $flowRow, array $decision, array $step): void
+    {
+        $effects = $step['effects'];
+        $state = $step['state'];
+
+        $reply->update([
+            'kind' => $effects['kind'],
+            'follow_up_on' => $effects['follow_up_on'] ?? $reply->follow_up_on?->toDateString(),
+            'ai_category' => $decision['category'],
+            'ai_summary' => trim($decision['summary'].($effects['event'] ? ' · '.$effects['event'] : ''), ' ·'),
+            'ai_read_at' => now(),
+            'handled_at' => $effects['handled'] ? now() : null,
+        ]);
+        $this->followUps->apply($reply);
+
+        if ($effects['reason']) {
+            $saved = $effects['reason']['id'] ? SmsDeclineReason::find($effects['reason']['id']) : null;
+            $fields = ['category' => $effects['reason']['category'], 'reason' => mb_substr($effects['reason']['text'], 0, 1000), 'sms_reply_id' => $reply->id];
+            if ($saved) {
+                $saved->update($fields);
+            } else {
+                $saved = SmsDeclineReason::create([...$fields, 'phone_key' => $reply->phone_key, 'user_id' => $text->user_id, 'product_id' => $text->product_id]);
+            }
+            $state['reason_id'] = $saved->id;
+        }
+
+        if ($effects['opt_out'] && ! DoNotText::has($reply->phone_key)) {
+            DoNotText::create(['phone_key' => $reply->phone_key, 'reason' => $effects['opt_out'] === 'opt_out' ? 'Replied asking to stop (AI)' : 'Replied: wrong number (AI)']);
+            RestockReminder::where('phone_key', $reply->phone_key)->changeable()->update(['status' => RestockReminder::SKIPPED, 'error' => 'Opted out']);
+        }
+
+        $draft = null;
+        if ($effects['confirmed']) {
+            $draft = OrderDraft::create(['phone_key' => $reply->phone_key, 'user_id' => $text->user_id, 'is_ai' => true,
+                'data' => $this->flow->draftData($state, SmsSettings::now(), fn (string $name) => app(ProductCatalog::class)->match($name)?->id)]);
+        }
+
+        if ($state['stage'] !== null) {
+            $flowRow ??= new SmsAiFlow(['phone_key' => $reply->phone_key, 'user_id' => $text->user_id, 'restock_reminder_id' => $text->id, 'product_id' => $text->product_id]);
+            $flowRow->fill(['stage' => $state['stage'], 'offered' => $state['offered'], 'items' => $state['items'], 'form' => $state['form'], 'changes' => $state['changes'],
+                'sms_decline_reason_id' => $state['reason_id'], 'note' => $state['note'], 'order_draft_id' => $draft?->id ?? $flowRow->order_draft_id])->save();
+        }
+
+        // Confirmed or handed over: the CRA owns the chat from here (Hand back to AI undoes it).
+        if ($effects['takeover']) {
+            SmsAiTakeover::firstOrCreate(['phone_key' => $reply->phone_key], ['user_id' => null]);
+        }
+
+        if (! $cra) {
+            return;
+        }
+
+        foreach ($step['texts'] as $body) {
+            if ($this->sender->send($cra, $reply->phone_number, $body) === SmsSender::SENT) {
+                SmsMessage::create(['restock_reminder_id' => $text->id, 'phone_user_id' => $cra->id, 'sent_by' => null,
+                    'phone_number' => $reply->phone_number, 'body' => $body, 'sent_at' => now(), 'is_ai' => true]);
+            }
+        }
+    }
+
+    /**
+     * @return array{category: string, summary: string, promo_number: ?int, same_as_last: bool, items: list<array{product: string, quantity: int}>, new_address: ?string, follow_up_on: ?string, reason_category: ?string}
+     */
+    private function decide(?User $cra, string $context, ?int $replyId, bool $simulated = false): array
+    {
+        $result = $this->brain->decide($this->instructions(), $context, $this->schema());
+        [$in, $out] = config('sms_ai.prices')[$result['model']] ?? [0, 0];
+        SmsAiCall::create([
+            'user_id' => $cra?->id, 'sms_reply_id' => $replyId, 'model' => $result['model'], 'simulated' => $simulated,
+            'input_tokens' => $result['input_tokens'], 'output_tokens' => $result['output_tokens'],
+            'cost_usd' => ($result['input_tokens'] * $in + $result['output_tokens'] * $out) / 1_000_000,
+        ]);
+
+        $decision = $result['decision'];
+        $category = isset(self::CATEGORIES[$decision['category'] ?? null]) ? $decision['category'] : 'needs_cra';
+        $reason = $decision['reason_category'] ?? null;
+
+        return [
+            'category' => $category,
+            'summary' => trim((string) ($decision['summary'] ?? '')),
+            'promo_number' => isset($decision['promo_number']) && (int) $decision['promo_number'] > 0 ? (int) $decision['promo_number'] : null,
+            'same_as_last' => (bool) ($decision['same_as_last'] ?? false),
+            'items' => collect($decision['items'] ?? [])->filter(fn ($item) => is_array($item) && (int) ($item['quantity'] ?? 0) > 0)
+                ->map(fn (array $item) => ['product' => (string) ($item['product'] ?? ''), 'quantity' => (int) $item['quantity']])->values()->all(),
+            'new_address' => trim((string) ($decision['new_address'] ?? '')) ?: null,
+            'follow_up_on' => rescue(fn () => ($decision['follow_up_on'] ?? null) ? CarbonImmutable::parse($decision['follow_up_on'])->toDateString() : null, null, false),
+            'reason_category' => is_string($reason) && isset(SmsDeclineReason::CATEGORIES[$reason]) ? $reason : null,
+        ];
+    }
+
+    private function allowedOnItsOwn(string $category): bool
+    {
+        $switch = self::CATEGORIES[$category][1];
+
+        return $switch === null || in_array($switch, SmsAiSettings::auto(), true);
+    }
+
+    /**
+     * What the flow needs about this customer: names, their product, the CRA's promos in effect for it, the catalog
+     * (for a clear order of another product), and their last Pancake order, read only when needed.
+     *
+     * @return array<string, mixed>
+     */
+    private function facts(SmsReply $reply, RestockReminder $text, ?User $cra): array
+    {
+        $item = collect($text->coveredItems())->first();
+        $productId = (int) ($item['product_id'] ?? $text->product_id) ?: null;
+        $lastOrder = null;
+        $loaded = false;
+
+        return $this->baseFacts($cra, $text->firstName() ?: '', $productId, (string) ($item['name'] ?? $text->products), (string) $reply->body,
+            function () use (&$lastOrder, &$loaded, $reply, $text) {
+                if (! $loaded) {
+                    $loaded = true;
+                    $lastOrder = rescue(fn () => app(PancakeOrderCreator::class)->prefill($reply->phone_key, $text));
+                }
+
+                return $lastOrder;
+            });
+    }
+
+    /**
+     * @param  Closure(): ?array<string, mixed>  $lastOrder
+     * @return array<string, mixed>
+     */
+    private function baseFacts(?User $cra, string $firstName, ?int $productId, string $productName, string $body, Closure $lastOrder): array
+    {
+        $promos = $cra && $productId ? app(SmsPromos::class)->inEffect($cra, $productId)
+            ->map(fn ($promo) => ['promo_id' => $promo->id, 'name' => $promo->name, 'price' => $promo->price, 'quantity' => $promo->quantity])->values()->all() : [];
+
+        return [
+            'first_name' => $firstName,
+            'cra_name' => $cra?->smsName() ?? '',
+            'product_id' => $productId,
+            'product_name' => $productName,
+            'promos' => $promos,
+            'promo_body' => $cra ? SmsPromos::bodyFor($cra) : (string) config('sms_reminders.promo_body'),
+            'catalog' => Product::crd()->whereNotNull('srp')->orderBy('name')->get(['id', 'name', 'srp'])
+                ->map(fn (Product $product) => ['id' => $product->id, 'name' => $product->name, 'srp' => (int) round((float) $product->srp)])->all(),
+            'last_order' => $lastOrder,
+            'body' => $body,
+            'today' => SmsSettings::now()->startOfDay(),
+        ];
+    }
+
+    /**
+     * The conversation so far, oldest first.
+     *
+     * @return list<array{from: string, body: string, at: string}>
+     */
+    private function conversation(SmsReply $reply): array
+    {
+        $tz = config('segmentation.timezone');
+        $texts = RestockReminder::where('phone_key', $reply->phone_key)->where('status', RestockReminder::SENT)->whereNotNull('sent_at')->get();
+
+        return collect()
+            ->concat($texts->map(fn (RestockReminder $sent) => ['from' => 'CRA', 'body' => (string) $sent->message, 'at' => $sent->sent_at]))
+            ->concat(SmsMessage::whereIn('restock_reminder_id', RestockReminder::where('phone_key', $reply->phone_key)->select('id'))->get()
+                ->map(fn (SmsMessage $message) => ['from' => 'CRA', 'body' => $message->body, 'at' => $message->sent_at]))
+            ->concat(SmsReply::where('phone_key', $reply->phone_key)->get()
+                ->map(fn (SmsReply $earlier) => ['from' => 'Customer', 'body' => $earlier->body, 'at' => $earlier->received_at]))
+            ->filter(fn (array $line) => $line['at'] !== null)
+            ->sortBy(fn (array $line) => $line['at']->getTimestamp())
+            ->take(-1 * (int) config('sms_ai.history'))
+            ->map(fn (array $line) => ['from' => $line['from'], 'body' => $line['body'], 'at' => $line['at']->timezone($tz)->format('M j, g:i A')])
+            ->values()->all();
+    }
+
+    /**
+     * What Claude reads: the customer, what we are waiting for from them, the products they may name and the texts.
+     *
+     * @param  array<string, mixed>  $ctx
+     * @param  array<string, mixed>  $state
+     * @param  list<array{from: string, body: string, at: string}>  $lines
+     */
+    private function context(array $ctx, array $state, array $lines): string
+    {
+        $waiting = match ($state['stage']) {
+            SmsAiFlow::OFFERED => "We sent these promos and wait for their pick (a number):\n".SmsAiOrderFlow::promoLines($state['offered']),
+            SmsAiFlow::ASKED_SAME => 'We asked if they will order the same as their last order: '
+                .(collect($state['form']['items'] ?? [])->map(fn (array $item) => $item['quantity'].' '.$item['name'])->join(', ') ?: $ctx['product_name']),
+            SmsAiFlow::CONFIRMING => "We sent this order confirmation and wait for their YES or a change:\n".SmsAiOrderFlow::itemLines($state['items'])
+                ."\nAddress: ".trim(($state['form']['address'] ?? '').' '.($state['form']['location'] ?? '')),
+            SmsAiFlow::REASON_ASKED => 'We asked why they will not order now.',
+            SmsAiFlow::ASKED_UNCLEAR => 'We asked them once what they meant.',
+            default => 'We texted a restock follow-up. Nothing else is open.',
+        };
+        $conversation = collect($lines)->map(fn (array $line) => "[{$line['at']}] {$line['from']}: {$line['body']}")->join("\n");
+
+        return implode("\n\n", [
+            'Today: '.SmsSettings::now()->format('l, M j, Y g:i A').' (Manila).',
+            'Customer first name: '.($ctx['first_name'] ?: '(unknown)'),
+            "Their product: {$ctx['product_name']}",
+            'Other products they may name: '.(collect($ctx['catalog'])->pluck('name')->join(', ') ?: '(none)'),
+            "What we are waiting for: {$waiting}",
+            "Conversation so far, oldest first (the last line is the reply to read):\n".$conversation,
+        ]);
+    }
+
+    private function instructions(): string
+    {
+        return <<<'TXT'
+        You read text messages (SMS) for a Filipino health-products retention team. A CRA texted a repeat customer about
+        restocking their product; read the customer's LAST text and say what it means. You never write to the customer:
+        the system sends its own texts. Customers write in Tagalog, Taglish or English.
+
+        Pick exactly one category:
+        - ready_to_order: they want to order or reorder ("yes", "order po ako", "pwede po 2 box ulit").
+        - picked: after promos or "same as last order?", they chose: a promo number (promo_number), the same as their last
+          order (same_as_last true), or a clear quantity of a product (items, e.g. "1 bottle lang" = 1 of their product).
+        - no_promo: after the promos, they don't want any promo but haven't said no to ordering; after "same as last
+          order?", a no.
+        - confirmed: after the order confirmation (or "same as last order?"), they say it's right / yes / ok.
+        - change: after the order confirmation, they change something: a new address (new_address, as they wrote it), a
+          different promo (promo_number), quantity or product (items).
+        - reason: after we asked why they won't order, their answer (set reason_category).
+        - not_interested: they won't order now or don't want it any more (set reason_category if they say why).
+        - later: they will order later or name a later date (follow_up_on, YYYY-MM-DD).
+        - has_stock: they still have some left (follow_up_on if they say when).
+        - already_ordered: they say they already ordered or received it.
+        - opt_out: they ask to stop the texts. wrong_number: the number isn't the customer's.
+        - needs_cra: any question (how to take it, ingredients, delivery, health, side effects), prices or discounts not
+          in the promos sent, complaints, refunds, missing or wrong deliveries, anything else a person must answer.
+        - unclear: you can't tell what they mean.
+
+        promo_number only for a number of the promos sent. items only when they name a quantity; product is the product's
+        name as listed (empty for their own product). reason_category: has_stock, later, price, no_results, side_effect,
+        switched, already_ordered, other (or null). summary: one short English line for the CRA.
+        TXT;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function schema(): array
+    {
+        return [
+            'type' => 'object',
+            'properties' => [
+                'category' => ['type' => 'string', 'enum' => array_keys(self::CATEGORIES)],
+                'summary' => ['type' => 'string'],
+                'promo_number' => ['type' => ['integer', 'null']],
+                'same_as_last' => ['type' => 'boolean'],
+                'items' => ['type' => 'array', 'items' => [
+                    'type' => 'object',
+                    'properties' => ['product' => ['type' => 'string'], 'quantity' => ['type' => 'integer']],
+                    'required' => ['product', 'quantity'],
+                    'additionalProperties' => false,
+                ]],
+                'new_address' => ['type' => ['string', 'null']],
+                'follow_up_on' => ['type' => ['string', 'null']],
+                'reason_category' => ['type' => ['string', 'null'], 'enum' => [...array_keys(SmsDeclineReason::CATEGORIES), null]],
+            ],
+            'required' => ['category', 'summary', 'promo_number', 'same_as_last', 'items', 'new_address', 'follow_up_on', 'reason_category'],
+            'additionalProperties' => false,
+        ];
+    }
+
+    /**
+     * Each category's label, for the Conversations badges and the Simulation.
+     *
+     * @return Collection<string, string>
+     */
+    public static function labels(): Collection
+    {
+        return collect(self::CATEGORIES)->map(fn (array $category) => $category[0]);
+    }
+}

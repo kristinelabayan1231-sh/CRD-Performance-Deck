@@ -47,7 +47,36 @@
                 </form>
             @endif
 
-            <section aria-label="Automatic texts" class="space-y-4 rounded-xl border border-line bg-white p-5 shadow-sm">
+            {{-- The AI follow-up agent: on/off and shift (website Settings → SMS Reminders → CRA shifts), and today's work --}}
+            @php($aiShift = \App\Support\SmsAiSettings::shiftOf($cra))
+            @php($aiTracker = \App\Support\SmsAiSettings::trackerOf($cra))
+            @php($aiWorks = \App\Support\SmsAiSettings::worksFor($cra))
+            @php($todayStart = \App\Support\SmsSettings::now()->startOfDay()->utc())
+            @php($aiToday = ['follow-ups sent' => \App\Support\SmsSettings::sentToday($cra->id), 'replies' => \App\Models\SmsReply::where('user_id', $cra->id)->where('received_at', '>=', $todayStart)->count(), 'answered by AI' => \App\Models\SmsMessage::where('phone_user_id', $cra->id)->where('is_ai', true)->where('sent_at', '>=', $todayStart)->count(), 'confirmed by customer' => \App\Models\SmsAiFlow::where('user_id', $cra->id)->where('stage', \App\Models\SmsAiFlow::CONFIRMED)->where('updated_at', '>=', $todayStart)->count(), 'handed to '.$cra->displayName() => \App\Models\SmsAiFlow::where('user_id', $cra->id)->where('stage', \App\Models\SmsAiFlow::HANDED_OVER)->where('updated_at', '>=', $todayStart)->count()])
+            <section aria-label="AI follow-up agent" class="space-y-4 rounded-xl border border-line bg-white p-5 shadow-sm">
+                <div class="flex flex-wrap items-center gap-3">
+                    <h2 class="flex-1 text-base font-semibold">AI follow-up agent</h2>
+                    <span @class(['rounded-full px-2.5 py-1 text-xs font-semibold', 'bg-teal/15 text-teal-700' => $aiWorks, 'border border-line text-muted' => ! $aiWorks])>
+                        {{ $aiWorks ? 'On' : 'Off' }}{{ $aiWorks ? ' · '.($aiTracker === 'exclusive' ? 'Exclusive' : 'Segmentation').' Lead Tracker' : '' }}
+                    </span>
+                </div>
+                <p class="text-sm text-muted">
+                    While it's on, the AI sends {{ $isOwn ? 'your' : $cra->displayName()."'s" }} product follow-ups and answers replies during the shift
+                    ({{ \App\Support\SmsAiSettings::timeLabel($aiShift['from']) }}–{{ \App\Support\SmsAiSettings::timeLabel($aiShift['until']) }}, not on days off), a random 2–5 minutes apart,
+                    signed "{{ $cra->smsName() }}". Replies that come in before the shift wait and are answered first when it starts.
+                    When a customer wants to order, it sends the promos in effect, takes their pick, sends the order confirmation and puts the confirmed order in Ready to order for the call.
+                    The shift is set by admins in Settings → SMS Reminders → CRA shifts.
+                    @unless (\App\Support\SmsAiSettings::trackerOn($aiTracker)) <span class="font-semibold text-ink">The AI agent is off for the {{ $aiTracker === 'exclusive' ? 'Exclusive' : 'Segmentation' }} Lead Tracker in Settings → SMS Reminders.</span> @endunless
+                    @unless (\App\Support\SmsAiSettings::hasKey()) <span class="font-semibold text-ink">No Claude API key yet.</span> @endunless
+                </p>
+                <dl class="grid grid-cols-2 gap-3 sm:grid-cols-5">
+                    @foreach ($aiToday as $label => $count)
+                        <div><dt class="text-xs text-muted">{{ ucfirst($label) }} today</dt><dd class="text-2xl font-bold tabular-nums">{{ number_format($count) }}</dd></div>
+                    @endforeach
+                </dl>
+            </section>
+
+            <section aria-label="Automatic texts" @class(['space-y-4 rounded-xl border border-line bg-white p-5 shadow-sm', 'opacity-60' => $aiWorks])>
                 <div>
                     <h2 class="text-base font-semibold">Automatic texts</h2>
                     <p class="text-sm text-muted">
@@ -57,6 +86,9 @@
                             <span>({{ $schedule['custom'] ? 'own schedule' : 'default schedule' }})</span>
                         @endif
                     </p>
+                    @if ($aiWorks)
+                        <p class="mt-2 rounded-lg border border-brand-200 bg-brand-50 px-3 py-2 text-sm text-ink">Only a fallback while the AI agent is on: these settings are used if the AI is turned off or can't answer (no API key, spend limit reached).</p>
+                    @endif
                 </div>
                 @include('sms-reminders._schedule-form', [
                     'action' => route('sms-reminders.schedule.update', $isOwn ? [] : ['cra' => $cra->id]),
