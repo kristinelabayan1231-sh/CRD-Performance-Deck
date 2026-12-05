@@ -78,14 +78,14 @@
                     @endif
                     <input type="hidden" name="show" value="{{ $show }}">
                     <div class="flex flex-wrap gap-1.5">
-                        @foreach (['reply' => 'Needs reply · '.$counts['reply'], 'reorder' => 'Wants to reorder · '.$counts['reorder'], 'all' => 'All'] as $value => $name)
+                        @foreach (['reply' => 'Needs reply · '.$counts['reply'], 'reorder' => 'Wants to reorder · '.$counts['reorder'], 'ai' => 'AI handling · '.$counts['ai'], 'all' => 'All'] as $value => $name)
                             <a href="{{ route('sms-reminders.conversations.index', $query(['show' => $value, 'phone' => null, 'page' => null])) }}"
                                @class(['rounded-lg border px-2.5 py-1 text-xs font-semibold tabular-nums', 'border-brand-500 bg-brand-50 text-brand-700' => $show === $value, 'border-line text-muted hover:border-brand-400 hover:text-brand-600' => $show !== $value])>{{ $name }}</a>
                         @endforeach
                     </div>
                 </form>
                 @if ($threads->isEmpty())
-                    <p class="px-4 py-10 text-center text-sm text-muted">{{ match ($show) { 'reply' => 'No replies waiting for an answer.', 'reorder' => 'Nobody is waiting for a reorder call.', default => 'No texts in the last '.\App\Services\SmsConversations::DAYS.' days.' } }}</p>
+                    <p class="px-4 py-10 text-center text-sm text-muted">{{ match ($show) { 'reply' => 'No replies waiting for an answer.', 'reorder' => 'Nobody is waiting for a reorder call.', 'ai' => 'The AI isn\'t in the middle of any chat.', default => 'No texts in the last '.\App\Services\SmsConversations::DAYS.' days.' } }}</p>
                 @else
                     <ul class="max-h-[36rem] divide-y divide-line overflow-y-auto">
                         @foreach ($threads as $row)
@@ -104,7 +104,9 @@
                                     </span>
                                     <span class="truncate text-xs text-muted">{{ $row['last_text'] }}</span>
                                     <span class="flex flex-wrap gap-1">
-                                        @if ($row['kind'])
+                                        @if ($row['ai'])
+                                            <span class="rounded-full px-2 py-0.5 text-[0.6875rem] font-semibold {{ $row['ai'][1] }}">{{ $row['ai'][0] }}</span>
+                                        @elseif ($row['kind'])
                                             <span class="rounded-full px-2 py-0.5 text-[0.6875rem] font-semibold {{ $row['kind']->kindClasses() }}">{{ $row['kind']->kindLabel() }}</span>
                                         @endif
                                         <span class="rounded-full bg-canvas px-2 py-0.5 text-[0.6875rem] text-muted">{{ $row['products'] }}</span>

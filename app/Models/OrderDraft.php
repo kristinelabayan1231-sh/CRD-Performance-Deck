@@ -10,12 +10,13 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 /**
  * An order a CRA prepares for a customer in Ready to order (Create order), filled in from their last Pancake order.
  * It stays a draft until she presses Create: then it is made in Pancake POS (PancakeOrderCreator) and keeps the order's
- * id. $data holds the form: customer, address (with Pancake's location ids while unchanged), items, page, warehouse,
+ * id; is_ai marks one the AI follow-up agent filled in from the customer's confirmed text (AI-assisted, on the site
+ * only). $data holds the form: customer, address (with Pancake's location ids while unchanged), items, page, warehouse,
  * shipping fee (or free shipping), discount, order note and the note printed on the waybill.
  *
  * @property array{bill_full_name: string, bill_phone_number: string, address: string, province_id: ?string, district_id: ?string, commune_id: ?string, location: string, items: list<array{product_id: ?string, variation_id: string, name: string, quantity: int, price: int}>, page_id: ?string, warehouse_id: ?string, shipping_fee: int, free_shipping?: bool, discount?: int, note: ?string, note_print?: ?string, last_order: ?string} $data
  */
-#[Fillable(['phone_key', 'user_id', 'data', 'pancake_order_id', 'created_in_pancake_at', 'created_by', 'error'])]
+#[Fillable(['phone_key', 'user_id', 'data', 'pancake_order_id', 'created_in_pancake_at', 'created_by', 'error', 'is_ai'])]
 class OrderDraft extends Model
 {
     protected function casts(): array
@@ -23,6 +24,7 @@ class OrderDraft extends Model
         return [
             'data' => 'array',
             'created_in_pancake_at' => 'datetime',
+            'is_ai' => 'boolean',
         ];
     }
 

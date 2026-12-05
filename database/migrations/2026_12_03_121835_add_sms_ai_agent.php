@@ -22,7 +22,7 @@ return new class extends Migration
 
     /**
      * The AI follow-up agent (SmsAiAgent): a CRA's switch and shift hours, what the AI made of each reply, which texts
-     * the AI sent, each product's notes the AI answers from, customers a CRA took over, and every AI call's cost.
+     * the AI sent, customers a CRA took over, and every AI call's cost.
      */
     public function up(): void
     {
@@ -55,10 +55,6 @@ return new class extends Migration
             $table->boolean('is_ai')->default(false);
         });
 
-        Schema::table('products', function (Blueprint $table) {
-            $table->text('ai_notes')->nullable();
-        });
-
         Schema::create('sms_ai_takeovers', function (Blueprint $table) {
             $table->id();
             $table->string('phone_key')->unique();
@@ -85,7 +81,6 @@ return new class extends Migration
     {
         Schema::dropIfExists('sms_ai_calls');
         Schema::dropIfExists('sms_ai_takeovers');
-        Schema::table('products', fn (Blueprint $table) => $table->dropColumn('ai_notes'));
         Schema::table('sms_messages', fn (Blueprint $table) => $table->dropColumn('is_ai'));
         Schema::table('sms_replies', fn (Blueprint $table) => $table->dropColumn(['ai_category', 'ai_summary', 'ai_read_at']));
         Schema::table('users', fn (Blueprint $table) => $table->dropColumn(['sms_ai_enabled', 'shift_start', 'shift_end']));

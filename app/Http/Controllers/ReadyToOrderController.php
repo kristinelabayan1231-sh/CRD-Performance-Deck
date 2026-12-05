@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\OrderDraft;
 use App\Models\RestockReminder;
+use App\Models\SmsAiFlow;
 use App\Models\User;
 use App\Services\PancakeClient;
 use App\Services\PancakeCustomerPanel;
@@ -35,8 +36,15 @@ class ReadyToOrderController extends Controller
         ]);
         $craId = $user->can('sms_reminders.view_all') ? ($filters['cra'] ?? null) : $user->id;
         $threads = $conversations->threads($craId, 'ready', $filters['q'] ?? null, max(1, $request->integer('page', 1)));
-        $page = $conversations->page($user, $craId, $filters['phone'] ?? $threads->first()['phone_key'] ?? null);
         $drafts = OrderDraft::open()->whereIn('phone_key', $threads->pluck('phone_key'))->pluck('phone_key')->flip();
+        // The AI follow-up agent's part: confirmed by the customer by text, or handed over (why), the latest per customer.
+        $aiFlows = SmsAiFlow::whereIn('phone_key', $threads->pluck('phone_key'))->whereIn('stage', [SmsAiFlow::CONFIRMED, SmsAiFlow::HANDED_OVER])
+            ->orderBy('id')->get()->keyBy('phone_key');
+        // Opens on the first customer to call: confirmed by text first, then handed over by the AI, then the rest.
+        $first = $threads->sortBy(fn (array $row) => match (($aiFlows[$row['phone_key']] ?? null)?->stage) {
+            SmsAiFlow::CONFIRMED => 0, SmsAiFlow::HANDED_OVER => 1, default => 2
+        })->first();
+        $page = $conversations->page($user, $craId, $filters['phone'] ?? $first['phone_key'] ?? null);
 
         // Create order: the saved draft, else filled in from their last Pancake order.
         $form = null;
@@ -70,6 +78,7 @@ class ReadyToOrderController extends Controller
             'infoError' => $infoError,
             'threads' => $threads,
             'drafts' => $drafts,
+            'aiFlows' => $aiFlows,
             'form' => $form,
             'formError' => $formError,
             'products' => $form !== null ? rescue(fn () => $pancake->productVariations(), [], false) : [],

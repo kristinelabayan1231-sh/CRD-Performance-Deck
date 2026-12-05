@@ -1,7 +1,7 @@
 {{-- The Exclusive Lead Tracker's header, the same on every one of its screens: the title (Settings and My schedule on
      the right), the tabs under it (Leads and goals · Conversations · Opted out · Ready to order), then the open tab's sub-tabs with the
      CRA picker. Pass $headerCra (the exclusive CRA shown), $tab ('leads' | 'conversations' | 'optedout' | 'ready' | 'none') and $sub ('day' | 'month' |
-     'texts' | 'replies' | 'followups' | 'noresponse' | 'simulation' | 'stop' | 'asked' | null); on the tracker page also $goalView and $readOnly, on
+     'texts' | 'replies' | 'followups' | 'noresponse' | 'reasons' | 'simulation' | 'stop' | 'asked' | null); on the tracker page also $goalView and $readOnly, on
      Conversations $counts (reply, follow_ups, no_response), on Opted out $optedOutCounts (all, stop, asked). --}}
 @php
     $headerUser = auth()->user();
@@ -39,6 +39,7 @@
             ['Replies', route('sms-reminders.conversations.index', $craQuery), $sub === 'replies', $counts['reply'] ?? null, null],
             ['Follow-ups', route('sms-reminders.follow-ups.index', $craQuery), $sub === 'followups', $counts['follow_ups'] ?? null, null],
             ['No response', route('sms-reminders.no-response', $craQuery), $sub === 'noresponse', $counts['no_response'] ?? null, null],
+            ['Reasons', route('sms-reminders.reasons.index', $craQuery), $sub === 'reasons', null, null],
             // A made-up chat with the AI follow-up agent, for super admins only.
             $headerUser->isSuperAdmin() ? ['Simulation', route('sms-reminders.simulation.index', $craQuery), $sub === 'simulation', null, null] : null,
         ])),

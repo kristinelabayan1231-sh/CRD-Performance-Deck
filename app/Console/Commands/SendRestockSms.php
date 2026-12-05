@@ -4,8 +4,10 @@ namespace App\Console\Commands;
 
 use App\Models\DoNotText;
 use App\Models\RestockReminder;
+use App\Models\SmsReply;
 use App\Models\User;
 use App\Services\RestockReminders;
+use App\Services\SmsAiAgent;
 use App\Services\SmsSender;
 use App\Support\SmsAiSettings;
 use App\Support\SmsSettings;
@@ -18,9 +20,12 @@ class SendRestockSms extends Command
 {
     protected $signature = 'reminders:send';
 
+    /** Waiting replies the AI agent answers per run (the command runs every minute). */
+    private const WAITING_PER_RUN = 3;
+
     protected $description = 'The restock text queue: on each CRA\'s schedule queue the customers of CRAs with automatic sending on, then send each CRA\'s next queued text from their phone (one a minute per phone)';
 
-    public function handle(RestockReminders $reminders, SmsSender $sender): int
+    public function handle(RestockReminders $reminders, SmsSender $sender, SmsAiAgent $agent): int
     {
         if (! SmsSettings::enabled()) {
             return self::SUCCESS;
@@ -38,6 +43,9 @@ class SendRestockSms extends Command
         $aiCras = User::where('sms_ai_enabled', true)->where('is_active', true)->whereNotNull('sms_confirmed_at')->get()
             ->filter(fn (User $cra) => SmsAiSettings::worksFor($cra) && SmsAiSettings::sendingWindow($cra, $now) !== null)->pluck('id');
         $autoCras = $autoCras->concat($aiCras)->unique()->values();
+
+        // Replies that came in before her shift are answered first once it starts (a few a minute).
+        $this->answerWaitingReplies($agent, $aiCras->all());
 
         if ($autoCras->isNotEmpty()) {
             RestockReminder::toSendOn(WorkingDate::realToday())->where('status', RestockReminder::PENDING)->whereIn('user_id', $autoCras)
@@ -125,6 +133,28 @@ class SendRestockSms extends Command
         }
 
         return self::SUCCESS;
+    }
+
+    /**
+     * The AI agent's replies waiting from before the shift (the last 3 days), oldest first, up to WAITING_PER_RUN.
+     *
+     * @param  list<int>  $craIds
+     */
+    private function answerWaitingReplies(SmsAiAgent $agent, array $craIds): void
+    {
+        if ($craIds === []) {
+            return;
+        }
+
+        $waiting = SmsReply::with(['reminder', 'cra'])->whereIn('user_id', $craIds)->whereNull('ai_read_at')->whereNull('handled_at')
+            ->whereNotNull('restock_reminder_id')->where('kind', '!=', SmsReply::STOP)->where('received_at', '>=', now()->subDays(3))
+            ->orderBy('received_at')->limit(self::WAITING_PER_RUN)->get();
+
+        foreach ($waiting as $reply) {
+            if ($agent->handles($reply)) {
+                $agent->answer($reply);
+            }
+        }
     }
 
     /**

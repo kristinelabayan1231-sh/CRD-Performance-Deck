@@ -2,10 +2,8 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\Product;
 use App\Models\RestockReminder;
 use App\Models\SmsAiTakeover;
-use App\Models\User;
 use App\Services\LeadGenerator;
 use App\Support\SmsAiSettings;
 use Illuminate\Http\RedirectResponse;
@@ -14,8 +12,8 @@ use Illuminate\Validation\Rule;
 
 /**
  * The AI follow-up agent's switches: website-wide in Settings → SMS Reminders (trackers, spend limit, what it answers
- * on its own), each CRA's switch and shift on her AI agent card (SMS Reminders → Schedule), each product's notes the AI
- * answers questions from (Templates), and taking a customer over from the AI in Conversations.
+ * on its own), each CRA's shift and switch (CRA shifts, same page), and taking a customer over from the AI in
+ * Conversations.
  */
 class SmsAiController extends Controller
 {
@@ -38,30 +36,33 @@ class SmsAiController extends Controller
     }
 
     /**
-     * A CRA's AI agent on/off and shift (follow-ups go out during it).
+     * Settings → SMS Reminders → CRA shifts: each CRA's shift (the AI agent texts and answers only inside it) and her AI
+     * agent on/off. Days off still come from CRA Schedule.
      */
-    public function cra(Request $request, User $user): RedirectResponse
+    public function shifts(Request $request): RedirectResponse
     {
-        abort_unless(LeadGenerator::cras()->contains('id', $user->id), 404);
-
+        $cras = LeadGenerator::cras()->keyBy('id');
         $data = $request->validate([
-            'enabled' => ['sometimes', 'boolean'],
-            'shift_start' => ['required', 'date_format:H:i'],
-            'shift_end' => ['required', 'date_format:H:i', 'after:shift_start'],
-        ]);
+            'shifts' => ['required', 'array'],
+            'shifts.*.start' => ['required', 'date_format:H:i'],
+            'shifts.*.end' => ['required', 'date_format:H:i'],
+            'shifts.*.ai' => ['sometimes', 'boolean'],
+        ], [], ['shifts.*.start' => 'shift start', 'shifts.*.end' => 'shift end']);
 
-        $user->update(['sms_ai_enabled' => $request->boolean('enabled'), 'shift_start' => $data['shift_start'], 'shift_end' => $data['shift_end']]);
+        $saved = 0;
+        foreach ($data['shifts'] as $id => $shift) {
+            $cra = $cras->get((int) $id);
+            if (! $cra) {
+                continue;
+            }
+            if ($shift['end'] <= $shift['start']) {
+                return back()->withErrors(['shifts' => "{$cra->displayName()}'s shift has to end after it starts."])->withInput();
+            }
+            $cra->update(['shift_start' => $shift['start'], 'shift_end' => $shift['end'], 'sms_ai_enabled' => (bool) ($shift['ai'] ?? false)]);
+            $saved++;
+        }
 
-        return back()->with('status', $user->displayName().'\'s AI agent is '.($user->sms_ai_enabled ? 'on' : 'off').': follow-ups go out '
-            .SmsAiSettings::timeLabel($data['shift_start']).'–'.SmsAiSettings::timeLabel($data['shift_end']).'.');
-    }
-
-    public function productNotes(Request $request, Product $product): RedirectResponse
-    {
-        $data = $request->validate(['ai_notes' => ['nullable', 'string', 'max:3000']]);
-        $product->update(['ai_notes' => trim((string) ($data['ai_notes'] ?? '')) ?: null]);
-
-        return back()->with('status', "Notes for {$product->name} saved: the AI answers questions about it from them.");
+        return back()->with('status', "CRA shifts saved ({$saved} CRAs): the AI agent texts and answers only inside them.");
     }
 
     /**

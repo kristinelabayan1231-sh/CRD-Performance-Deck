@@ -16,8 +16,8 @@ use Throwable;
 
 /**
  * Conversations → Simulation (super admin only): a made-up chat with the AI follow-up agent. Pick the CRA, the product
- * and its follow-up text (one of the CRA's follow-up templates, or typed), then type as the customer and see what the AI
- * answers and how it sorts them; Create order adds a new POS order to what the AI knows. Nothing is sent or saved but
+ * and its follow-up text (one of the CRA's follow-up templates, or typed), then type as the customer and see how the AI
+ * reads each reply and what the system texts back: her promos, the order confirmation, the draft, or the CRA. Nothing is sent or saved but
  * each AI call's cost (it counts toward the monthly limit). The chat lives in the session.
  */
 class SmsAiSimulationController extends Controller
@@ -91,11 +91,12 @@ class SmsAiSimulationController extends Controller
         $cra = LeadGenerator::cras()->firstWhere('id', $simulation['cra_id']);
 
         try {
-            $decision = $agent->simulate([
-                'cra' => $cra, 'first_name' => $simulation['first_name'], 'products' => [$simulation['product']],
+            $result = $agent->simulate([
+                'cra' => $cra, 'first_name' => $simulation['first_name'], 'product' => Product::findOrFail($simulation['product_id']),
+                'customer_name' => $simulation['customer_name'],
                 'lines' => array_map(fn (array $line) => ['from' => $line['from'], 'body' => $line['body'], 'at' => $line['at']],
                     array_values(array_filter($simulation['lines'], fn (array $line) => $line['from'] !== 'Event'))),
-                'ordered' => $simulation['ordered'],
+                'state' => $simulation['state'] ?? null,
             ]);
         } catch (Throwable $e) {
             report($e);
@@ -104,12 +105,15 @@ class SmsAiSimulationController extends Controller
             return back()->withErrors(['body' => 'The AI couldn\'t answer: '.$e->getMessage()]);
         }
 
-        $sorted = 'AI sorted: '.$decision['label'].($decision['order'] ? ' · '.$decision['order'] : '')
-            .($decision['follow_up_on'] ? ' · next follow-up '.$decision['follow_up_on'] : '').($decision['waits_for_cra'] ? ' · waits for the CRA' : '');
-        $simulation['lines'][] = ['from' => 'Event', 'body' => $sorted, 'at' => $now, 'meta' => $decision['summary']];
-        if ($decision['reply']) {
-            $simulation['lines'][] = ['from' => 'CRA (AI)', 'body' => $decision['reply'], 'at' => $now, 'meta' => 'AI'];
+        // What the AI read, what the system did, and the texts it would send.
+        $decision = $result['decision'];
+        $read = ($decision['promo_number'] ? ' · promo '.$decision['promo_number'] : '').($decision['same_as_last'] ? ' · same as last order' : '')
+            .collect($decision['items'])->map(fn (array $item) => ' · '.$item['quantity'].' '.($item['product'] ?: 'of their product'))->join('');
+        $simulation['lines'][] = ['from' => 'Event', 'body' => 'AI sorted: '.$result['label'].$read.' → '.($result['step']['effects']['event'] ?: 'no change'), 'at' => $now, 'meta' => $decision['summary']];
+        foreach ($result['step']['texts'] as $body) {
+            $simulation['lines'][] = ['from' => 'CRA (AI)', 'body' => $body, 'at' => $now, 'meta' => 'AI'];
         }
+        $simulation['state'] = $result['step']['state'];
         $request->session()->put(self::KEY, $simulation);
 
         return redirect()->route('sms-reminders.simulation.index');

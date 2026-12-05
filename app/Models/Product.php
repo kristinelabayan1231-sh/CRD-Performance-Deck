@@ -7,7 +7,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
-#[Fillable(['name', 'is_testing', 'is_tsd', 'keywords', 'exclude_keywords', 'consumption_days', 'age_min', 'age_max', 'srp', 'unit_cost', 'counts_from', 'created_by', 'ai_notes'])]
+#[Fillable(['name', 'is_testing', 'is_tsd', 'keywords', 'exclude_keywords', 'consumption_days', 'age_min', 'age_max', 'srp', 'unit_cost', 'counts_from', 'created_by'])]
 class Product extends Model
 {
     protected function casts(): array

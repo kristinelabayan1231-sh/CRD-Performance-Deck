@@ -37,7 +37,7 @@ class SmsConversationController extends Controller
         $user = $request->user();
         $filters = $request->validate([
             'cra' => ['nullable', 'integer'],
-            'show' => ['nullable', Rule::in(['reply', 'reorder', 'all'])],
+            'show' => ['nullable', Rule::in(['reply', 'reorder', 'ai', 'all'])],
             'q' => ['nullable', 'string', 'max:100'],
             'phone' => ['nullable', 'string', 'max:20'],
             'all' => ['nullable', 'boolean'],

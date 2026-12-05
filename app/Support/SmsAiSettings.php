@@ -11,7 +11,7 @@ use Carbon\CarbonImmutable;
 /**
  * The AI follow-up agent's switches. Website-wide (Settings → SMS Reminders): which trackers it works on (Exclusive on,
  * Segmentation off by default), the monthly spend limit and what it may answer on its own. Each CRA's own: her switch
- * and shift (her AI agent tab). Follow-ups go out during her shift; replies are answered 6 AM–10 PM every day.
+ * and shift (Settings → SMS Reminders → CRA shifts). Follow-ups go out and replies are answered only during her shift.
  */
 class SmsAiSettings
 {
@@ -21,9 +21,8 @@ class SmsAiSettings
 
     /** What the AI may answer on its own; the ones left off go to the CRA (no answer from the AI). */
     public const AUTO = [
-        'ready_to_order' => 'Ready to order: confirm product and quantity, tell them the CRA will call, alert the CRA',
-        'question' => 'Questions: how to take it, ingredients, delivery (from the product notes)',
-        'later' => 'Later / still has stock: say thanks, move the next follow-up to their date',
+        'ready_to_order' => "Ready to order: send her promos in effect, take the pick, send the order confirmation, then Ready to order for the CRA's call",
+        'later' => "No / later / still has stock: ask why if they didn't say, save the reason, follow up in 7 days or on their date",
         'opt_out' => 'Opt out / wrong number: confirm once, stop for good',
         'unclear' => 'Unclear: ask once what they mean, then the CRA',
     ];
@@ -130,12 +129,10 @@ class SmsAiSettings
         return $shift;
     }
 
-    /** Whether replies are answered now (6 AM–10 PM, Manila). */
-    public static function answersNow(?CarbonImmutable $now = null): bool
+    /** Whether the AI answers her customers' replies now: during her shift, not on her day off. */
+    public static function answersNow(User $cra, ?CarbonImmutable $now = null): bool
     {
-        $time = ($now ?? SmsSettings::now())->format('H:i');
-
-        return $time >= config('sms_ai.reply_from') && $time < config('sms_ai.reply_until');
+        return self::sendingWindow($cra, $now ?? SmsSettings::now()) !== null;
     }
 
     public static function timeLabel(string $time): string

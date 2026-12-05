@@ -68,30 +68,13 @@
                 </header>
                 <table class="w-full text-sm">
                     <thead class="text-left text-[0.6875rem] font-semibold tracking-wide text-muted uppercase">
-                        <tr><th scope="col" class="px-4 py-2">Product</th><th scope="col" class="px-4 py-2">Follow-up text</th><th scope="col" class="px-4 py-2">Notes for the AI</th><th scope="col" class="px-4 py-2"><span class="sr-only">Change</span></th></tr>
+                        <tr><th scope="col" class="px-4 py-2">Product</th><th scope="col" class="px-4 py-2">Follow-up text</th><th scope="col" class="px-4 py-2"><span class="sr-only">Change</span></th></tr>
                     </thead>
                     <tbody class="divide-y divide-line">
                         @foreach ($followUps as ['product' => $fuProduct, 'template' => $fuTemplate])
                             <tr>
                                 <td class="px-4 py-2.5 font-semibold whitespace-nowrap">{{ $fuProduct->name }}</td>
                                 <td @class(['px-4 py-2.5', 'text-muted' => ! $fuTemplate])>{{ $fuTemplate ? \Illuminate\Support\Str::limit($fuTemplate->body, 140) : 'Built-in: "'.\Illuminate\Support\Str::limit(config('sms_reminders.follow_up_body'), 70).'"' }}</td>
-                                {{-- What the AI follow-up agent may answer questions about the product from (shared by every CRA) --}}
-                                <td class="px-4 py-2.5 align-top">
-                                    @can('sms_reminders.manage')
-                                        <details>
-                                            <summary @class(['cursor-pointer text-xs', 'text-muted' => ! $fuProduct->ai_notes])>{{ $fuProduct->ai_notes ? \Illuminate\Support\Str::limit($fuProduct->ai_notes, 60) : 'Add notes' }}</summary>
-                                            <form method="POST" action="{{ route('sms-reminders.product-notes.update', $fuProduct) }}" class="mt-2 grid gap-2">
-                                                @csrf @method('PUT')
-                                                <label class="sr-only" for="ai-notes-{{ $fuProduct->id }}">Notes for the AI about {{ $fuProduct->name }}</label>
-                                                <textarea id="ai-notes-{{ $fuProduct->id }}" name="ai_notes" rows="4" maxlength="3000" placeholder="How to take it, sizes, ingredients, delivery… Only what's here is used. No prices."
-                                                          class="w-72 rounded-lg border border-line bg-white px-2.5 py-2 text-xs focus:border-brand-500 focus:ring-2 focus:ring-brand-200 focus:outline-none">{{ $fuProduct->ai_notes }}</textarea>
-                                                <button type="submit" class="h-8 justify-self-start rounded-full bg-ink px-3.5 text-xs font-semibold text-white hover:bg-black">Save notes</button>
-                                            </form>
-                                        </details>
-                                    @else
-                                        <span @class(['text-xs', 'text-muted' => ! $fuProduct->ai_notes])>{{ $fuProduct->ai_notes ? \Illuminate\Support\Str::limit($fuProduct->ai_notes, 60) : 'None' }}</span>
-                                    @endcan
-                                </td>
                                 <td class="px-4 py-2.5 text-right whitespace-nowrap">
                                     <a href="{{ route('sms-reminders.templates.index', $whose + ($fuTemplate ? ['template' => $fuTemplate->id] : ['new' => 1, 'purpose' => \App\Models\SmsTemplate::FOLLOW_UP, 'product' => $fuProduct->id])) }}#template-form"
                                        class="inline-flex h-8 items-center rounded-full border border-line bg-white px-3.5 text-xs font-semibold text-ink hover:border-ink">{{ $fuTemplate ? 'Edit' : 'Set text' }}</a>

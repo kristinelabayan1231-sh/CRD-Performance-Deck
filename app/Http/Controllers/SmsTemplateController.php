@@ -24,7 +24,7 @@ class SmsTemplateController extends Controller
     {
         $owner = self::owner($request);
         $templates = SmsTemplate::with('product')->where('user_id', $owner?->id)->orderByDesc('is_active')->orderBy('name')->get();
-        $products = Product::where('is_tsd', false)->orderBy('name')->get(['id', 'name', 'ai_notes']);
+        $products = Product::where('is_tsd', false)->orderBy('name')->get(['id', 'name']);
         $preset = $request->validate([
             'purpose' => ['nullable', Rule::in(array_keys(SmsTemplate::PURPOSES))],
             'product' => ['nullable', 'integer'],

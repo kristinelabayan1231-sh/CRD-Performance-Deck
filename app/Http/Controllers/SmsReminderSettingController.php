@@ -47,6 +47,9 @@ class SmsReminderSettingController extends Controller
                 'auto' => SmsAiSettings::auto(),
                 'cras' => LeadGenerator::cras()->filter(fn (User $cra) => $cra->sms_ai_enabled)->map(fn (User $cra) => $cra->displayName())->values(),
             ],
+            // CRA shifts: the AI agent works only inside each CRA's shift.
+            'shiftCras' => LeadGenerator::cras(),
+            'defaultShift' => config('sms_ai.default_shift'),
         ]);
     }
 

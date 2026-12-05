@@ -2,15 +2,20 @@
 
 namespace Tests\Feature;
 
+use App\Models\OrderDraft;
 use App\Models\Product;
 use App\Models\RestockReminder;
 use App\Models\Role;
 use App\Models\Setting;
 use App\Models\SmsAiCall;
+use App\Models\SmsAiFlow;
 use App\Models\SmsAiTakeover;
+use App\Models\SmsDeclineReason;
 use App\Models\SmsMessage;
+use App\Models\SmsPromo;
 use App\Models\SmsReply;
 use App\Models\User;
+use App\Services\PancakeOrderCreator;
 use App\Services\SmsAiBrain;
 use App\Support\SmsAiSettings;
 use App\Support\SmsSettings;
@@ -18,13 +23,14 @@ use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
+use Mockery\MockInterface;
 use RuntimeException;
 use Tests\TestCase;
 
 /**
- * The AI follow-up agent: it answers replies for CRAs who have it on (sorting them, texting back as the CRA), leaves
- * the rest to the rules, sends follow-ups only during the shift with a gap between texts, and the Simulation is for
- * super admins only.
+ * The AI follow-up agent: Claude only reads what a reply means; the system takes the order by text (promos, the order
+ * confirmation, a draft for the CRA's call), asks why on a no and saves the reason, hands the rest to the CRA, answers
+ * only during her shift (replies before it wait), and leaves replies to the rules when it shouldn't answer.
  */
 class SmsAiAgentTest extends TestCase
 {
@@ -33,6 +39,8 @@ class SmsAiAgentTest extends TestCase
     private User $anna;
 
     private FakeSmsBrain $brain;
+
+    private Product $canPro;
 
     private int $seq = 0;
 
@@ -47,7 +55,7 @@ class SmsAiAgentTest extends TestCase
         $this->brain = new FakeSmsBrain;
         $this->app->instance(SmsAiBrain::class, $this->brain);
 
-        Product::create(['name' => 'CanPro Guyabano', 'consumption_days' => 30, 'ai_notes' => 'Inumin 2x a day after meals.']);
+        $this->canPro = Product::create(['name' => 'CanPro Guyabano', 'keywords' => 'CanPro', 'consumption_days' => 30, 'srp' => 499]);
         $this->anna = User::create(['email' => 'anna@example.com', 'display_name' => 'Anna', 'sms_name' => 'Gina', 'role_id' => Role::firstWhere('slug', Role::CRA)->id,
             'is_active' => true, 'exclusive_from' => '2026-11-01', 'sms_ai_enabled' => true, 'shift_start' => '06:00', 'shift_end' => '15:00']);
         $this->anna->forceFill(['call_webhook_url' => 'https://trigger.macrodroid.com/device-1/call', 'sms_confirmed_at' => now(), 'sms_marked_ready_by' => $this->anna->id])->save();
@@ -58,7 +66,7 @@ class SmsAiAgentTest extends TestCase
         $this->seq++;
 
         return RestockReminder::create([
-            'phone_key' => substr($phone, -10), 'phone_number' => $phone, 'customer_name' => 'Maria Santos', 'product_id' => Product::first()->id,
+            'phone_key' => substr($phone, -10), 'phone_number' => $phone, 'customer_name' => 'Maria Santos', 'product_id' => $this->canPro->id,
             'products' => 'CanPro Guyabano', 'customer_type' => 'repeat', 'run_out_on' => '2026-11-27', 'remind_on' => $remindOn, 'kind' => RestockReminder::REMINDER,
             'follow_up_number' => 0, 'user_id' => $this->anna->id, 'status' => $status, 'message' => 'Hi Maria! Malapit na maubos ang CanPro Guyabano mo.',
             'sent_at' => $status === RestockReminder::SENT ? now()->subHour() : null, 'queued_at' => $status === RestockReminder::QUEUED ? now() : null,
@@ -70,6 +78,24 @@ class SmsAiAgentTest extends TestCase
         $this->withToken($this->anna->issueRecordingToken())->postJson(route('api.sms-replies.store'), ['number' => $phone, 'message' => $message])->assertCreated();
     }
 
+    private function promos(): void
+    {
+        SmsPromo::create(['user_id' => $this->anna->id, 'product_id' => $this->canPro->id, 'name' => '2 box + 1 free', 'price' => 899, 'quantity' => 3, 'is_active' => true]);
+        SmsPromo::create(['user_id' => $this->anna->id, 'product_id' => $this->canPro->id, 'name' => '3 box + 2 free', 'price' => 1399, 'quantity' => 5, 'is_active' => true]);
+    }
+
+    /**
+     * Their last Pancake order, as Ready to order's Create order fills it in.
+     */
+    private function lastOrder(): void
+    {
+        $this->mock(PancakeOrderCreator::class, fn (MockInterface $mock) => $mock->shouldReceive('prefill')->andReturn([
+            'bill_full_name' => 'Maria Santos', 'bill_phone_number' => '09170000001', 'address' => '123 Rizal St.', 'province_id' => '1', 'district_id' => '2', 'commune_id' => '3',
+            'location' => 'San Isidro, Antipolo, Rizal', 'items' => [['product_id' => 'p1', 'variation_id' => 'v1', 'name' => 'CanPro Guyabano', 'quantity' => 2, 'price' => 499]],
+            'page_id' => 'page', 'warehouse_id' => 'w1', 'shipping_fee' => 120, 'free_shipping' => false, 'discount' => 0, 'note' => null, 'note_print' => null, 'last_order' => 'Nov 4, 2026',
+        ]));
+    }
+
     /**
      * @return list<string> texts handed to the phone
      */
@@ -79,57 +105,185 @@ class SmsAiAgentTest extends TestCase
             ->map(fn (Request $request) => (string) ($request->data()['message'] ?? ''))->values()->all();
     }
 
-    public function test_a_customer_ready_to_order_gets_the_ais_answer_and_waits_for_the_cras_call(): void
+    private function flow(): SmsAiFlow
     {
-        $this->text('09170000001');
-        $this->brain->decision = ['category' => 'ready_to_order', 'reply' => 'Opo Maria, tatawagan ka ni Gina ngayon para i-confirm.', 'follow_up_on' => null, 'order' => '2 box CanPro Guyabano', 'summary' => 'Wants 2 box'];
-
-        $this->reply('09170000001', 'pwede po 2 box ulit');
-
-        $reply = SmsReply::sole();
-        $this->assertSame([SmsReply::YES, 'ready_to_order', 'Wants 2 box · Order: 2 box CanPro Guyabano'], [$reply->kind, $reply->ai_category, $reply->ai_summary]);
-        $this->assertNull($reply->handled_at);
-        $this->assertSame(['Opo Maria, tatawagan ka ni Gina ngayon para i-confirm.'], $this->textsSent());
-        $this->assertTrue(SmsMessage::sole()->is_ai);
-        $this->assertStringContainsString("CRA's name in texts: Gina", $this->brain->contexts[0]);
-        $this->assertStringContainsString('CanPro Guyabano: Inumin 2x a day after meals.', $this->brain->contexts[0]);
-        $this->assertSame(1, SmsAiCall::count());
+        return SmsAiFlow::latest('id')->firstOrFail();
     }
 
-    public function test_an_answered_question_needs_nothing_more_from_the_cra(): void
+    public function test_a_yes_gets_her_promos_a_pick_gets_the_confirmation_and_their_yes_saves_a_draft_for_her_call(): void
     {
         $this->text('09170000001');
-        $this->brain->decision = ['category' => 'question', 'reply' => '2x a day po after meals.', 'follow_up_on' => null, 'order' => null, 'summary' => 'Asked how to take it'];
+        $this->promos();
+        $this->lastOrder();
+        $this->brain->says('ready_to_order', [], 'picked', ['promo_number' => 1], 'confirmed', []);
 
-        $this->reply('09170000001', 'ilang beses po iinumin?');
+        $this->reply('09170000001', 'Opo, order po ako ulit');
+        $this->assertStringContainsString("1) 2 box + 1 free - P899\n2) 3 box + 2 free - P1,399", $this->textsSent()[0]);
+        $this->assertStringEndsWith('- Gina', $this->textsSent()[0]);
+        $this->assertSame(SmsAiFlow::OFFERED, $this->flow()->stage);
+        $this->assertNotNull(SmsReply::latest('id')->first()->handled_at);
 
-        $this->assertNotNull(SmsReply::sole()->handled_at);
-        $this->assertSame(['2x a day po after meals.'], $this->textsSent());
+        $this->reply('09170000001', '1 po');
+        $this->assertSame("Order confirmation po:\nName: Maria Santos\nAddress: 123 Rizal St., San Isidro, Antipolo, Rizal\n3x CanPro Guyabano (2 box + 1 free) - P899\nTotal: P899 + shipping fee\nReply YES po kung tama, o i-text ang babaguhin. - Gina",
+            $this->textsSent()[1]);
+
+        $this->reply('09170000001', 'Yes po tama');
+        $this->assertStringContainsString('May tatawag po sa inyo na personal order assistant', $this->textsSent()[2]);
+
+        $draft = OrderDraft::sole();
+        $this->assertTrue($draft->is_ai);
+        $this->assertSame([['product_id' => 'p1', 'variation_id' => 'v1', 'name' => 'CanPro Guyabano', 'quantity' => 3, 'price' => 499]], $draft->data['items']);
+        $this->assertSame(598, $draft->data['discount']);
+        $this->assertSame(1019, $draft->codTotal());
+        $this->assertStringContainsString('(AI-assisted)', $draft->data['note']);
+
+        $confirmed = SmsReply::latest('id')->first();
+        $this->assertSame([SmsReply::YES, null], [$confirmed->kind, $confirmed->handled_at]);
+        $this->assertSame([SmsAiFlow::CONFIRMED, $draft->id], [$this->flow()->stage, $this->flow()->order_draft_id]);
+        $this->assertTrue(SmsAiTakeover::has('9170000001'));
+        $this->assertSame(3, SmsMessage::where('is_ai', true)->count());
+
+        Http::preventStrayRequests();
+        $this->actingAs($this->anna)->get(route('sms-reminders.ready.index'))->assertOk()
+            ->assertSeeInOrder(['Confirmed by customer', 'Maria Santos', 'AI-assisted']);
     }
 
-    public function test_a_category_switched_off_waits_for_the_cra_unanswered(): void
+    public function test_with_no_promo_in_effect_the_ai_asks_if_it_is_the_same_as_the_last_order(): void
     {
-        SmsAiSettings::setAuto(['ready_to_order', 'later', 'opt_out', 'unclear']);
         $this->text('09170000001');
-        $this->brain->decision = ['category' => 'question', 'reply' => '2x a day po.', 'follow_up_on' => null, 'order' => null, 'summary' => 'Asked how to take it'];
+        $this->lastOrder();
+        $this->brain->says('ready_to_order', [], 'confirmed', []);
 
-        $this->reply('09170000001', 'ilang beses po iinumin?');
+        $this->reply('09170000001', 'order po');
+        $this->reply('09170000001', 'yes po same');
+
+        $this->assertStringContainsString('Same po ba sa last order ninyo: 2 CanPro Guyabano?', $this->textsSent()[0]);
+        $this->assertStringContainsString("2x CanPro Guyabano - P998\nTotal: P998 + shipping fee", $this->textsSent()[1]);
+        $this->assertSame(SmsAiFlow::CONFIRMING, $this->flow()->stage);
+    }
+
+    public function test_a_clear_order_outside_the_promos_is_taken_at_the_products_srp(): void
+    {
+        $this->text('09170000001');
+        $this->promos();
+        $this->lastOrder();
+        $this->brain->says('ready_to_order', [], 'picked', ['items' => [['product' => '', 'quantity' => 1]]]);
+
+        $this->reply('09170000001', 'order po');
+        $this->reply('09170000001', 'pde po 1 bottle lang');
+
+        $this->assertStringContainsString("1x CanPro Guyabano - P499\nTotal: P499 + shipping fee", $this->textsSent()[1]);
+    }
+
+    public function test_one_change_is_taken_and_the_next_goes_to_the_cra(): void
+    {
+        $this->text('09170000001');
+        $this->promos();
+        $this->lastOrder();
+        $this->brain->says('ready_to_order', [], 'picked', ['promo_number' => 1], 'change', ['new_address' => 'Blk 5 Lot 2 Camella, Dasmariñas'], 'change', ['promo_number' => 2]);
+
+        $this->reply('09170000001', 'order po');
+        $this->reply('09170000001', '1 po');
+        $this->reply('09170000001', 'iba na po address ko, Blk 5 Lot 2 Camella, Dasmariñas');
+        $this->assertStringContainsString('Address: Blk 5 Lot 2 Camella, Dasmariñas', $this->textsSent()[2]);
+
+        $this->reply('09170000001', 'ay promo 2 na lang po pala');
+
+        $this->assertStringContainsString('may tatawag po sa inyo na personal order assistant', $this->textsSent()[3]);
+        $this->assertSame([SmsAiFlow::HANDED_OVER, 'Changed the order again'], [$this->flow()->stage, $this->flow()->note]);
+        $handed = SmsReply::latest('id')->first();
+        $this->assertSame([SmsReply::YES, null], [$handed->kind, $handed->handled_at]);
+        $this->assertTrue(SmsAiTakeover::has('9170000001'));
+        $this->assertSame(0, OrderDraft::count());
+    }
+
+    public function test_a_reply_that_is_not_one_of_the_choices_goes_to_the_cra(): void
+    {
+        $this->text('09170000001');
+        $this->promos();
+        $this->brain->says('ready_to_order', [], 'unclear', []);
+
+        $this->reply('09170000001', 'order po');
+        $this->reply('09170000001', 'may 5 box po ba na mas mura?');
+
+        $this->assertSame([SmsAiFlow::HANDED_OVER, 'Not one of the choices'], [$this->flow()->stage, $this->flow()->note]);
+        $this->assertSame(SmsReply::YES, SmsReply::latest('id')->first()->kind);
+    }
+
+    public function test_a_no_is_asked_why_and_the_reason_is_saved_with_a_follow_up_in_7_days(): void
+    {
+        $this->text('09170000001');
+        $this->brain->says('not_interested', [], 'reason', ['reason_category' => 'price']);
+
+        $this->reply('09170000001', 'hindi na po muna');
+        $this->assertStringContainsString('Pwede po malaman kung bakit hindi muna kayo o-order?', $this->textsSent()[0]);
+        $first = SmsReply::sole();
+        $this->assertSame([SmsReply::LATER, '2026-11-27'], [$first->kind, $first->follow_up_on->toDateString()]);
+        $this->assertSame('no_answer', SmsDeclineReason::sole()->category);
+
+        $this->reply('09170000001', 'medyo mahal po kasi ngayon, wala pa budget');
+
+        $reason = SmsDeclineReason::sole();
+        $this->assertSame(['price', 'medyo mahal po kasi ngayon, wala pa budget', $this->canPro->id], [$reason->category, $reason->reason, $reason->product_id]);
+        $this->assertStringContainsString('Ite-text ko po kayo ulit sa Nov 27', $this->textsSent()[1]);
+        $this->assertSame(SmsAiFlow::DONE, $this->flow()->stage);
+    }
+
+    public function test_a_product_question_goes_to_the_cra_unanswered_by_the_ai(): void
+    {
+        $this->text('09170000001');
+        $this->brain->says('needs_cra', ['summary' => 'Asks how to take it']);
+
+        $this->reply('09170000001', 'ilang beses po iinumin sa isang araw?');
 
         $reply = SmsReply::sole();
         $this->assertSame([SmsReply::OTHER, null], [$reply->kind, $reply->handled_at]);
+        $this->assertSame(['Sige po Maria, may tatawag po sa inyo na personal order assistant para masagot ito at ma-process ang order ninyo. Salamat po!'], $this->textsSent());
+        $this->assertSame([SmsAiFlow::HANDED_OVER, 'Asks how to take it'], [$this->flow()->stage, $this->flow()->note]);
+        $this->assertTrue(SmsAiTakeover::has('9170000001'));
+    }
+
+    public function test_a_kind_of_reply_switched_off_waits_for_the_cra_unanswered(): void
+    {
+        SmsAiSettings::setAuto(['ready_to_order', 'opt_out', 'unclear']);
+        $this->text('09170000001');
+        $this->brain->says('has_stock', []);
+
+        $this->reply('09170000001', 'meron pa po ako');
+
+        $reply = SmsReply::sole();
+        $this->assertSame([SmsReply::OTHER, null, 'has_stock'], [$reply->kind, $reply->handled_at, $reply->ai_category]);
         $this->assertSame([], $this->textsSent());
     }
 
-    public function test_an_opt_out_stops_every_text_still_to_go(): void
+    public function test_an_opt_out_stops_every_text_still_to_go_and_is_saved_as_a_reason(): void
     {
         $this->text('09170000001');
         $waiting = $this->text('09170000001', RestockReminder::QUEUED, '2026-11-27');
-        $this->brain->decision = ['category' => 'opt_out', 'reply' => 'Noted po, hindi na kayo makakatanggap ng texts.', 'follow_up_on' => null, 'order' => null, 'summary' => 'Asked to stop'];
+        $this->brain->says('opt_out', []);
 
         $this->reply('09170000001', 'wag nyo na po ako i-text');
 
         $this->assertDatabaseHas('do_not_texts', ['phone_key' => '9170000001']);
         $this->assertSame(RestockReminder::SKIPPED, $waiting->fresh()->status);
+        $this->assertSame('opted_out', SmsDeclineReason::sole()->category);
+    }
+
+    public function test_a_reply_before_her_shift_waits_and_is_answered_when_it_starts(): void
+    {
+        $this->text('09170000001');
+        $this->brain->says('has_stock', []);
+        $this->travelTo(CarbonImmutable::parse('2026-11-20 05:30', 'Asia/Manila'));
+
+        $this->reply('09170000001', 'Meron pa po ako');
+        $this->assertSame([], $this->brain->contexts);
+
+        $this->travelTo(CarbonImmutable::parse('2026-11-20 06:01', 'Asia/Manila'));
+        $this->artisan('reminders:send');
+
+        $this->assertCount(1, $this->brain->contexts);
+        $this->assertNotNull(SmsReply::sole()->ai_read_at);
+        $this->assertStringContainsString('Ite-text ko po kayo ulit sa Dec 4', $this->textsSent()[0]);
     }
 
     public function test_the_ai_leaves_replies_to_the_rules_when_it_should_not_answer(): void
@@ -144,7 +298,7 @@ class SmsAiAgentTest extends TestCase
         $this->reply('09170000002', 'Meron pa po ako');
 
         $this->travelTo(CarbonImmutable::parse('2026-11-21 10:00', 'Asia/Manila'));
-        SmsAiCall::create(['model' => 'claude-opus-5-5', 'cost_usd' => 10]);
+        SmsAiCall::create(['model' => 'claude-haiku-5-5', 'cost_usd' => 10]);
         $this->reply('09170000003', 'Meron pa po ako');
 
         $this->assertSame([], $this->brain->contexts);
@@ -163,16 +317,17 @@ class SmsAiAgentTest extends TestCase
         $this->assertSame(SmsReply::HAS_STOCK, SmsReply::sole()->kind);
     }
 
-    public function test_when_claude_fails_the_reply_goes_by_the_rules(): void
+    public function test_when_claude_fails_the_reply_goes_by_the_rules_and_is_not_retried(): void
     {
         $this->text('09170000001');
         $this->brain->fails = true;
 
         $this->reply('09170000001', 'Meron pa po ako');
+        $this->artisan('reminders:send');
 
         $this->assertSame(SmsReply::HAS_STOCK, SmsReply::sole()->kind);
-        $this->assertNotNull(SmsReply::sole()->action);
-        $this->assertNotNull(SmsAiCall::sole()->error);
+        $this->assertNotNull(SmsReply::sole()->ai_read_at);
+        $this->assertSame(1, SmsAiCall::count());
     }
 
     public function test_follow_ups_go_out_only_during_her_shift_with_a_gap_between_texts(): void
@@ -195,6 +350,32 @@ class SmsAiAgentTest extends TestCase
         $this->assertNotNull($second->fresh()->handed_at);
     }
 
+    public function test_an_admin_sets_each_cras_shift_and_ai_switch_in_settings(): void
+    {
+        $admin = User::create(['email' => 'admin@example.com', 'role_id' => Role::superAdmin()->id, 'is_active' => true]);
+
+        $this->actingAs($this->anna)->put(route('settings.sms-reminders.shifts'), ['shifts' => [$this->anna->id => ['start' => '13:00', 'end' => '22:00']]])->assertForbidden();
+
+        $this->actingAs($admin)->put(route('settings.sms-reminders.shifts'), ['shifts' => [$this->anna->id => ['start' => '22:00', 'end' => '13:00', 'ai' => 1]]])
+            ->assertSessionHasErrors(['shifts' => "Anna's shift has to end after it starts."]);
+        $this->assertSame('06:00', $this->anna->fresh()->shift_start);
+
+        $this->put(route('settings.sms-reminders.shifts'), ['shifts' => [$this->anna->id => ['start' => '13:00', 'end' => '22:00', 'ai' => 0]]])->assertSessionHasNoErrors();
+        $anna = $this->anna->fresh();
+        $this->assertSame(['13:00', '22:00', false], [$anna->shift_start, $anna->shift_end, $anna->sms_ai_enabled]);
+        $this->get(route('settings.sms-reminders.index'))->assertOk()->assertSee('CRA shifts');
+    }
+
+    public function test_a_cra_sees_only_her_customers_reasons(): void
+    {
+        $mika = User::create(['email' => 'mika@example.com', 'display_name' => 'Mika', 'role_id' => Role::firstWhere('slug', Role::CRA)->id, 'is_active' => true]);
+        SmsDeclineReason::create(['phone_key' => '9170000001', 'user_id' => $this->anna->id, 'product_id' => $this->canPro->id, 'category' => 'price', 'reason' => 'medyo mahal po']);
+        SmsDeclineReason::create(['phone_key' => '9170000002', 'user_id' => $mika->id, 'product_id' => $this->canPro->id, 'category' => 'switched', 'reason' => 'iba na po iniinom ko']);
+
+        $this->actingAs($this->anna)->get(route('sms-reminders.reasons.index', ['cra' => $mika->id]))->assertOk()
+            ->assertSee('medyo mahal po')->assertSee('Price / no budget')->assertDontSee('iba na po iniinom ko');
+    }
+
     public function test_only_a_super_admin_opens_the_simulation(): void
     {
         $admin = User::create(['email' => 'admin@example.com', 'role_id' => Role::superAdmin()->id, 'is_active' => true]);
@@ -205,39 +386,53 @@ class SmsAiAgentTest extends TestCase
         $this->actingAs($admin)->get(route('sms-reminders.simulation.index'))->assertOk()->assertSee('New simulation');
     }
 
-    public function test_a_simulated_chat_shows_the_ais_answer_and_sends_nothing(): void
+    public function test_a_simulated_chat_runs_the_order_flow_and_sends_nothing(): void
     {
         $admin = User::create(['email' => 'admin@example.com', 'role_id' => Role::superAdmin()->id, 'is_active' => true]);
-        $this->brain->decision = ['category' => 'ready_to_order', 'reply' => 'Opo, tatawagan ka ni Gina.', 'follow_up_on' => null, 'order' => '1 box', 'summary' => 'Wants 1 box'];
+        $this->promos();
+        $this->brain->says('ready_to_order', [], 'picked', ['promo_number' => 2]);
         $this->actingAs($admin);
 
-        $this->post(route('sms-reminders.simulation.start'), ['cra_id' => $this->anna->id, 'product_id' => Product::first()->id, 'customer_name' => 'Liza Ramos',
+        $this->post(route('sms-reminders.simulation.start'), ['cra_id' => $this->anna->id, 'product_id' => $this->canPro->id, 'customer_name' => 'Liza Ramos',
             'body' => 'Hi {first_name}, si {cra_name} po ito. Kumusta ang {product} mo?'])->assertRedirect();
-        $this->post(route('sms-reminders.simulation.order'))->assertRedirect();
         $this->post(route('sms-reminders.simulation.message'), ['body' => 'order po ulit'])->assertRedirect();
+        $this->post(route('sms-reminders.simulation.message'), ['body' => '2 po'])->assertRedirect();
 
         $this->get(route('sms-reminders.simulation.index'))->assertOk()
             ->assertSee('Hi Liza, si Gina po ito. Kumusta ang CanPro Guyabano mo?')
-            ->assertSee('AI sorted: Ready to order · 1 box')
-            ->assertSee('Opo, tatawagan ka ni Gina.');
-        $this->assertStringContainsString('A new order of theirs was created today in POS.', $this->brain->contexts[0]);
+            ->assertSee('AI sorted: Wants to order')
+            ->assertSee('2) 3 box + 2 free - P1,399')
+            ->assertSee('5x CanPro Guyabano (3 box + 2 free) - P1,399');
         $this->assertSame([], $this->textsSent());
-        $this->assertTrue(SmsAiCall::sole()->simulated);
+        $this->assertSame(0, SmsAiFlow::count());
+        $this->assertSame(2, SmsAiCall::where('simulated', true)->count());
     }
 }
 
 /**
- * Claude stand-in: answers with $decision, records what it was given, or fails.
+ * Claude stand-in: answers each call with the next reading queued by says() (else needs_cra), records what it was
+ * given, or fails.
  */
 class FakeSmsBrain implements SmsAiBrain
 {
-    /** @var array<string, mixed> */
-    public array $decision = ['category' => 'needs_cra', 'reply' => null, 'follow_up_on' => null, 'order' => null, 'summary' => ''];
+    /** @var list<array<string, mixed>> */
+    public array $queue = [];
 
     public bool $fails = false;
 
     /** @var list<string> */
     public array $contexts = [];
+
+    /**
+     * Readings for the next calls, in order: says('picked', ['promo_number' => 1], 'confirmed', []).
+     */
+    public function says(string|array ...$pairs): void
+    {
+        foreach (array_chunk($pairs, 2) as [$category, $fields]) {
+            $this->queue[] = ['category' => $category, 'summary' => $fields['summary'] ?? '', 'promo_number' => null, 'same_as_last' => false, 'items' => [],
+                'new_address' => null, 'follow_up_on' => null, 'reason_category' => null, ...$fields];
+        }
+    }
 
     public function decide(string $system, string $context, array $schema): array
     {
@@ -247,6 +442,8 @@ class FakeSmsBrain implements SmsAiBrain
             throw new RuntimeException('Claude is unreachable.');
         }
 
-        return ['decision' => $this->decision, 'model' => 'claude-opus-5-5', 'input_tokens' => 1000, 'output_tokens' => 100];
+        $decision = array_shift($this->queue) ?? ['category' => 'needs_cra', 'summary' => ''];
+
+        return ['decision' => $decision, 'model' => 'claude-haiku-5-5', 'input_tokens' => 1000, 'output_tokens' => 100];
     }
 }
