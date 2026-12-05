@@ -23,12 +23,16 @@ class PancakeClient
     /** Order fields Segmentation Productivity and Conversion Breakdown use; asked for with fields[] since full orders are large. */
     private const ORDER_FIELDS = [
         'id', 'display_id', 'inserted_at', 'status', 'status_name', 'bill_phone_number', 'bill_full_name',
-        'customer', 'total_price', 'total_discount', 'page', 'page_id', 'conversation_id', 'assigning_seller', 'tags', 'items',
+        'customer', 'total_price', 'total_discount', 'page', 'page_id', 'account', 'account_name', 'conversation_id', 'assigning_seller', 'tags', 'items',
         'note',
     ];
 
-    /** What a refresh of changed orders keeps: tags, status, seller and amount, with the internal note for Product Target Market's ages. */
-    private const CHANGE_FIELDS = ['id', 'display_id', 'tags', 'status', 'status_name', 'assigning_seller', 'total_price', 'total_discount', 'items', 'inserted_at', 'bill_phone_number', 'note'];
+    /**
+     * What a refresh of changed orders keeps: tags, status, seller and amount, with the internal note for Product Target
+     * Market's ages, and the order's page and account for an order transferred to a CRA page (PancakeSync::transferredPage).
+     */
+    private const CHANGE_FIELDS = ['id', 'display_id', 'tags', 'status', 'status_name', 'assigning_seller', 'total_price', 'total_discount', 'items', 'inserted_at', 'bill_phone_number', 'note',
+        'page_id', 'account', 'account_name'];
 
     /**
      * Chat → Analytics → Engagements → Customer engagement for one day, per

@@ -8,6 +8,7 @@ use App\Models\LogisticsOrder;
 use App\Models\OrderStatusChange;
 use App\Models\PancakeEngagement;
 use App\Models\PancakeOrder;
+use App\Models\PancakePage;
 use App\Support\BackgroundArtisan;
 use App\Support\WorkingDate;
 use Carbon\CarbonImmutable;
@@ -26,6 +27,9 @@ class PancakeSync
 {
     /** Tells which orders have no product from the list; built on first use. */
     private ?ProductCatalog $catalog = null;
+
+    /** @var array<string, string>|null Settings → Pancake Pages' names by page ID; read on first use. */
+    private ?array $craPages = null;
 
     public function __construct(private PancakeClient $client, private ShecomClient $shecom) {}
 
@@ -359,6 +363,8 @@ class PancakeSync
                     ] : []),
                     // Orders sent without the field stay on their saved day.
                     ...(empty($order['inserted_at']) ? [] : self::orderDates($order['inserted_at'])),
+                    // Only a transfer to a CRA page moves the order's page here; any other order keeps the page it was saved with.
+                    ...($this->transferredPage($order) ?? []),
                 ]];
             });
 
@@ -368,7 +374,7 @@ class PancakeSync
         foreach ($changed->keys()->chunk(500) as $ids) {
             PancakeOrder::whereIn('pancake_order_id', $ids->values())
                 ->get(['id', 'pancake_order_id', 'ordered_on', 'ordered_at', 'phone_key', 'tags', 'conversion_type', 'status', 'status_name', 'seller_pancake_id', 'seller_name',
-                    'total_price', 'total_discount', 'items_total', 'items', 'non_crd', 'tsd_upsell'])
+                    'total_price', 'total_discount', 'items_total', 'items', 'non_crd', 'tsd_upsell', 'page_id', 'page_name'])
                 ->each(function (PancakeOrder $order) use ($changed, &$updated, &$movedOrders) {
                     $fresh = $changed[$order->pancake_order_id];
                     $savedDay = $order->ordered_on;
@@ -688,6 +694,27 @@ class PancakeSync
     }
 
     /**
+     * The CRA page an order was transferred to: Pancake keeps the page the customer first messaged in page_id and the page
+     * the order now belongs to in account (e.g. a Gabay ng Kapalaran order moved to Daily Lucky). Only an account that is a
+     * page in Settings → Pancake Pages, other than the order's own page, counts; null for any other order.
+     *
+     * @param  array<string, mixed>  $order
+     * @return array{page_id: string, page_name: string}|null
+     */
+    private function transferredPage(array $order): ?array
+    {
+        $account = isset($order['account']) ? (string) $order['account'] : '';
+
+        if ($account === '' || $account === (string) ($order['page_id'] ?? '')) {
+            return null;
+        }
+
+        $this->craPages ??= PancakePage::pluck('name', 'page_id')->mapWithKeys(fn (string $name, $id) => [(string) $id => $name])->all();
+
+        return isset($this->craPages[$account]) ? ['page_id' => $account, 'page_name' => $this->craPages[$account]] : null;
+    }
+
+    /**
      * The order's seller is the staff member it is assigned to, or whoever created it.
      */
     private function toOrder(array $order): ?array
@@ -729,8 +756,10 @@ class PancakeSync
             'non_crd' => ($this->catalog ??= new ProductCatalog)->unlisted(array_column($order['items'] ?? [], 'name'), $dates['ordered_on']),
             // Only a TSD upsell product (Settings → Product Consumption): counted in the CRA's sales only.
             'tsd_upsell' => $this->catalog->tsdUpsell(array_column($order['items'] ?? [], 'name'), $dates['ordered_on']),
-            'page_name' => $order['page']['name'] ?? null,
-            'page_id' => isset($order['page_id']) ? (string) $order['page_id'] : null,
+            ...($this->transferredPage($order) ?? [
+                'page_name' => $order['page']['name'] ?? null,
+                'page_id' => isset($order['page_id']) ? (string) $order['page_id'] : null,
+            ]),
             'conversation_id' => $order['conversation_id'] ?? null,
             // upsert() skips model casts, so the list is stored as JSON here.
             'tags' => json_encode($tagIds),
