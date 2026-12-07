@@ -1154,10 +1154,10 @@ class SmsRemindersTest extends TestCase
         $this->assertSame([RestockReminder::PENDING, $this->mika->id], [$followUp->fresh()->status, $followUp->fresh()->user_id]);
     }
 
-    public function test_each_window_sends_follow_ups_first_then_list_texts_up_to_its_share(): void
+    public function test_each_window_sends_half_list_texts_and_half_follow_ups_and_a_kind_with_none_waiting_leaves_its_half(): void
     {
         $this->turnOn();
-        // A 4-text daily cap over the two windows: 2 a window, follow-ups first.
+        // A 4-text daily cap over the two windows: 2 a window, 1 list text and 1 follow-up.
         Setting::put(SmsSettings::DAILY_CAP, '4');
         $this->anna->forceFill(['sms_marked_ready_by' => $this->owner()->id])->save();
         foreach (range(1, 3) as $n) {
@@ -1175,8 +1175,8 @@ class SmsRemindersTest extends TestCase
             $this->travelTo(CarbonImmutable::parse("2026-11-20 {$time}", 'Asia/Manila'));
             $this->artisan('reminders:send');
         }
-        // Morning: the follow-up first, then one list text, then the window is full.
-        $this->assertSame([RestockReminder::FOLLOW_UP, RestockReminder::REMINDER], $sentKinds());
+        // Morning: one list text and the follow-up, then the window is full.
+        $this->assertEqualsCanonicalizing([RestockReminder::REMINDER, RestockReminder::FOLLOW_UP], $sentKinds());
         $this->assertSame(RestockReminder::SENT, $followUp->fresh()->status);
 
         // Afternoon: no follow-up waiting, so list texts take both slots.

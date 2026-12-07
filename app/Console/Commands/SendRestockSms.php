@@ -203,8 +203,9 @@ class SendRestockSms extends Command
     }
 
     /**
-     * Which kind the phone sends next in this window: follow-ups first, then list texts, until the window's share of her
-     * daily limit (SmsSettings::perWindow) is sent. Null when the window's texts are all sent.
+     * Which kind the phone sends next in this window: list texts and follow-ups each get half the window
+     * (SmsSettings::sharePerWindow); a kind with nothing waiting leaves its share to the other. The kind further behind
+     * its share goes first, so the two take turns. Null when the window's texts are all sent.
      *
      * @param  array{from: string, until: string}  $window
      * @param  list<string>  $waiting  kinds with a text ready to go
@@ -212,12 +213,18 @@ class SendRestockSms extends Command
     private function nextKind(User $cra, array $window, CarbonImmutable $now, array $waiting): ?string
     {
         $windowStart = $now->setTimeFromTimeString($window['from'])->utc();
-        $sent = RestockReminder::where('user_id', $cra->id)->where('handed_at', '>=', $windowStart)->count();
+        $sent = RestockReminder::where('user_id', $cra->id)->where('handed_at', '>=', $windowStart)
+            ->selectRaw('kind, count(*) as total')->groupBy('kind')->pluck('total', 'kind');
+        $share = SmsSettings::sharePerWindow($cra);
 
-        if ($sent >= SmsSettings::perWindow($cra)) {
+        if ($sent->sum() >= array_sum($share)) {
             return null;
         }
 
-        return in_array(RestockReminder::FOLLOW_UP, $waiting, true) ? RestockReminder::FOLLOW_UP : ($waiting === [] ? null : RestockReminder::REMINDER);
+        return collect($share)
+            ->filter(fn (int $slots, string $kind) => in_array($kind, $waiting, true)
+                && (($sent[$kind] ?? 0) < $slots || array_diff($waiting, [$kind]) === []))
+            ->sortBy(fn (int $slots, string $kind) => ($sent[$kind] ?? 0) / max(1, $slots))
+            ->keys()->first();
     }
 }

@@ -19,7 +19,7 @@
         <header class="flex flex-wrap items-end justify-between gap-4">
             <div>
                 <h1 class="text-xl font-semibold">{{ \App\Support\SmsSettings::exclusiveCra(auth()->user()) ? 'Exclusive Lead Tracker' : 'Segmentation Tracker' }} <span class="text-sm font-normal text-muted">· Today's texts</span></h1>
-                <p class="text-sm text-muted">The customers on each CRA's tracker list for <span class="font-semibold text-ink">{{ $leadDay->format('D, M j') }}</span> (Segmentation and Exclusive Lead Tracker), one text each from their CRA's own phone, so fewer need a call. Each window sends follow-ups first, then list texts, today's before those carried over; texts carried over more than {{ config('sms_reminders.carry_days') }} days wait for the CRA to send by hand.</p>
+                <p class="text-sm text-muted">The customers on each CRA's tracker list for <span class="font-semibold text-ink">{{ $leadDay->format('D, M j') }}</span> (Segmentation and Exclusive Lead Tracker), one text each from their CRA's own phone, so fewer need a call. Each window sends half list texts, half follow-ups, today's before those carried over; texts carried over more than {{ config('sms_reminders.carry_days') }} days wait for the CRA to send by hand.</p>
             </div>
         </header>
         @include('segmentation._tabs', ['openReplies' => $replies])

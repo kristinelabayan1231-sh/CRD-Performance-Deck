@@ -194,14 +194,25 @@ class SmsSettings
 
     /**
      * Texts a phone sends in one window: the CRA's daily limit shared between her windows (300 over two = 150 each, 25 =
-     * 13; the day's total still stops at the limit; a window turned off leaves the whole limit to the other). Follow-ups go
-     * first in each window, then list texts.
+     * 13; the day's total still stops at the limit; a window turned off leaves the whole limit to the other), half for list texts and half for follow-ups (sharePerWindow).
      */
     public static function perWindow(?User $cra = null): int
     {
         $windows = $cra ? self::scheduleFor($cra)['windows'] : self::windows();
 
         return (int) ceil(self::dailyLimitFor($cra) / max(1, count($windows)));
+    }
+
+    /**
+     * Each kind's share of a window: list texts (reminder) get the odd one over.
+     *
+     * @return array{reminder: int, follow_up: int}
+     */
+    public static function sharePerWindow(?User $cra = null): array
+    {
+        $perWindow = self::perWindow($cra);
+
+        return [RestockReminder::REMINDER => $perWindow - intdiv($perWindow, 2), RestockReminder::FOLLOW_UP => intdiv($perWindow, 2)];
     }
 
     /**
