@@ -564,7 +564,8 @@ class RestockReminders
      */
     /**
      * Queue the CRA's ticked texts still to send, up to $room (what's left of her daily limit less what's already waiting in
-     * the queue), never more: today's first, follow-ups before list texts, then the last carry_days days' carried over.
+     * the queue), never more: follow-ups first, then list texts; within each, today's before the last carry_days days'
+     * carried over.
      * Older ones stay ticked on the list for her to send by hand.
      *
      * @return int texts queued
@@ -580,7 +581,7 @@ class RestockReminders
 
         $ids = RestockReminder::toSendOn($today)->where('user_id', $cra->id)->where('status', RestockReminder::PENDING)
             ->whereDate('remind_on', '>=', $today->subDays((int) config('sms_reminders.carry_days'))->toDateString())
-            ->orderByDesc('remind_on')->orderBy('kind')->orderBy('customer_name')->orderBy('id')->limit($room)->pluck('id');
+            ->orderBy('kind')->orderByDesc('remind_on')->orderBy('customer_name')->orderBy('id')->limit($room)->pluck('id');
 
         return $ids->isEmpty() ? 0 : RestockReminder::whereIn('id', $ids->all())->where('status', RestockReminder::PENDING)
             ->update(['status' => RestockReminder::QUEUED, 'queued_at' => now()]);

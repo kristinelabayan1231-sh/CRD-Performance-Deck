@@ -74,13 +74,13 @@ class SendRestockSms extends Command
                 ->where(fn ($query) => $query->whereNull('next_attempt_at')->orWhere('next_attempt_at', '<=', now()));
 
             if ($byAi) {
-                // The AI agent: only during her shift, paced so the SIM isn't flagged. Today's texts first, follow-ups before
-                // list texts ('follow_up' sorts before 'reminder'), then the last few days' carried over; older ones it leaves.
+                // The AI agent: only during her shift, paced so the SIM isn't flagged. Follow-ups first ('follow_up' sorts
+                // before 'reminder'), then list texts; within each, today's before the last few days' carried over.
                 if (! $this->aiMaySendNow($cra, $now)) {
                     continue;
                 }
                 $reminder = $ready()->whereDate('remind_on', '>=', self::aiOldestDay())
-                    ->orderByDesc('remind_on')->orderBy('kind')->orderBy('queued_at')->orderBy('id')->first();
+                    ->orderBy('kind')->orderByDesc('remind_on')->orderBy('queued_at')->orderBy('id')->first();
             } else {
                 // Each phone only in its CRA's sending windows (her own or the default ones), up to her daily limit.
                 $window = SmsSettings::currentWindow($now, $cra);
@@ -90,8 +90,8 @@ class SendRestockSms extends Command
 
                 $kind = $this->nextKind($cra, $window, $now, $ready()->distinct()->pluck('kind')->all());
 
-                // Today's texts and follow-ups were queued first (RestockReminders::queueFor).
-                $reminder = $kind === null ? null : $ready()->where('kind', $kind)->orderBy('remind_on')->orderBy('queued_at')->orderBy('id')->first();
+                // Within the kind, today's before the ones carried over.
+                $reminder = $kind === null ? null : $ready()->where('kind', $kind)->orderByDesc('remind_on')->orderBy('queued_at')->orderBy('id')->first();
             }
 
             if (! $reminder) {

@@ -631,6 +631,25 @@ class SmsRemindersTest extends TestCase
         $this->assertSame(3, RestockReminder::where('status', RestockReminder::QUEUED)->count());
     }
 
+    public function test_send_now_queues_follow_ups_first_then_list_texts_each_newest_first(): void
+    {
+        $this->turnOn();
+        $this->travelTo(CarbonImmutable::parse('2026-11-21 07:30', 'Asia/Manila'));
+        $today = $this->delivered('09170000001', '2026-11-14', cra: $this->anna);
+        $this->artisan('reminders:build');
+        $followUp = fn (string $phone, string $day) => RestockReminder::create(['phone_key' => substr($phone, 1), 'phone_number' => $phone, 'customer_name' => 'FU '.$day,
+            'products' => 'Clear Sight 3.0', 'run_out_on' => '2026-11-27', 'remind_on' => $day, 'user_id' => $this->anna->id, 'kind' => RestockReminder::FOLLOW_UP,
+            'follow_up_number' => 1, 'customer_type' => 'first', 'status' => RestockReminder::PENDING]);
+        $carriedFollowUp = $followUp('09170000008', '2026-11-20');
+        $todaysFollowUp = $followUp('09170000009', '2026-11-21');
+
+        $this->actingAs($this->anna)->post(route('sms-reminders.send-now'), ['limit' => 2])->assertSessionHasNoErrors();
+
+        // Both follow-ups (today's, then yesterday's) before today's list text.
+        $this->assertSame([RestockReminder::QUEUED, RestockReminder::QUEUED, RestockReminder::PENDING],
+            [$todaysFollowUp->fresh()->status, $carriedFollowUp->fresh()->status, RestockReminder::firstWhere('phone_key', $today)->status]);
+    }
+
     public function test_a_cra_sets_her_own_daily_limit_and_her_phone_stops_there(): void
     {
         $this->turnOn();
