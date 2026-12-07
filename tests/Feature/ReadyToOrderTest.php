@@ -37,6 +37,9 @@ class ReadyToOrderTest extends TestCase
     /** @var list<array{url: string, data: array<string, mixed>}> customer notes POSTed to Pancake */
     private array $notes = [];
 
+    /** The customer's Messenger chat on their last order's page (null: that order didn't come from a chat). */
+    private ?string $chatId = 'page-9_conv-1';
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -91,6 +94,7 @@ class ReadyToOrderTest extends TestCase
                 $order = end($this->created);
 
                 return Http::response(['success' => true, 'data' => ['id' => 'new-1', 'system_id' => 50001, 'assigning_seller' => ['id' => self::SELLER],
+                    'conversation_id' => $order['conversation_id'] ?? null,
                     'tags' => array_map(fn (int $id) => ['id' => $id], $order['tags'] ?? []), 'total_price' => 1790]]);
             }
             if (str_contains($request->url(), 'search=')) {
@@ -100,11 +104,11 @@ class ReadyToOrderTest extends TestCase
                     'status_history' => [['status' => 0, 'updated_at' => '2026-06-21T02:00:00'], ['status' => 2, 'updated_at' => '2026-06-22T08:04:13'], ['status' => 3, 'updated_at' => '2026-06-25T06:12:12']],
                     'partner' => ['partner_name' => 'J&T Phi', 'extend_code' => 'JT0028153735496', 'partner_status' => 'delivered', 'count_of_delivery' => 1,
                         'picked_up_at' => '2026-06-22T08:04:13', 'printed_form' => 'https://content.pancake.vn/waybill.pdf'],
-                    'customer' => ['customer_id' => 'cust-77', 'notes' => [
+                    'customer' => ['id' => 'shop-cust-5', 'customer_id' => 'cust-77', 'notes' => [
                         ['message' => 'Prefers delivery after 5 PM', 'created_at' => 1782000000000, 'created_by' => ['fb_name' => 'Kim Gan'], 'removed_at' => null],
                         ['message' => 'Old removed note', 'created_at' => 1781000000000, 'created_by' => ['fb_name' => 'Kim Gan'], 'removed_at' => 1781500000000],
                     ]], 'bill_full_name' => 'Benjamin T.', 'bill_phone_number' => '09170000102',
-                    'page_id' => 'page-9', 'warehouse_id' => 'wh-1', 'shipping_fee' => 50,
+                    'page_id' => 'page-9', 'warehouse_id' => 'wh-1', 'shipping_fee' => 50, 'conversation_id' => $this->chatId, 'post_id' => 'page-9_post-3',
                     'shipping_address' => ['address' => 'Blk 4 Lot 12 Sampaguita St.', 'province_id' => '63_196', 'district_id' => '63_1966640', 'commune_id' => '63_19666405469',
                         'commnue_name' => 'Fe', 'district_name' => 'Jamindan', 'province_name' => 'Capiz'],
                     'items' => [['product_id' => 'prod-1', 'variation_id' => 'var-1', 'quantity' => 2, 'discount_each_product' => 0, 'variation_info' => ['name' => 'Pterygium', 'retail_price' => 895]]],
@@ -284,10 +288,24 @@ class ReadyToOrderTest extends TestCase
         $this->assertSame([0, self::SELLER, [768], 'page-9', 'wh-1', 50, 1840], [$order['status'], $order['assigning_seller_id'], $order['tags'], $order['page_id'], $order['warehouse_id'], $order['shipping_fee'], $order['cod']]);
         $this->assertSame(['63_196', '63_1966640', '63_19666405469'], [$order['shipping_address']['province_id'], $order['shipping_address']['district_id'], $order['shipping_address']['commune_id']]);
         $this->assertSame([['product_id' => 'prod-1', 'variation_id' => 'var-1', 'quantity' => 2, 'assigning_seller_id' => self::SELLER, 'variation_info' => ['retail_price' => 895]]], $order['items']);
+        $this->assertSame([-1, 'page-9', 'page-9_conv-1', 'page-9_post-3', 'shop-cust-5'],
+            [$order['order_sources'], $order['account'], $order['conversation_id'], $order['post_id'], $order['customer_id']]);
         $this->assertSame('50001', OrderDraft::sole()->pancake_order_id);
         $this->assertSame(RestockReminder::SKIPPED, $waiting->fresh()->status);
         $this->assertNotNull(SmsReply::sole()->handled_at);
         $this->get(route('sms-reminders.ready.index'))->assertViewHas('threads', fn ($threads) => $threads->isEmpty());
+    }
+
+    public function test_an_order_with_no_chat_on_its_page_is_still_created_with_a_warning(): void
+    {
+        $this->chatId = null;
+        $key = $this->saidYes('09170000102');
+
+        $this->actingAs($this->regina)->post(route('sms-reminders.ready.create', $key), $this->form())
+            ->assertSessionHas('status', fn (string $status) => str_contains($status, 'Check it in Pancake: it isn\'t linked to a chat'));
+
+        $this->assertArrayNotHasKey('conversation_id', $this->created[0]);
+        $this->assertArrayNotHasKey('order_sources', $this->created[0]);
     }
 
     public function test_an_edited_address_is_sent_without_the_old_location_for_pancake_to_read(): void

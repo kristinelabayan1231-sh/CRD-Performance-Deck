@@ -580,6 +580,39 @@ class PancakeClient
     }
 
     /**
+     * The customer's Messenger chat on $pageId, from their newest POS order on that page that has one: a new order sent
+     * with it shows in that chat's Recent orders in Pancake. Null when none of their orders there came from a chat.
+     *
+     * @return array{conversation_id: string, post_id: ?string, customer_id: ?string}|null
+     *
+     * @throws RuntimeException when Pancake can't be read
+     */
+    public function chatLinkFor(string $phoneKey, string $pageId): ?array
+    {
+        $response = Http::connectTimeout(10)->timeout(60)->get($this->posOrdersUrl(['search' => $phoneKey, 'page_size' => 30], [
+            'id', 'inserted_at', 'bill_phone_number', 'page_id', 'account', 'conversation_id', 'post_id', 'customer',
+        ]));
+
+        if ($response->failed()) {
+            throw new RuntimeException("Couldn't read the customer's chat from Pancake (HTTP {$response->status()}). Nothing was created.");
+        }
+
+        $order = collect($response->json('data') ?? [])
+            ->filter(fn (array $order) => ! empty($order['conversation_id'])
+                && in_array($pageId, [(string) ($order['page_id'] ?? ''), (string) ($order['account'] ?? '')], true)
+                && str_starts_with((string) $order['conversation_id'], $pageId.'_')
+                && str_ends_with(preg_replace('/\D+/', '', (string) ($order['bill_phone_number'] ?? '')), $phoneKey))
+            ->sortByDesc(fn (array $order) => (string) ($order['inserted_at'] ?? ''))
+            ->first();
+
+        return $order ? [
+            'conversation_id' => (string) $order['conversation_id'],
+            'post_id' => $order['post_id'] ?? null,
+            'customer_id' => $order['customer']['id'] ?? null,
+        ] : null;
+    }
+
+    /**
      * A customer's latest order in Pancake POS that isn't canceled or deleted, found by their number (10 digits), with
      * what Create order copies: items with their variation ids, address and location ids, page, warehouse and shipping
      * fee. Null when they have none.

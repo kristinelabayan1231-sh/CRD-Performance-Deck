@@ -14,11 +14,14 @@ use RuntimeException;
  * Ready to order → Create order: an order filled in from the customer's last Pancake order (items with their variation
  * ids, prices, address, page, warehouse and shipping fee; name and number from their texts), kept as a draft while the
  * CRA checks it with the customer, and made in Pancake POS only when she presses Create: status New, the CRA's own
- * Pancake account as seller, her exclusive POS tag. The order is read back and checked, and the customer is marked
+ * Pancake account as seller, her exclusive POS tag, linked to the customer's Messenger chat on that page. The order is read back and checked, and the customer is marked
  * reordered (their waiting texts are cancelled).
  */
 class PancakeOrderCreator
 {
+    /** Pancake's order source for Facebook (Messenger) orders. */
+    private const FACEBOOK_SOURCE = -1;
+
     public function __construct(private PancakeClient $pancake) {}
 
     /**
@@ -72,11 +75,13 @@ class PancakeOrderCreator
     }
 
     /**
-     * What is sent to Pancake for the draft.
+     * What is sent to Pancake for the draft. With the customer's chat on the order's page, the order is made as a Facebook
+     * order of that chat, so it shows in the chat's Recent orders in Pancake like one made there.
      *
+     * @param  array{conversation_id: string, post_id: ?string, customer_id: ?string}|null  $chat
      * @return array<string, mixed>
      */
-    public function body(OrderDraft $draft, User $cra): array
+    public function body(OrderDraft $draft, User $cra, ?array $chat = null): array
     {
         $data = $draft->data;
         $sellerId = self::sellerIdFor($cra);
@@ -95,6 +100,11 @@ class PancakeOrderCreator
                 'variation_info' => ['retail_price' => (int) $item['price']],
             ], fn ($value) => $value !== null))->all(),
             'page_id' => $data['page_id'] ?? null,
+            'account' => $chat ? $data['page_id'] : null,
+            'order_sources' => $chat ? self::FACEBOOK_SOURCE : null,
+            'conversation_id' => $chat['conversation_id'] ?? null,
+            'post_id' => $chat['post_id'] ?? null,
+            'customer_id' => $chat['customer_id'] ?? null,
             'warehouse_id' => $data['warehouse_id'] ?? null,
             'shipping_fee' => (int) ($data['shipping_fee'] ?? 0),
             'status' => 0,
@@ -128,7 +138,9 @@ class PancakeOrderCreator
             throw new RuntimeException('Add at least one item. Nothing was created.');
         }
 
-        $saved = $this->pancake->createOrder($this->body($draft, $cra));
+        $pageId = $draft->data['page_id'] ?? null;
+        $chat = $pageId ? $this->pancake->chatLinkFor($draft->phone_key, (string) $pageId) : null;
+        $saved = $this->pancake->createOrder($this->body($draft, $cra, $chat));
         $orderId = (string) ($saved['display_id'] ?? $saved['system_id'] ?? $saved['id']);
         $draft->update(['pancake_order_id' => $orderId, 'created_in_pancake_at' => now(), 'created_by' => $by->id, 'error' => null]);
 
@@ -138,6 +150,11 @@ class PancakeOrderCreator
         }
         if ($cra->exclusive_tag_id && ! in_array((int) $cra->exclusive_tag_id, PancakeClient::tagIds($saved), true)) {
             $warnings[] = 'her POS tag is missing';
+        }
+        if ($chat === null) {
+            $warnings[] = 'it isn\'t linked to a chat (none of their orders on this page came from one)';
+        } elseif (($saved['conversation_id'] ?? null) !== $chat['conversation_id']) {
+            $warnings[] = 'Pancake didn\'t link it to the customer\'s chat';
         }
         if ((int) round((float) ($saved['total_price'] ?? 0)) !== $draft->itemsTotal()) {
             $warnings[] = 'Pancake\'s total is ₱'.number_format((float) ($saved['total_price'] ?? 0)).', not ₱'.number_format($draft->itemsTotal());
