@@ -166,7 +166,7 @@ class SmsReminderController extends Controller
     }
 
     /**
-     * Queue a CRA's ticked customers still to send today (earlier days' included) now instead of waiting for the automatic
+     * Queue a CRA's ticked customers still to send (today's first, then the last carry_days days') now instead of waiting for the automatic
      * send time: all of them, or the first few on the list (limit). The others stay ticked.
      */
     public function sendNow(Request $request): RedirectResponse
@@ -186,20 +186,14 @@ class SmsReminderController extends Controller
             return back()->withErrors(['send' => SmsSender::explain(SmsSender::NOT_READY)]);
         }
 
-        $toSend = RestockReminder::toSendOn(WorkingDate::realToday())->where('user_id', $craId)
-            ->where('status', RestockReminder::PENDING);
-        $ids = isset($data['limit'])
-            ? (clone $toSend)->orderBy('remind_on')->orderBy('customer_name')->orderBy('id')->limit((int) $data['limit'])->pluck('id')
-            : null;
-
-        $queued = $toSend->when($ids !== null, fn (Builder $query) => $query->whereIn('id', $ids))
-            ->update(['status' => RestockReminder::QUEUED, 'queued_at' => now()]);
-
-        $left = max(0, SmsSettings::dailyLimitFor(User::find($craId)) - SmsSettings::sentToday($craId));
+        // Never more than the day's limit left: today's texts first, follow-ups before list texts, then the last few days'.
+        $cra = User::find($craId);
+        $limit = SmsSettings::dailyLimitFor($cra);
+        $queued = app(RestockReminders::class)->queueFor($cra, $limit, isset($data['limit']) ? (int) $data['limit'] : null);
 
         return back()->with('status', $queued
-            ? "{$queued} texts queued: one goes out every minute from the phone (about {$queued} min).".($queued > $left ? " Only {$left} more can go out today (daily limit); the others wait for the next sending day." : '')
-            : 'No ticked customers left to send today.');
+            ? "{$queued} texts queued: one goes out every minute from the phone (about {$queued} min). The queue holds at most today's limit ({$limit}); texts older than ".config('sms_reminders.carry_days').' days stay on the list to send by hand.'
+            : "Nothing more to queue today: the daily limit ({$limit}) is reached or already queued, or no ticked customers from the last ".config('sms_reminders.carry_days').' days are left.');
     }
 
     /**

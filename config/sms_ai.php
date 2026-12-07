@@ -17,10 +17,10 @@ return [
         'claude-haiku-5-5' => [0.10, 0.50], // prompts up to 100K tokens; ours are ~2K
     ],
 
-    // Pacing so a phone's SIM isn't flagged: a random gap between texts, a cap per 30 minutes and per day.
+    // Pacing so a phone's SIM isn't flagged: a random gap between texts and a cap per 30 minutes. Through the shift it sends
+    // as many as that allows, up to the phone's daily limit (Texts today → daily limit, 250–300).
     'gap_minutes' => [2, 5],
     'per_30_minutes' => 12,
-    'daily_follow_ups' => 120,
 
     // Days back the agent still sends a carried-over text (today's first); older ones wait for the CRA to send by hand.
     'carry_days' => 2,

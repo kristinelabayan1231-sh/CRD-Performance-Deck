@@ -552,7 +552,8 @@ class SmsRemindersTest extends TestCase
         Http::assertNothingSent();
         $this->assertSame(RestockReminder::FAILED, $reminder->fresh()->status);
 
-        // Ticked by the CRA (or with its page): a new try.
+        // Ticked by the CRA (or with its page): a new try (within the days carried texts are still queued).
+        config(['sms_reminders.carry_days' => 7]);
         $this->actingAs($this->anna)->post(route('sms-reminders.bulk'), ['date' => '2026-11-23', 'include' => 1, 'ids' => [$reminder->id]]);
         $this->assertSame([RestockReminder::PENDING, 0, null, null], array_values($reminder->fresh()->only(['status', 'attempts', 'error', 'handed_at'])));
         $this->artisan('reminders:send');
@@ -606,9 +607,47 @@ class SmsRemindersTest extends TestCase
         $this->actingAs($this->anna)->post(route('sms-reminders.send-now'), ['limit' => 0])->assertSessionHasErrors('limit');
         $this->actingAs($this->anna)->post(route('sms-reminders.send-now'), ['limit' => 2])->assertSessionHasNoErrors();
 
-        $this->assertSame(RestockReminder::QUEUED, RestockReminder::firstWhere('phone_key', $carried)->status);
+        // Today's texts first; yesterday's carried-over one waits, ticked.
+        $this->assertSame(RestockReminder::PENDING, RestockReminder::firstWhere('phone_key', $carried)->status);
         $this->assertSame(2, RestockReminder::where('status', RestockReminder::QUEUED)->count());
         $this->assertSame(1, RestockReminder::where('status', RestockReminder::PENDING)->count());
+    }
+
+    public function test_send_now_never_queues_more_than_the_days_limit_left(): void
+    {
+        $this->turnOn();
+        $this->travelTo(CarbonImmutable::parse('2026-11-21 07:30', 'Asia/Manila'));
+        foreach (range(1, 5) as $n) {
+            $this->delivered('0917000000'.$n, '2026-11-14', cra: $this->anna);
+        }
+        $this->artisan('reminders:build');
+        $this->anna->forceFill(['sms_schedule' => ['daily_limit' => 3]])->save();
+
+        $this->actingAs($this->anna)->post(route('sms-reminders.send-now'))->assertSessionHasNoErrors();
+        $this->assertSame(3, RestockReminder::where('status', RestockReminder::QUEUED)->count());
+
+        // Pressed again: the queue already holds the day's limit.
+        $this->post(route('sms-reminders.send-now'));
+        $this->assertSame(3, RestockReminder::where('status', RestockReminder::QUEUED)->count());
+    }
+
+    public function test_send_now_queues_follow_ups_first_then_list_texts_each_newest_first(): void
+    {
+        $this->turnOn();
+        $this->travelTo(CarbonImmutable::parse('2026-11-21 07:30', 'Asia/Manila'));
+        $today = $this->delivered('09170000001', '2026-11-14', cra: $this->anna);
+        $this->artisan('reminders:build');
+        $followUp = fn (string $phone, string $day) => RestockReminder::create(['phone_key' => substr($phone, 1), 'phone_number' => $phone, 'customer_name' => 'FU '.$day,
+            'products' => 'Clear Sight 3.0', 'run_out_on' => '2026-11-27', 'remind_on' => $day, 'user_id' => $this->anna->id, 'kind' => RestockReminder::FOLLOW_UP,
+            'follow_up_number' => 1, 'customer_type' => 'first', 'status' => RestockReminder::PENDING]);
+        $carriedFollowUp = $followUp('09170000008', '2026-11-20');
+        $todaysFollowUp = $followUp('09170000009', '2026-11-21');
+
+        $this->actingAs($this->anna)->post(route('sms-reminders.send-now'), ['limit' => 2])->assertSessionHasNoErrors();
+
+        // Both follow-ups (today's, then yesterday's) before today's list text.
+        $this->assertSame([RestockReminder::QUEUED, RestockReminder::QUEUED, RestockReminder::PENDING],
+            [$todaysFollowUp->fresh()->status, $carriedFollowUp->fresh()->status, RestockReminder::firstWhere('phone_key', $today)->status]);
     }
 
     public function test_a_cra_sets_her_own_daily_limit_and_her_phone_stops_there(): void
@@ -1050,7 +1089,7 @@ class SmsRemindersTest extends TestCase
         Http::assertSentCount(1);
     }
 
-    public function test_customers_not_texted_on_their_day_carry_over_and_go_first_the_next_day(): void
+    public function test_customers_not_texted_on_their_day_carry_over_after_todays_and_older_ones_wait_for_the_cra(): void
     {
         $this->turnOn();
         $this->anna->forceFill(['sms_auto_send' => true])->save();
@@ -1071,12 +1110,12 @@ class SmsRemindersTest extends TestCase
         $this->actingAs($this->anna)->get(route('sms-reminders.index'))->assertOk()
             ->assertSee($carried->customer_name)->assertSee('Carried over from Nov 20');
 
-        // Automatic sending: the carried-over customer goes before today's.
+        // Automatic sending: today's customer goes out; the one carried over a week stays on the list for the CRA.
         Http::fake(['trigger.macrodroid.com/*' => Http::response('ok')]);
         $this->travelTo(CarbonImmutable::parse('2026-11-27 08:30', 'Asia/Manila'));
         $this->artisan('reminders:send');
-        $this->assertNotNull($carried->fresh()->handed_at);
-        $this->assertNull(RestockReminder::firstWhere('phone_key', $todays)->handed_at);
+        $this->assertNotNull(RestockReminder::firstWhere('phone_key', $todays)->handed_at);
+        $this->assertSame([RestockReminder::PENDING, null], [$carried->fresh()->status, $carried->fresh()->handed_at]);
     }
 
     public function test_a_carried_over_text_on_no_tracker_list_is_skipped_but_a_follow_up_keeps_going(): void

@@ -567,6 +567,31 @@ class RestockReminders
      * since the text before it, they replied that they already ordered or aren't interested, or talked to a CRA on the
      * phone; a list text when a CRA already talked to them on the phone that day or after.
      */
+    /**
+     * Queue the CRA's ticked texts still to send, up to $room (what's left of her daily limit less what's already waiting in
+     * the queue), never more: follow-ups first, then list texts; within each, today's before the last carry_days days'
+     * carried over.
+     * Older ones stay ticked on the list for her to send by hand.
+     *
+     * @return int texts queued
+     */
+    public function queueFor(User $cra, int $limit, ?int $most = null): int
+    {
+        $today = WorkingDate::realToday();
+        $waiting = RestockReminder::where('user_id', $cra->id)->where('status', RestockReminder::QUEUED)->whereNull('handed_at')->count();
+        $room = min($most ?? PHP_INT_MAX, $limit - SmsSettings::sentToday($cra->id) - $waiting);
+        if ($room <= 0) {
+            return 0;
+        }
+
+        $ids = RestockReminder::toSendOn($today)->where('user_id', $cra->id)->where('status', RestockReminder::PENDING)
+            ->whereDate('remind_on', '>=', $today->subDays((int) config('sms_reminders.carry_days'))->toDateString())
+            ->orderBy('kind')->orderByDesc('remind_on')->orderBy('customer_name')->orderBy('id')->limit($room)->pluck('id');
+
+        return $ids->isEmpty() ? 0 : RestockReminder::whereIn('id', $ids->all())->where('status', RestockReminder::PENDING)
+            ->update(['status' => RestockReminder::QUEUED, 'queued_at' => now()]);
+    }
+
     public function reasonNotToSend(RestockReminder $text): ?string
     {
         $tz = config('segmentation.timezone');

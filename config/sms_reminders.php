@@ -33,6 +33,10 @@ return [
     'send_time' => '08:30',
     'daily_cap' => 300,
 
+    // Days back a carried-over text is still queued automatically (Send now, automatic sending, the AI agent); older ones
+    // stay on the list for the CRA to tick and send by hand. The queue never holds more than the day's limit left.
+    'carry_days' => 2,
+
     // A phone that doesn't answer is tried again after this many minutes, at most this many times.
     'retry_minutes' => 5,
     'max_attempts' => 3,
