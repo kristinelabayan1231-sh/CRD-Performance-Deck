@@ -215,6 +215,34 @@ class PresentationBoardCras
     }
 
     /**
+     * The months each CRA started partway through: months with sales whose month before had none (she started, or came
+     * back, during the month; e.g. an account that counts as CRD only from Jul 29). The snapshot's first month counts as
+     * whole. A change against such a month says nothing about her growth, so the board compares with her first full
+     * month instead.
+     *
+     * @param  array<string, mixed>  $snapshot
+     * @return array<int, array<string, true>> CRA id => Y-m => true
+     */
+    public static function partMonths(array $snapshot): array
+    {
+        $parts = [];
+        $before = null;
+
+        foreach ($snapshot['months'] as $month => $figures) {
+            if ($before !== null) {
+                foreach ($figures as $craId => $figure) {
+                    if (($figure['gross'] ?? 0) > 0 && ($before[$craId]['gross'] ?? 0) <= 0) {
+                        $parts[$craId][$month] = true;
+                    }
+                }
+            }
+            $before = $figures;
+        }
+
+        return $parts;
+    }
+
+    /**
      * @param  Collection<int, User>  $cras
      * @return array<int, array{high_aov: int, vip: int}>
      */

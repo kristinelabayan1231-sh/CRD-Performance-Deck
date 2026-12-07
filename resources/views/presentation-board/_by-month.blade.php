@@ -61,7 +61,10 @@
                     $gridValue = $gridRow['values'][$column['key']] ?? ['gross' => 0.0, 'orders' => 0];
                     $gridCompared = $column['open'] ? $paced($gridValue['gross']) : $gridValue['gross'];
                     $gridBefore = $index > 0 ? ($gridRow['values'][$gridColumns[$index - 1]['key']]['gross'] ?? 0.0) : null;
-                    $gridChip = $gridBefore && $gridValue['gross'] > 0 ? $chip($gridCompared, $gridBefore) : null;
+                    // A CRA's month she started partway through (part) is named, and the month after it gets no change against it.
+                    $gridPart = $gridValue['part'] ?? false;
+                    $gridAfterPart = $index > 0 && ($gridRow['values'][$gridColumns[$index - 1]['key']]['part'] ?? false);
+                    $gridChip = $gridBefore && ! $gridAfterPart && $gridValue['gross'] > 0 ? $chip($gridCompared, $gridBefore) : null;
                     $gridBest = ! $column['before'] && $gridValue['gross'] > 0 && $gridRow['best'] !== null && (float) $gridCompared === (float) $gridRow['best'];
                 @endphp
                 <div class="flex flex-col items-center justify-center gap-0.5 text-center" style="padding: 6px 4px; {{ $rowLine }}; background: {{ $gridBest ? 'var(--pb-best)' : ($column['before'] ? 'var(--pb-cell)' : 'transparent') }}">
@@ -71,6 +74,9 @@
                         <span class="flex flex-wrap justify-center gap-1">
                             @if ($gridChip)
                                 <span style="{{ $gridChip['style'] }}; font-size: 10px; padding: 1px 6px">{{ $gridChip['text'] }}</span>
+                            @endif
+                            @if ($gridPart)
+                                <span style="padding: 1px 6px; border-radius: 999px; font-size: 10px; font-weight: 700; background: var(--pb-chip); color: var(--pb-muted)">part month</span>
                             @endif
                             @if ($gridBest)
                                 <span style="padding: 1px 6px; border-radius: 999px; font-size: 10px; font-weight: 700; background: var(--pb-gold); color: var(--pb-gold-text)">★ Best</span>
