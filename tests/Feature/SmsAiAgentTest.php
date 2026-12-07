@@ -424,6 +424,19 @@ class SmsAiAgentTest extends TestCase
         $this->assertSame([], $problems);
     }
 
+    public function test_the_ai_stays_out_of_a_chat_whose_reply_the_cra_marked_handled(): void
+    {
+        $this->text('09170000001');
+        SmsReply::create(['user_id' => $this->anna->id, 'phone_key' => '9170000001', 'phone_number' => '09170000001', 'body' => 'salamat po',
+            'kind' => SmsReply::OTHER, 'received_at' => now()->subDays(2), 'handled_at' => now()->subDay(), 'handled_by' => $this->anna->id]);
+        $this->brain->says('ready_to_order', []);
+
+        $this->reply('09170000001', 'yes po');
+
+        $this->assertSame([], $this->textsSent());
+        $this->assertSame(0, SmsAiCall::count());
+    }
+
     public function test_an_admin_sets_each_cras_shift_and_ai_switch_in_settings(): void
     {
         $admin = User::create(['email' => 'admin@example.com', 'role_id' => Role::superAdmin()->id, 'is_active' => true]);
@@ -460,11 +473,11 @@ class SmsAiAgentTest extends TestCase
         $this->assertSame(0, SmsAiCall::count());
     }
 
-    public function test_the_ai_stays_out_of_a_chat_the_cra_is_typing_in(): void
+    public function test_the_ai_stays_out_of_a_chat_the_cra_ever_typed_in(): void
     {
         $text = $this->text('09170000001');
         SmsMessage::create(['restock_reminder_id' => $text->id, 'phone_user_id' => $this->anna->id, 'sent_by' => $this->anna->id,
-            'phone_number' => '09170000001', 'body' => 'Para makita ang result, consistent lang po.', 'sent_at' => now()->subMinutes(20)]);
+            'phone_number' => '09170000001', 'body' => 'Para makita ang result, consistent lang po.', 'sent_at' => now()->subDays(30)]);
         $this->brain->says('unclear', []);
 
         $this->reply('09170000001', 'ok po');
