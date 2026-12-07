@@ -18,9 +18,9 @@ use Illuminate\Support\Facades\Cache;
 
 /**
  * Orders Confirmed: the Pancake orders customers made within DAYS days after one of our texts (restock text or
- * follow-up), so we know how many orders came from the SMS. Only a customer who said yes (a YES reply, or confirmed the
- * AI's order) and whom the CRA marked reordered on the website (Mark reordered or Create order) counts, so orders made
- * straight in Pancake don't mix in; and only an order that is the texting CRA's (ownerOf: her exclusive POS tag on it or
+ * follow-up), so we know how many orders came from the SMS. An order made on the website (Create order) counts; one made
+ * in Pancake only when the customer said yes (a YES reply, or confirmed the AI's order) and the CRA marked them reordered
+ * on the website (Mark reordered), so other orders made straight in Pancake don't mix in; and only an order that is the texting CRA's (ownerOf: her exclusive POS tag on it or
  * her lead for the customer, whoever processed it), never one that is another CRA's. Each is AI-assisted or Replied YES. Canceled orders stay
  * in, marked; deleted ones are left out. The amount is the sale as Shecom counts it (PancakeOrder::sales()).
  */
@@ -33,7 +33,7 @@ class SmsOrdersFromTexts
     private const CHUNK = 1000;
 
     /** Where the customer came from => label. */
-    public const SOURCES = ['ai' => 'AI-assisted', 'reply' => 'Replied YES'];
+    public const SOURCES = ['ai' => 'AI-assisted', 'reply' => 'Replied YES', 'created' => 'Create order'];
 
     /**
      * The orders from our texts made between $from and $to (Manila days), for $craId (null = every CRA), newest first
@@ -88,9 +88,10 @@ class SmsOrdersFromTexts
             $yes = $after->firstWhere('kind', SmsReply::YES);
             $aiConfirmed = ($confirmed[$order->phone_key] ?? collect())->first(fn (SmsAiFlow $flow) => $flow->updated_at->gte($text->sent_at) && $flow->updated_at->lte($at));
             $draft = $drafts[$order->pancake_order_id] ?? null;
-            $source = ($draft?->is_ai || $aiConfirmed) ? 'ai' : ($yes ? 'reply' : null);
-            // Said yes, and marked reordered on the website after our text.
-            if ($source === null || ! isset($marked[$order->phone_key]) || CarbonImmutable::parse($marked[$order->phone_key])->lt($text->sent_at)) {
+            $source = ($draft?->is_ai || $aiConfirmed) ? 'ai' : ($yes ? 'reply' : ($draft ? 'created' : null));
+            $markedAfterText = isset($marked[$order->phone_key]) && CarbonImmutable::parse($marked[$order->phone_key])->gte($text->sent_at);
+            // Made on the website (Create order); or made in Pancake for a customer who said yes and was marked reordered here.
+            if ($source === null || ($draft === null && ! $markedAfterText)) {
                 return null;
             }
             $reply = $yes;

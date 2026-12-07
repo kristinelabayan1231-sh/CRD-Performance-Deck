@@ -25,7 +25,7 @@ class OrdersConfirmedController extends Controller
             'from' => ['nullable', 'date_format:Y-m-d'],
             'to' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:from'],
             'sort' => ['nullable', Rule::in(['newest', 'oldest'])],
-            'show' => ['nullable', Rule::in(['ai', 'reply', 'canceled'])],
+            'show' => ['nullable', Rule::in(['ai', 'reply', 'created', 'website', 'pancake', 'canceled'])],
             'cra' => ['nullable', 'integer'],
         ]);
         $user = $request->user();
@@ -47,6 +47,8 @@ class OrdersConfirmedController extends Controller
         $show = $filters['show'] ?? null;
         $listed = match ($show) {
             'canceled' => $all->where('canceled', true),
+            'website' => $all->where('made_here', true),
+            'pancake' => $all->where('made_here', false),
             null => $all,
             default => $all->where('source', $show),
         };
@@ -66,6 +68,9 @@ class OrdersConfirmedController extends Controller
                 'all' => $all->count(),
                 'ai' => $all->where('source', 'ai')->count(),
                 'reply' => $all->where('source', 'reply')->count(),
+                'created' => $all->where('source', 'created')->count(),
+                'website' => $all->where('made_here', true)->count(),
+                'pancake' => $all->where('made_here', false)->count(),
                 'canceled' => $all->where('canceled', true)->count(),
                 'tsd' => $live->where('tsd', true)->count(),
             ],

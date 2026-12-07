@@ -170,4 +170,21 @@ class OrdersConfirmedTest extends TestCase
         $this->actingAs($this->anna)->get(route('sms-reminders.orders-confirmed.index'))->assertOk()
             ->assertSee('Tagged Hers')->assertSee('Her Lead')->assertDontSee('Julys Tag');
     }
+
+    public function test_an_order_made_on_the_website_counts_without_a_yes_and_is_told_apart_from_pancake_ones(): void
+    {
+        // Created with Create order here, no YES reply.
+        $this->texted('09170000001', 'Website Order', '2026-12-02 09:00');
+        $this->ordered('09170000001', '2026-12-03 10:00', 899, id: 'POS-WEB');
+        OrderDraft::create(['phone_key' => '9170000001', 'user_id' => $this->anna->id, 'is_ai' => false, 'data' => [], 'pancake_order_id' => 'POS-WEB', 'created_in_pancake_at' => now()]);
+        // Said yes, made in Pancake, marked reordered here.
+        $this->saidYesAndMarked($this->texted('09170000002', 'Pancake Order', '2026-12-02 09:00'), '2026-12-02 10:00');
+        $this->ordered('09170000002', '2026-12-03 11:00', 600);
+
+        $response = $this->actingAs($this->anna)->get(route('sms-reminders.orders-confirmed.index'))->assertOk()
+            ->assertSee('Website Order')->assertSee('Website (Create order)')->assertSee('Pancake Order')->assertSee('Pancake (marked reordered)');
+        $response->assertViewHas('counts', fn (array $counts) => [$counts['all'], $counts['created'], $counts['website'], $counts['pancake']] === [2, 1, 1, 1]);
+
+        $this->get(route('sms-reminders.orders-confirmed.index', ['show' => 'website']))->assertSee('Website Order')->assertDontSee('Pancake Order');
+    }
 }
