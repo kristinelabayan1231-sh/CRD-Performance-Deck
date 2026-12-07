@@ -25,7 +25,7 @@ class OrdersConfirmedController extends Controller
             'from' => ['nullable', 'date_format:Y-m-d'],
             'to' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:from'],
             'sort' => ['nullable', Rule::in(['newest', 'oldest'])],
-            'show' => ['nullable', Rule::in(['ai', 'reply', 'texted', 'canceled'])],
+            'show' => ['nullable', Rule::in(['ai', 'reply', 'canceled'])],
             'cra' => ['nullable', 'integer'],
         ]);
         $user = $request->user();
@@ -66,7 +66,6 @@ class OrdersConfirmedController extends Controller
                 'all' => $all->count(),
                 'ai' => $all->where('source', 'ai')->count(),
                 'reply' => $all->where('source', 'reply')->count(),
-                'texted' => $all->where('source', 'texted')->count(),
                 'canceled' => $all->where('canceled', true)->count(),
                 'tsd' => $live->where('tsd', true)->count(),
             ],

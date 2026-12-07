@@ -7,7 +7,7 @@ never needs to re-read the whole PDF. Newest first.
 
 <!-- Add one line per user-facing change: `- YYYY-MM-DD · <Module> · <what changed> · shots: <screenshot names>` -->
 
-- 2026-12-07 · Orders Confirmed · Only orders the texting CRA made herself count (her own Pancake account, or put on her in the CVR Tracker); another CRA's or a buddy account's order after her text is left out · shots: none
+- 2026-12-07 · Orders Confirmed · Lists only customers who said yes (reply or AI) and were marked reordered on the website (Mark reordered / Create order); orders made straight in Pancake are left out. An order is the texting CRA's when it carries her exclusive tag or the customer's lead is hers, whoever processed it; the Texted (no YES) tile and filter are gone · shots: none
 - 2026-12-07 · Exclusive Lead Tracker · Supervisors stay on the CRA they picked when a link or filter doesn't carry it, so texting tabs no longer jump to the Segmentation Tracker · shots: none
 - 2026-12-07 · SMS Reminders · A reply naming a quantity ("1 bottle only", "2 box po", "isang bote lang") is read as wanting to order and goes to Ready to order; a chat the CRA texted or answered says "The CRA answers this chat" instead of "AI is handling this chat" · shots: none
 - 2026-12-07 · SMS Reminders (AI agent) · A customer asking to be called is sorted "To Call" and handed to the CRA · shots: none

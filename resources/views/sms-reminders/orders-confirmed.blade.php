@@ -5,7 +5,7 @@
     $base = array_filter(['cra' => request('cra'), 'sort' => $sort !== 'newest' ? $sort : null, 'period' => $period, 'from' => $period ? null : $from->toDateString(), 'to' => $period ? null : $to->toDateString()]);
     $peso = fn (float $amount) => '₱'.number_format($amount);
     $pct = fn (int $part) => $counts['all'] ? round($part / $counts['all'] * 100) : 0;
-    $sourceClasses = ['ai' => 'bg-brand-500 text-ink', 'reply' => 'bg-teal/15 text-teal-700', 'texted' => 'bg-canvas text-muted'];
+    $sourceClasses = ['ai' => 'bg-brand-500 text-ink', 'reply' => 'bg-teal/15 text-teal-700'];
     $later = function ($from, $to) {
         $minutes = (int) $from->diffInMinutes($to);
 
@@ -54,14 +54,13 @@
                 </label>
             @endif
             <button type="submit" class="h-9 rounded-lg bg-ink px-4 text-sm font-semibold text-white hover:bg-black">Show</button>
-            <p class="basis-full text-xs text-muted">Customers who ordered after our texts: they leave Ready to order once they order and are kept here. An order counts when it's made within {{ \App\Services\SmsOrdersFromTexts::DAYS }} days of our text. Canceled orders stay in the list and their own count, but not in the ₱ sales.</p>
+            <p class="basis-full text-xs text-muted">Customers who said yes to our texts and were marked reordered here (Mark reordered or Create order), with the order the CRA made within {{ \App\Services\SmsOrdersFromTexts::DAYS }} days of the text. Orders made straight in Pancake aren't counted. Canceled orders stay in the list and their own count, but not in the ₱ sales.</p>
         </form>
 
-        <section aria-label="Orders from texts, {{ $from->format('M j') }} to {{ $to->format('M j, Y') }}" class="grid gap-3 sm:grid-cols-3 xl:grid-cols-7">
+        <section aria-label="Orders from texts, {{ $from->format('M j') }} to {{ $to->format('M j, Y') }}" class="grid gap-3 sm:grid-cols-3 xl:grid-cols-6">
             <div class="rounded-xl border border-line bg-white p-3.5 shadow-sm"><p class="text-xs text-muted">Orders from texts</p><p class="text-2xl font-extrabold tabular-nums">{{ number_format($counts['all']) }}</p><p class="text-xs">{{ $peso($sales) }} sales{{ $counts['all'] - $counts['canceled'] ? ' · avg '.$peso($sales / max(1, $counts['all'] - $counts['canceled'])) : '' }}</p></div>
             <div class="rounded-xl border border-line bg-white p-3.5 shadow-sm"><p class="text-xs text-muted">Replied YES</p><p class="text-2xl font-extrabold tabular-nums">{{ $counts['reply'] }}</p><p class="text-xs text-muted">{{ $pct($counts['reply']) }}% of orders</p></div>
             <div class="rounded-xl border border-brand-200 bg-brand-50 p-3.5 shadow-sm"><p class="text-xs text-muted">AI-assisted</p><p class="text-2xl font-extrabold tabular-nums">{{ $counts['ai'] }}</p><p class="text-xs text-muted">confirmed by text, then called</p></div>
-            <div class="rounded-xl border border-line bg-white p-3.5 shadow-sm"><p class="text-xs text-muted">Texted (no YES)</p><p class="text-2xl font-extrabold tabular-nums">{{ $counts['texted'] }}</p><p class="text-xs text-muted">{{ $pct($counts['texted']) }}% of orders</p></div>
             <div class="rounded-xl border border-line bg-white p-3.5 shadow-sm"><p class="text-xs text-muted">Reply → order</p><p class="text-2xl font-extrabold tabular-nums">{{ $replyToOrderDays === null ? '—' : $replyToOrderDays.' days' }}</p><p class="text-xs text-muted">on average</p></div>
             <div class="rounded-xl border border-line bg-white p-3.5 shadow-sm"><p class="text-xs text-muted">With a TSD add-on</p><p class="text-2xl font-extrabold tabular-nums">{{ $counts['tsd'] }}</p><p class="text-xs text-muted">upsold on the call</p></div>
             <div class="rounded-xl border border-coral/40 bg-coral/10 p-3.5 shadow-sm"><p class="text-xs text-muted">Canceled</p><p class="text-2xl font-extrabold text-coral-700 tabular-nums">{{ $counts['canceled'] }}</p><p class="text-xs">{{ $peso($canceledAmount) }} · {{ $pct($counts['canceled']) }}% of orders</p></div>
@@ -74,7 +73,7 @@
                     <p class="text-xs text-muted">Grouped by the day they ordered, {{ $sort === 'oldest' ? 'oldest' : 'newest' }} day first.</p>
                 </div>
                 <nav aria-label="Show" class="flex flex-wrap gap-1.5">
-                    @foreach ([null => 'All · '.$counts['all'], 'reply' => 'Replied YES · '.$counts['reply'], 'ai' => 'AI-assisted · '.$counts['ai'], 'texted' => 'Texted · '.$counts['texted'], 'canceled' => 'Canceled · '.$counts['canceled']] as $value => $label)
+                    @foreach ([null => 'All · '.$counts['all'], 'reply' => 'Replied YES · '.$counts['reply'], 'ai' => 'AI-assisted · '.$counts['ai'], 'canceled' => 'Canceled · '.$counts['canceled']] as $value => $label)
                         <a href="{{ route('sms-reminders.orders-confirmed.index', [...$base, 'show' => $value ?: null]) }}" @if ($show === ($value ?: null)) aria-current="true" @endif
                            @class(['inline-flex h-7 items-center rounded-full border px-3 text-xs font-semibold', 'border-ink bg-ink text-white' => $show === ($value ?: null),
                                'border-coral/40 text-coral-700 hover:border-coral' => $value === 'canceled' && $show !== 'canceled', 'border-[#d9d9d6] text-ink hover:border-ink' => $value !== 'canceled' && $show !== ($value ?: null)])>{{ $label }}</a>
@@ -104,13 +103,13 @@
                                         @if ($row['replied_at'])
                                             {{ $row['replied_at']->format('M j, g:i A') }}<div class="text-xs text-muted">"{{ \Illuminate\Support\Str::limit((string) $row['reply'], 40) }}"</div>
                                         @else
-                                            {{ $row['texted_at']->format('M j, g:i A') }}<div class="text-xs text-muted">{{ $row['text_label'] }}{{ $row['reply'] ? ' · "'.\Illuminate\Support\Str::limit($row['reply'], 30).'"' : ', no reply' }}</div>
+                                            {{ $row['texted_at']->format('M j, g:i A') }}<div class="text-xs text-muted">{{ $row['text_label'] }}</div>
                                         @endif
                                     </td>
                                     <td class="px-3 py-2.5 whitespace-nowrap">{{ $row['ordered_at']->format('M j, g:i A') }}<div class="text-xs text-muted">{{ $later($row['replied_at'] ?? $row['texted_at'], $row['ordered_at']) }}</div></td>
                                     <td class="px-3 py-2.5">{{ $row['items'] ?: '—' }}@if ($row['tsd'])<div><span class="rounded-md bg-teal/15 px-1.5 py-px text-[0.6875rem] font-semibold text-teal-700">+ TSD add-on</span></div>@endif</td>
                                     <td @class(['px-3 py-2.5 text-right font-semibold tabular-nums', 'text-coral-700 line-through' => $row['canceled']])>{{ $peso($row['amount']) }}</td>
-                                    <td class="px-3 py-2.5 whitespace-nowrap">{{ $row['made_here'] ? 'Create order (here)' : 'Pancake' }}</td>
+                                    <td class="px-3 py-2.5 whitespace-nowrap">{{ $row['made_here'] ? 'Create order (here)' : 'Marked reordered' }}</td>
                                     <td class="px-3 py-2.5">{{ $row['cra'] ?? '—' }}</td>
                                     <td class="px-3 py-2.5"><span @class(['rounded-md px-1.5 py-px text-[0.6875rem] font-semibold whitespace-nowrap', 'bg-coral/15 text-coral-700' => $row['canceled'], 'bg-canvas text-ink' => ! $row['canceled']])>{{ $row['canceled'] ? 'Canceled' : ($row['status'] ?: 'New') }}</span></td>
                                 </tr>
