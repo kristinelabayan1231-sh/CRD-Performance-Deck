@@ -34,7 +34,8 @@ class OrdersConfirmedTest extends TestCase
 
     private function cra(string $name): User
     {
-        return User::create(['email' => strtolower($name).'@example.com', 'display_name' => $name, 'role_id' => Role::firstWhere('slug', Role::CRA)->id, 'is_active' => true]);
+        return User::create(['email' => strtolower($name).'@example.com', 'display_name' => $name, 'pancake_name' => 'CRD '.strtoupper($name),
+            'role_id' => Role::firstWhere('slug', Role::CRA)->id, 'is_active' => true]);
     }
 
     private function texted(string $phone, string $name, string $sentAt, ?User $cra = null): RestockReminder
@@ -48,13 +49,14 @@ class OrdersConfirmedTest extends TestCase
         ]);
     }
 
-    private function ordered(string $phone, string $at, float $amount, ?int $status = null, ?string $id = null): PancakeOrder
+    private function ordered(string $phone, string $at, float $amount, ?int $status = null, ?string $id = null, ?string $seller = null): PancakeOrder
     {
         $this->seq++;
         $orderedAt = CarbonImmutable::parse($at, 'Asia/Manila');
 
         return PancakeOrder::create([
             'pancake_order_id' => $id ?? 'POS-'.$this->seq, 'ordered_on' => $orderedAt->toDateString(), 'ordered_at' => $orderedAt, 'phone_key' => substr($phone, -10),
+            'seller_name' => $seller ?? $this->anna->pancake_name,
             'status' => $status, 'items_total' => $amount, 'total_price' => $amount, 'items' => [['quantity' => 2, 'variation_info' => ['name' => 'CanPro Guyabano']]],
         ]);
     }
@@ -97,7 +99,7 @@ class OrdersConfirmedTest extends TestCase
         $this->texted('09170000001', 'Annas Customer', '2026-12-03 09:00');
         $this->ordered('09170000001', '2026-12-04 15:00', 998);
         $this->texted('09170000002', 'Mikas Customer', '2026-12-03 09:00', $mika);
-        $this->ordered('09170000002', '2026-12-04 15:00', 998);
+        $this->ordered('09170000002', '2026-12-04 15:00', 998, seller: $mika->pancake_name);
 
         $this->actingAs($this->anna)->get(route('sms-reminders.orders-confirmed.index', ['cra' => $mika->id]))->assertOk()
             ->assertSee('Annas Customer')->assertDontSee('Mikas Customer');
@@ -114,5 +116,19 @@ class OrdersConfirmedTest extends TestCase
 
         $this->actingAs($this->anna)->get(route('sms-reminders.orders-confirmed.index', ['from' => '2026-12-02', 'to' => '2026-12-04', 'sort' => 'oldest']))->assertOk()
             ->assertDontSee('Early Order')->assertSeeInOrder(['Wed, Dec 2', 'Middle Order', 'Fri, Dec 4', 'Late Order']);
+    }
+
+    public function test_an_order_another_cra_or_a_buddy_account_made_after_her_text_is_not_hers(): void
+    {
+        $july = $this->cra('July');
+        $this->texted('09170000001', 'Rubilyn Ranan', '2026-12-01 09:00');
+        $this->ordered('09170000001', '2026-12-03 12:45', 749, seller: $july->pancake_name);
+        $this->texted('09170000002', 'Ricky Saludario', '2026-12-01 09:00');
+        $this->ordered('09170000002', '2026-12-04 19:11', 1040, seller: 'CLARICE DALONDONAN');
+        $this->texted('09170000003', 'Own Sale', '2026-12-01 09:00');
+        $this->ordered('09170000003', '2026-12-04 10:00', 500);
+
+        $this->actingAs($this->anna)->get(route('sms-reminders.orders-confirmed.index'))->assertOk()
+            ->assertSee('Own Sale')->assertDontSee('Rubilyn Ranan')->assertDontSee('Ricky Saludario');
     }
 }

@@ -2,19 +2,23 @@
 
 namespace App\Services;
 
+use App\Models\CvrOrderEntry;
 use App\Models\OrderDraft;
+use App\Models\PancakeEngagement;
 use App\Models\PancakeOrder;
 use App\Models\RestockReminder;
 use App\Models\SmsAiFlow;
 use App\Models\SmsReply;
 use App\Models\User;
+use App\Support\PancakeAccounts;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 
 /**
  * Orders Confirmed: the Pancake orders customers made within DAYS days after one of our texts (restock text or
- * follow-up), so we know how many orders came from the SMS. Each is marked AI-assisted (the AI's confirmed draft became
+ * follow-up), so we know how many orders came from the SMS. Only orders the texting CRA made herself count: sold from her
+ * own Pancake account, or put on her in the CVR Tracker; another CRA's or a buddy account's order after her text doesn't. Each is marked AI-assisted (the AI's confirmed draft became
  * the order), Replied YES (they said yes before ordering) or Texted (any reply they gave is shown). Canceled orders stay
  * in, marked; deleted ones are left out. The amount is the sale as Shecom counts it (PancakeOrder::sales()).
  */
@@ -55,7 +59,7 @@ class SmsOrdersFromTexts
         foreach ($texts->keys()->chunk(self::CHUNK) as $keys) {
             $orders = $orders->concat(PancakeOrder::whereIn('phone_key', $keys->all())->whereBetween('ordered_at', [$fromUtc, $toUtc])
                 ->where(fn ($q) => $q->whereNull('status')->orWhere('status', '!=', 7))
-                ->get(['pancake_order_id', 'phone_key', 'customer_name', 'phone_number', 'ordered_at', 'status', 'status_name', 'items', 'tsd_upsell', 'shecom_sales', 'items_total', 'total_price', 'total_discount']));
+                ->get(['pancake_order_id', 'phone_key', 'customer_name', 'phone_number', 'ordered_at', 'status', 'status_name', 'items', 'tsd_upsell', 'shecom_sales', 'items_total', 'total_price', 'total_discount', 'seller_name']));
             $replies = $replies->concat(SmsReply::whereIn('phone_key', $keys->all())->whereBetween('received_at', [$fromUtc->subDays(self::DAYS), $toUtc])
                 ->get(['phone_key', 'body', 'kind', 'received_at']));
         }
@@ -64,12 +68,14 @@ class SmsOrdersFromTexts
         $confirmed = SmsAiFlow::whereIn('phone_key', $orders->pluck('phone_key')->unique()->all())->where('stage', SmsAiFlow::CONFIRMED)
             ->get(['phone_key', 'updated_at'])->groupBy('phone_key');
         $cras = User::whereIn('id', $texts->flatten()->pluck('user_id')->filter()->unique()->all())->get(['id', 'name', 'display_name'])->keyBy('id');
+        $madeBy = $this->madeBy($orders);
 
-        $rows = $orders->map(function (PancakeOrder $order) use ($texts, $replies, $drafts, $confirmed, $cras, $tz) {
+        $rows = $orders->map(function (PancakeOrder $order) use ($texts, $replies, $drafts, $confirmed, $cras, $madeBy, $tz) {
             $at = CarbonImmutable::parse($order->ordered_at);
             $text = $texts[$order->phone_key]->filter(fn (RestockReminder $sent) => $sent->sent_at->lte($at) && $sent->sent_at->gte($at->subDays(self::DAYS)))
                 ->sortByDesc('sent_at')->first();
-            if (! $text) {
+            // Only the texting CRA's own sale counts.
+            if (! $text || ($madeBy[$order->pancake_order_id] ?? null) !== $text->user_id) {
                 return null;
             }
 
@@ -114,5 +120,26 @@ class SmsOrdersFromTexts
 
             return $this->between($craId, $today->startOfMonth(), $today)->count();
         });
+    }
+
+    /**
+     * The CRA who made each order: the one the CVR Tracker puts it on, else the owner of the Pancake account it was sold
+     * from (her own and her other accounts, PancakeAccounts::keysOf); null for any other seller (a buddy account, FSD).
+     *
+     * @param  Collection<int, PancakeOrder>  $orders
+     * @return array<string, int|null> order id => CRA id
+     */
+    private function madeBy(Collection $orders): array
+    {
+        if ($orders->isEmpty()) {
+            return [];
+        }
+
+        $bySeller = PancakeAccounts::craBySeller(User::whereNotNull('pancake_name')->get(['id', 'pancake_name']))->map(fn (User $cra) => $cra->id);
+        $assigned = CvrOrderEntry::whereIn('pancake_order_id', $orders->pluck('pancake_order_id')->all())->whereNotNull('user_id')->pluck('user_id', 'pancake_order_id');
+
+        return $orders->mapWithKeys(fn (PancakeOrder $order) => [(string) $order->pancake_order_id => isset($assigned[$order->pancake_order_id])
+            ? (int) $assigned[$order->pancake_order_id]
+            : ($bySeller[PancakeEngagement::staffKey($order->seller_name)] ?? null)])->all();
     }
 }
