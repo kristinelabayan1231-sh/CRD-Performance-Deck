@@ -7,6 +7,7 @@ never needs to re-read the whole PDF. Newest first.
 
 <!-- Add one line per user-facing change: `- YYYY-MM-DD · <Module> · <what changed> · shots: <screenshot names>` -->
 
+- 2026-12-07 · Ready to order · Create order makes the order on the customer's Messenger chat for that page (Facebook source), so it shows in the chat's Recent orders in Pancake; if none of their orders on that page came from a chat, it is still created and the message says it isn't linked · shots: none
 - 2026-12-05 · Exclusive Lead Tracker · A customer the system texts (list text, follow-up, hand-typed or AI reply) has their open leads on that day's list marked catered: they count in that day's catered figures and don't carry over. Leads a CRA already worked stay as they are · shots: none
 - 2026-12-05 · SMS Reminders · The reply box in Conversations and the Text box on the list grow with the message, so the whole text shows instead of two lines and a scrollbar · shots: none
 - 2026-12-05 · Conversations · Simulation sub-tab now open to CRA supervisors too (was super admin only); CRAs still can't open it · shots: none
