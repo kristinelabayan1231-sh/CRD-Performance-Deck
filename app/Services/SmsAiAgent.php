@@ -45,20 +45,36 @@ class SmsAiAgent
         'opt_out' => ['Opted out', 'opt_out'],
         'wrong_number' => ['Wrong number', 'opt_out'],
         'unclear' => ['Unclear', 'unclear'],
+        'wants_call' => ['To Call', null],
         'needs_cra' => ['Needs CRA', null],
     ];
 
     public function __construct(private SmsAiBrain $brain, private SmsSender $sender, private SmsReplyFollowUps $followUps, private SmsAiOrderFlow $flow) {}
 
     /**
-     * Whether the AI answers this reply now: the CRA's agent is on, it's her shift, the customer wasn't taken over and
-     * the month's spend limit isn't reached. STOP keeps its own instant confirmation.
+     * Whether the AI answers this reply now: the CRA's agent is on, it's her shift, the reply came in after her agent was
+     * switched on, no CRA has touched the customer's chat (touchedByCra), the customer wasn't taken over and the month's
+     * spend limit isn't reached. STOP keeps its own instant confirmation.
      */
     public function handles(SmsReply $reply): bool
     {
+        $cra = $reply->cra;
+
         return $reply->kind !== SmsReply::STOP && $reply->restock_reminder_id !== null
-            && SmsAiSettings::worksFor($reply->cra) && SmsAiSettings::answersNow($reply->cra)
+            && SmsAiSettings::worksFor($cra) && SmsAiSettings::answersNow($cra)
+            && $cra->sms_ai_on_at !== null && $reply->received_at !== null && $reply->received_at->greaterThanOrEqualTo($cra->sms_ai_on_at)
+            && ! $this->touchedByCra($reply)
             && ! SmsAiTakeover::has($reply->phone_key) && SmsAiSettings::underLimit();
+    }
+
+    /**
+     * Whether a CRA has touched this customer's chat: typed them a text, or marked one of their replies handled. The chat
+     * is then hers and the AI never answers in it.
+     */
+    public function touchedByCra(SmsReply $reply): bool
+    {
+        return SmsMessage::whereIn('restock_reminder_id', RestockReminder::where('phone_key', $reply->phone_key)->select('id'))->whereNotNull('sent_by')->exists()
+            || SmsReply::where('phone_key', $reply->phone_key)->whereNotNull('handled_by')->exists();
     }
 
     /**
@@ -293,7 +309,7 @@ class SmsAiAgent
         return collect()
             ->concat($texts->map(fn (RestockReminder $sent) => ['from' => 'CRA', 'body' => (string) $sent->message, 'at' => $sent->sent_at]))
             ->concat(SmsMessage::whereIn('restock_reminder_id', RestockReminder::where('phone_key', $reply->phone_key)->select('id'))->get()
-                ->map(fn (SmsMessage $message) => ['from' => 'CRA', 'body' => $message->body, 'at' => $message->sent_at]))
+                ->map(fn (SmsMessage $message) => ['from' => $message->sent_by ? 'CRA (typed)' : 'CRA', 'body' => $message->body, 'at' => $message->sent_at]))
             ->concat(SmsReply::where('phone_key', $reply->phone_key)->get()
                 ->map(fn (SmsReply $earlier) => ['from' => 'Customer', 'body' => $earlier->body, 'at' => $earlier->received_at]))
             ->filter(fn (array $line) => $line['at'] !== null)
@@ -356,6 +372,7 @@ class SmsAiAgent
         - has_stock: they still have some left (follow_up_on if they say when).
         - already_ordered: they say they already ordered or received it.
         - opt_out: they ask to stop the texts. wrong_number: the number isn't the customer's.
+        - wants_call: they ask to be called ("call po kayo", "tawagan nyo po ako", "pa-call po").
         - needs_cra: any question (how to take it, ingredients, delivery, health, side effects), prices or discounts not
           in the promos sent, complaints, refunds, missing or wrong deliveries, anything else a person must answer.
         - unclear: you can't tell what they mean.

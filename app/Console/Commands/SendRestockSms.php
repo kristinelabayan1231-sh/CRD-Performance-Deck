@@ -161,15 +161,20 @@ class SendRestockSms extends Command
             return;
         }
 
-        $waiting = SmsReply::with(['reminder', 'cra'])->whereIn('user_id', $craIds)->whereNull('ai_read_at')->whereNull('handled_at')
-            ->whereNotNull('restock_reminder_id')->where('kind', '!=', SmsReply::STOP)->where('received_at', '>=', now()->subDays(3))
-            ->orderBy('received_at')->limit(self::WAITING_PER_RUN)->get();
-
-        foreach ($waiting as $reply) {
-            if ($agent->handles($reply)) {
-                $agent->answer($reply);
-            }
+        // Only replies that came in after each CRA's agent was switched on.
+        $onSince = User::whereIn('id', $craIds)->whereNotNull('sms_ai_on_at')->pluck('sms_ai_on_at', 'id');
+        if ($onSince->isEmpty()) {
+            return;
         }
+
+        $waiting = SmsReply::with(['reminder', 'cra'])->whereNull('ai_read_at')->whereNull('handled_at')
+            ->whereNotNull('restock_reminder_id')->where('kind', '!=', SmsReply::STOP)->where('received_at', '>=', now()->subDays(3))
+            ->where(fn ($query) => $onSince->each(fn ($since, int $id) => $query->orWhere(fn ($q) => $q->where('user_id', $id)->where('received_at', '>=', $since))))
+            ->orderBy('received_at')->limit(self::WAITING_PER_RUN * 10)->get();
+
+        // Those it leaves (the CRA is talking to them) wait for the CRA; a few answered a run.
+        $waiting->filter(fn (SmsReply $reply) => $agent->handles($reply))->take(self::WAITING_PER_RUN)
+            ->each(fn (SmsReply $reply) => $agent->answer($reply));
     }
 
     /**

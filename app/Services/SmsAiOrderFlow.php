@@ -41,6 +41,11 @@ class SmsAiOrderFlow
             return $this->optOut($state, $category, $ctx);
         }
 
+        // They asked for a call: "To Call", to the CRA whatever was going on.
+        if ($category === 'wants_call') {
+            return $this->handOver($state, 'To Call', $ctx);
+        }
+
         return match ($state['stage']) {
             SmsAiFlow::OFFERED, SmsAiFlow::ASKED_SAME => $this->choosing($state, $decision, $ctx),
             SmsAiFlow::CONFIRMING => $this->confirming($state, $decision, $ctx),
@@ -231,7 +236,8 @@ class SmsAiOrderFlow
     {
         $ordering ??= in_array($state['stage'], SmsAiFlow::ORDERING, true);
 
-        return $this->result([...$state, 'stage' => SmsAiFlow::HANDED_OVER, 'note' => mb_substr($note, 0, 250)], [$this->text('hand_over', $ctx)],
+        // Mid-order: the call processes their order; otherwise it only answers them.
+        return $this->result([...$state, 'stage' => SmsAiFlow::HANDED_OVER, 'note' => mb_substr($note, 0, 250)], [$this->text($ordering ? 'hand_over' : 'hand_over_other', $ctx)],
             $ordering ? SmsReply::YES : SmsReply::OTHER, false, takeover: true, event: 'Handed to the CRA: '.$note);
     }
 
