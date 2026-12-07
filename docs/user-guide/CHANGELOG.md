@@ -7,6 +7,7 @@ never needs to re-read the whole PDF. Newest first.
 
 <!-- Add one line per user-facing change: `- YYYY-MM-DD · <Module> · <what changed> · shots: <screenshot names>` -->
 
+- 2026-12-07 · SMS Reminders · A waiting follow-up (or text with no lead of its own) moves to the CRA whose lead the customer is now, so it's texted from the right CRA's phone · shots: none
 - 2026-12-07 · SMS Reminders · A reply naming a quantity ("1 bottle only", "2 box po", "isang bote lang") is read as wanting to order and goes to Ready to order; a chat the CRA texted or answered says "The CRA answers this chat" instead of "AI is handling this chat" · shots: none
 - 2026-12-07 · SMS Reminders (AI agent) · A customer asking to be called is sorted "To Call" and handed to the CRA · shots: none
 - 2026-12-07 · SMS Reminders (AI agent) · The AI answers only replies that come in after it's switched on, and never answers in a chat a CRA touched (typed a text or marked a reply handled); a hand-over with no order going says only "para masagot ito" · shots: none

@@ -1101,6 +1101,20 @@ class SmsRemindersTest extends TestCase
         $this->assertSame(RestockReminder::PENDING, RestockReminder::firstWhere('phone_key', $listed)->status);
     }
 
+    public function test_a_due_follow_up_moves_to_the_cra_whose_lead_the_customer_is_now(): void
+    {
+        $this->turnOn();
+        // Anna started the chat; the customer's lead is Mika's now (moved after the follow-up was scheduled).
+        $followUp = RestockReminder::create(['phone_key' => '9170000009', 'phone_number' => '09170000009', 'customer_name' => 'Moved Customer', 'products' => 'Clear Sight 3.0',
+            'run_out_on' => '2026-11-27', 'remind_on' => '2026-11-18', 'user_id' => $this->anna->id, 'kind' => RestockReminder::FOLLOW_UP, 'follow_up_number' => 1,
+            'customer_type' => 'first', 'status' => RestockReminder::PENDING]);
+        $this->lead('09170000009', $this->mika);
+
+        $this->artisan('reminders:build');
+
+        $this->assertSame([RestockReminder::PENDING, $this->mika->id], [$followUp->fresh()->status, $followUp->fresh()->user_id]);
+    }
+
     public function test_each_window_sends_half_list_texts_and_half_follow_ups_and_a_kind_with_none_waiting_leaves_its_half(): void
     {
         $this->turnOn();
