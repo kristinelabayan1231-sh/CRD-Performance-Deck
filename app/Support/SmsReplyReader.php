@@ -109,6 +109,11 @@ class SmsReplyReader
         '/\b(gusto|interested) (ko |ako )?(mag ?order|umorder|bumili|kumuha)\b/',
     ];
 
+    /** A quantity of a product ("1 bottle only", "2 box po", "isang bote lang"): an order, unless they ask the price. */
+    private const ORDER_QUANTITY = '/\b(\d{1,2}|isa|isang|dalawa|dalawang|tatlo|tatlong|apat|one|two|three|four) ?(bottles?|bote|botelya|box|boxes|kahon|packs?|pcs|pieces?|sachets?)\b/';
+
+    private const PRICE_WORDS = '/\b(magkano|how much|price|presyo|halaga)\b/';
+
     /** Month names and their first letters in English and Filipino ("mayo", never "may": it's a Tagalog word). */
     private const MONTHS = [
         'jan' => 1, 'ene' => 1, 'feb' => 2, 'peb' => 2, 'mar' => 3, 'apr' => 4, 'abr' => 4, 'mayo' => 5, 'jun' => 6, 'hun' => 6,
@@ -156,6 +161,7 @@ class SmsReplyReader
             self::matches($text, self::LATER) => SmsReply::LATER,
             array_intersect($words, $yesWords) !== [] && array_diff($words, $yesWords, self::YES_COMPANIONS) === [],
             self::matches($text, self::WANTS_TO_ORDER) => SmsReply::YES,
+            preg_match(self::ORDER_QUANTITY, $text) === 1 && preg_match(self::PRICE_WORDS, $text) === 0 => SmsReply::YES,
             default => SmsReply::OTHER,
         };
     }

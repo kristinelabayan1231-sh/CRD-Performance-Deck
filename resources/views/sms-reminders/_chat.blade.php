@@ -28,8 +28,10 @@
                         Create order
                     </a>
                 @endisset
-                {{-- The AI follow-up agent answers this customer until the CRA takes the chat over --}}
-                @if (! $optedOut && \App\Support\SmsAiSettings::worksFor($latest->cra))
+                {{-- The AI follow-up agent answers this customer until the CRA takes the chat over; never once a CRA touched it --}}
+                @if (! $optedOut && \App\Support\SmsAiSettings::worksFor($latest->cra) && \App\Services\SmsAiAgent::chatTouchedByCra($phone))
+                    <span class="text-xs text-muted">The CRA answers this chat (she texted or answered them before)</span>
+                @elseif (! $optedOut && \App\Support\SmsAiSettings::worksFor($latest->cra))
                     @php($takenOver = \App\Models\SmsAiTakeover::has($phone))
                     <form method="POST" action="{{ route('sms-reminders.conversations.ai-takeover', $phone) }}" class="flex items-center gap-2">
                         @csrf
