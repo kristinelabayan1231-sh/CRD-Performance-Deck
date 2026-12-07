@@ -176,6 +176,16 @@ class ReadyToOrderTest extends TestCase
             ->assertViewHas('threads', fn ($threads) => $threads->pluck('phone_key')->all() === ['9170000102']);
     }
 
+    public function test_show_earlier_messages_opens_the_whole_chat(): void
+    {
+        $key = $this->saidYes('09170000102');
+
+        $this->actingAs($this->regina)->get(route('sms-reminders.ready.index', ['phone' => $key]))->assertOk()
+            ->assertSee('Show earlier messages (1)')->assertDontSee('Hi Benjamin!');
+        $this->get(route('sms-reminders.ready.index', ['phone' => $key, 'all' => 1]))->assertOk()
+            ->assertDontSee('Show earlier messages')->assertSee('Hi Benjamin!');
+    }
+
     public function test_a_cra_with_a_linked_phone_can_call_each_customer_and_from_the_order(): void
     {
         $first = $this->saidYes('09170000102');

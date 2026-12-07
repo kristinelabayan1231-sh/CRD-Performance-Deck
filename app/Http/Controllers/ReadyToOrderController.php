@@ -33,6 +33,7 @@ class ReadyToOrderController extends Controller
             'q' => ['nullable', 'string', 'max:100'],
             'phone' => ['nullable', 'string', 'max:20'],
             'order' => ['nullable', 'boolean'],
+            'all' => ['nullable', 'boolean'],
         ]);
         $craId = $user->can('sms_reminders.view_all') ? ($filters['cra'] ?? null) : $user->id;
         $threads = $conversations->threads($craId, 'ready', $filters['q'] ?? null, max(1, $request->integer('page', 1)));
@@ -44,7 +45,7 @@ class ReadyToOrderController extends Controller
         $first = $threads->sortBy(fn (array $row) => match (($aiFlows[$row['phone_key']] ?? null)?->stage) {
             SmsAiFlow::CONFIRMED => 0, SmsAiFlow::HANDED_OVER => 1, default => 2
         })->first();
-        $page = $conversations->page($user, $craId, $filters['phone'] ?? $first['phone_key'] ?? null);
+        $page = $conversations->page($user, $craId, $filters['phone'] ?? $first['phone_key'] ?? null, (bool) ($filters['all'] ?? false));
 
         // Create order: the saved draft, else filled in from their last Pancake order.
         $form = null;
