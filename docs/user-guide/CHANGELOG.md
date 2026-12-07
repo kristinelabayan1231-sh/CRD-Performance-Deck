@@ -7,6 +7,7 @@ never needs to re-read the whole PDF. Newest first.
 
 <!-- Add one line per user-facing change: `- YYYY-MM-DD · <Module> · <what changed> · shots: <screenshot names>` -->
 
+- 2026-12-07 · Presentation Board · CRA cards: the month comparison's labels wrap so the Change column stays inside each card instead of spilling over the next one · shots: none
 - 2026-12-07 · SMS Reminders · The AI agent has no daily cap of its own: through the shift it sends as many as its pacing allows (2–5 min apart, 12 per 30 min), up to the phone's daily limit · shots: none
 - 2026-12-07 · SMS Reminders · The queue never holds more than the day's limit left (250–300 per phone): Send now, automatic sending and the AI queue follow-ups first, then list texts, each today's before the last 2 days' carried over; older ones stay on the list to send by hand · shots: none
 - 2026-12-07 · Orders Confirmed · Lists orders made on the website (Create order), and orders made in Pancake only for customers who said yes (reply or AI) and were marked reordered on the website; other orders made straight in Pancake are left out. A "Made on the website" tile and Website / Pancake filters tell them apart. An order is the texting CRA's when it carries her exclusive tag or the customer's lead is hers, whoever processed it; the Texted (no YES) tile and filter are gone · shots: none

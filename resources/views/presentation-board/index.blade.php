@@ -1482,7 +1482,7 @@
                                 $craX = fn (int $index) => round(($index + .5) / $monthCount * 100, 2);
                                 $craPoints = collect($craValues)->map(fn (float $value, int $index) => $craX($index).','.(100 - $craY($value)))->join(' ');
                             @endphp
-                            <article data-cra-card class="flex flex-col gap-3.5" style="padding: 16px; {{ $cell }}; border-radius: 14px; {{ $row['rank'] === 1 ? 'background: color-mix(in srgb, var(--pb-gold) 14%, var(--pb-glass))' : '' }}">
+                            <article data-cra-card class="flex min-w-0 flex-col gap-3.5" style="padding: 16px; {{ $cell }}; border-radius: 14px; {{ $row['rank'] === 1 ? 'background: color-mix(in srgb, var(--pb-gold) 14%, var(--pb-glass))' : '' }}">
                                 <div class="flex items-center gap-3">
                                     <x-avatar :user="$row['user']" style="width: 64px; height: 64px; font-size: 20px; font-weight: 700; color: var(--pb-text); background: color-mix(in srgb, {{ $color }} 18%, var(--pb-solid)); border: 3px solid {{ $color }}" />
                                     <div class="min-w-0">
