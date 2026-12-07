@@ -322,6 +322,59 @@ class SmsFollowUpsTest extends TestCase
         $this->assertSame([$shortCall], RestockReminder::where('kind', RestockReminder::FOLLOW_UP)->pluck('phone_key')->all());
     }
 
+    public function test_a_yes_stops_automatic_follow_ups_until_a_later_reply_brings_them_back(): void
+    {
+        $token = $this->anna->issueRecordingToken();
+        $yesSameDay = $this->delivered('09170000001', cra: $this->anna);
+        $yesNextDay = $this->delivered('09170000002', cra: $this->anna);
+        $yesThenLater = $this->delivered('09170000003', cra: $this->anna);
+        $this->artisan('reminders:build');
+        foreach ([$yesSameDay, $yesNextDay, $yesThenLater] as $phoneKey) {
+            $this->sent($phoneKey, '2026-11-20');
+        }
+        $reply = fn (string $number, string $message) => $this->withToken($token)->postJson(route('api.sms-replies.store'), ['number' => $number, 'message' => $message])->assertCreated();
+
+        // A yes before 9 PM: on Ready to order, so the 9 PM check adds no follow-up.
+        $this->travelTo(CarbonImmutable::parse('2026-11-20 15:00', 'Asia/Manila'));
+        $reply('09170000001', 'Yes');
+        $reply('09170000003', 'Yes po');
+        $this->travelTo(CarbonImmutable::parse('2026-11-20 16:00', 'Asia/Manila'));
+        $reply('09170000003', 'sa 15 na lang po');
+        $this->travelTo(CarbonImmutable::parse('2026-11-20 21:00', 'Asia/Manila'));
+        $this->artisan('reminders:follow-up');
+        $this->assertFalse(RestockReminder::where('phone_key', $yesSameDay)->where('kind', RestockReminder::FOLLOW_UP)->exists());
+
+        // A yes after the follow-up was added cancels it.
+        $this->travelTo(CarbonImmutable::parse('2026-11-21 10:00', 'Asia/Manila'));
+        $reply('09170000002', 'Yes');
+        $cancelled = RestockReminder::where('phone_key', $yesNextDay)->where('kind', RestockReminder::FOLLOW_UP)->sole();
+        $this->assertSame([RestockReminder::SKIPPED, 'Said yes (Ready to order)'], [$cancelled->status, $cancelled->error]);
+
+        // "Later" after the yes: their follow-up on the day they named still goes out.
+        $later = RestockReminder::where('phone_key', $yesThenLater)->followUpsToSend()->sole();
+        $this->assertSame('2026-12-15', $later->remind_on->toDateString());
+        $this->travelTo(CarbonImmutable::parse('2026-12-15 08:00', 'Asia/Manila'));
+        $this->assertNull(app(RestockReminders::class)->reasonNotToSend($later));
+    }
+
+    public function test_right_before_sending_a_follow_up_is_skipped_after_a_yes(): void
+    {
+        $phoneKey = $this->delivered('09170000001', cra: $this->anna);
+        $this->artisan('reminders:build');
+        $this->sent($phoneKey, '2026-11-20');
+        $this->travelTo(CarbonImmutable::parse('2026-11-20 21:00', 'Asia/Manila'));
+        $this->artisan('reminders:follow-up');
+        $followUp = RestockReminder::where('phone_key', $phoneKey)->where('kind', RestockReminder::FOLLOW_UP)->sole();
+
+        // A yes saved without touching the follow-up (e.g. read later by the AI) is still caught before sending.
+        SmsReply::create(['user_id' => $this->anna->id, 'restock_reminder_id' => RestockReminder::where('phone_key', $phoneKey)->where('kind', RestockReminder::REMINDER)->value('id'),
+            'phone_key' => $phoneKey, 'phone_number' => '09170000001', 'body' => 'Yes', 'kind' => SmsReply::YES,
+            'received_at' => CarbonImmutable::parse('2026-11-22 10:00', 'Asia/Manila')->utc()]);
+        $this->travelTo(CarbonImmutable::parse('2026-11-27 08:00', 'Asia/Manila'));
+
+        $this->assertSame('Said yes (Ready to order)', app(RestockReminders::class)->reasonNotToSend($followUp));
+    }
+
     public function test_right_before_sending_a_text_is_skipped_when_the_customer_reordered_or_talked_to_the_cra(): void
     {
         $reordered = $this->delivered('09170000001', cra: $this->anna);
