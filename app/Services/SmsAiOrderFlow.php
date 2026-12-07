@@ -45,22 +45,20 @@ class SmsAiOrderFlow
             SmsAiFlow::OFFERED, SmsAiFlow::ASKED_SAME => $this->choosing($state, $decision, $ctx),
             SmsAiFlow::CONFIRMING => $this->confirming($state, $decision, $ctx),
             SmsAiFlow::REASON_ASKED => $this->reasonGiven($state, $decision, $ctx),
-            default => $this->fresh($state, $decision, $ctx, $state['stage'] === SmsAiFlow::ASKED_UNCLEAR),
+            default => $this->fresh($state, $decision, $ctx),
         };
     }
 
     /**
-     * A reply with no order or question of ours open (or after "pakiulit po").
+     * A reply with no order or question of ours open. One the AI can't read goes straight to the CRA.
      */
-    private function fresh(array $state, array $decision, array $ctx, bool $askedUnclear): array
+    private function fresh(array $state, array $decision, array $ctx): array
     {
         return match ($decision['category']) {
             'ready_to_order', 'picked', 'confirmed' => $this->startOrder(self::blank(), $ctx),
             'not_interested', 'reason' => $this->declined(self::blank(), $decision, $ctx),
             'later', 'has_stock', 'already_ordered' => $this->notNow(self::blank(), $decision, $ctx),
-            'unclear', 'no_promo', 'change' => $askedUnclear
-                ? $this->handOver($state, 'Unclear twice', $ctx, ordering: false)
-                : $this->result([...self::blank(), 'stage' => SmsAiFlow::ASKED_UNCLEAR], [$this->text('unclear', $ctx)], SmsReply::OTHER, true, event: 'Asked what they meant'),
+            'unclear', 'no_promo', 'change' => $this->handOver($state, 'Unclear', $ctx, ordering: false),
             default => $this->handOver($state, $decision['summary'] ?: 'Needs the CRA', $ctx, ordering: false),
         };
     }

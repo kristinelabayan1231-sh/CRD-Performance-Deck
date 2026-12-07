@@ -22,6 +22,9 @@ return [
     'per_30_minutes' => 12,
     'daily_follow_ups' => 120,
 
+    // Days back the agent still sends a carried-over text (today's first); older ones wait for the CRA to send by hand.
+    'carry_days' => 2,
+
     // A shift when the CRA has none set.
     'default_shift' => ['06:00', '15:00'],
 
@@ -51,6 +54,5 @@ return [
         'already_ordered' => 'Salamat po {first_name}! - {cra_name}',
         'opt_out' => 'Sige po, hindi na po namin kayo ite-text. Salamat po!',
         'wrong_number' => 'Pasensya na po sa abala, hindi na po namin ite-text ang number na ito.',
-        'unclear' => 'Pasensya na po {first_name}, pwede po pakiulit kung ano ang gusto ninyo? - {cra_name}',
     ],
 ];
