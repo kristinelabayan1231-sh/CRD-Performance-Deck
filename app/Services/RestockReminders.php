@@ -588,8 +588,9 @@ class RestockReminders
     /**
      * Earlier days' texts still to send on $remindOn (queued ones not handed to a phone too), unticked or failed, and follow-ups due on it (RestockReminder::scopeToSendOn),
      * are checked again: skipped when it's a list text with no tracker lead (built before Nov 24), the customer has since reordered the product (for a follow-up: since the text before it),
-     * opted out or is on $remindOn's own list (one text a customer), and otherwise given the customer's CRA now (none
-     * when nobody has them). A queued one whose customer is another CRA's now leaves the queue: it goes out only when that
+     * opted out or is on $remindOn's own list (one text a customer), and otherwise given the customer's CRA now: the CRA
+     * whose list its lead is on, else the CRA the customer's latest lead is assigned to (a follow-up has no lead of its own,
+     * so it follows the customer to their CRA), else the ownership rules (none when nobody has them). A queued one whose customer is another CRA's now leaves the queue: it goes out only when that
      * CRA sends it.
      *
      * @param  list<string>  $today  main numbers on $remindOn's own list
@@ -620,6 +621,9 @@ class RestockReminders
         $leadOwners = Lead::whereIn('id', $carried->flatMap(fn (RestockReminder $reminder) => $reminder->lead_ids ?? [])->unique()->values())->pluck('assigned_to', 'id');
         $listCra = fn (RestockReminder $reminder) => collect($reminder->lead_ids ?? [])->map(fn (int $id) => $leadOwners[$id] ?? null)
             ->first(fn (?int $craId) => $craId !== null && isset($active[$craId]));
+        // The CRA each customer's latest lead is with, any of their numbers.
+        $customerCra = $this->latestLeadCras($carried->flatMap($numbersOf)->unique()->values()->all(), $active->keys()->all());
+        $leadCraOf = fn (RestockReminder $reminder) => collect($numbersOf($reminder))->map(fn (string $number) => $customerCra[$number] ?? null)->filter()->first();
         $onToday = array_flip($today);
 
         foreach ($carried as $reminder) {
@@ -644,7 +648,7 @@ class RestockReminders
                 continue;
             }
 
-            $craId = $listCra($reminder) ?? $craFor($reminder->phone_key, $reminder->coveredItems()[0]['name'] ?? null, $reminder->user_id);
+            $craId = $listCra($reminder) ?? $leadCraOf($reminder) ?? $craFor($reminder->phone_key, $reminder->coveredItems()[0]['name'] ?? null, $reminder->user_id);
             $leavesQueue = $reminder->status === RestockReminder::QUEUED && $craId !== $reminder->user_id;
             $reminder->update(['user_id' => $craId, ...($leavesQueue ? ['status' => RestockReminder::PENDING, 'queued_at' => null] : [])]);
         }
@@ -845,6 +849,28 @@ class RestockReminders
      * @param  list<string>  $primaries
      * @return array<string, list<string>> main number => every number of the customer
      */
+    /**
+     * The active CRA each number's latest assigned lead is with (lead numbers are stored as entered: 9…, 09…, 639…, +639…).
+     *
+     * @param  list<string>  $phoneKeys
+     * @param  list<int>  $craIds
+     * @return array<string, int> phone key => CRA id
+     */
+    private function latestLeadCras(array $phoneKeys, array $craIds): array
+    {
+        $found = [];
+        foreach (array_chunk($phoneKeys, 500) as $chunk) {
+            $formats = collect($chunk)->flatMap(fn (string $key) => [$key, '0'.$key, '63'.$key, '+63'.$key])->all();
+            Lead::whereIn('phone_number', $formats)->whereIn('assigned_to', $craIds)->orderBy('listed_on')->orderBy('id')
+                ->toBase()->get(['phone_number', 'assigned_to'])
+                ->each(function ($lead) use (&$found) {
+                    $found[LeadGenerator::normalizePhone((string) $lead->phone_number)] = (int) $lead->assigned_to;
+                });
+        }
+
+        return $found;
+    }
+
     private function members(array $primaries): array
     {
         $members = collect($primaries)->mapWithKeys(fn (string $primary) => [$primary => [$primary]])->all();
