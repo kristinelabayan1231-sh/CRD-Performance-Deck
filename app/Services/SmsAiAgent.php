@@ -73,8 +73,14 @@ class SmsAiAgent
      */
     public function touchedByCra(SmsReply $reply): bool
     {
-        return SmsMessage::whereIn('restock_reminder_id', RestockReminder::where('phone_key', $reply->phone_key)->select('id'))->whereNotNull('sent_by')->exists()
-            || SmsReply::where('phone_key', $reply->phone_key)->whereNotNull('handled_by')->exists();
+        return self::chatTouchedByCra($reply->phone_key);
+    }
+
+    /** touchedByCra() for a customer's number (the chat header shows who answers). */
+    public static function chatTouchedByCra(string $phoneKey): bool
+    {
+        return SmsMessage::whereIn('restock_reminder_id', RestockReminder::where('phone_key', $phoneKey)->select('id'))->whereNotNull('sent_by')->exists()
+            || SmsReply::where('phone_key', $phoneKey)->whereNotNull('handled_by')->exists();
     }
 
     /**

@@ -452,6 +452,19 @@ class SmsAiAgentTest extends TestCase
         $this->assertSame(0, SmsAiCall::count());
     }
 
+    public function test_a_chat_the_cra_touched_says_she_answers_it_not_the_ai(): void
+    {
+        $text = $this->text('09170000001');
+        $this->actingAs($this->anna)->get(route('sms-reminders.conversations.index', ['phone' => '9170000001', 'show' => 'all']))
+            ->assertOk()->assertSee('AI is handling this chat');
+
+        SmsMessage::create(['restock_reminder_id' => $text->id, 'phone_user_id' => $this->anna->id, 'sent_by' => $this->anna->id,
+            'phone_number' => '09170000001', 'body' => 'Hello po', 'sent_at' => now()]);
+
+        $this->get(route('sms-reminders.conversations.index', ['phone' => '9170000001', 'show' => 'all']))
+            ->assertOk()->assertSee('The CRA answers this chat')->assertDontSee('AI is handling this chat')->assertDontSee('Hand back to AI');
+    }
+
     public function test_an_admin_sets_each_cras_shift_and_ai_switch_in_settings(): void
     {
         $admin = User::create(['email' => 'admin@example.com', 'role_id' => Role::superAdmin()->id, 'is_active' => true]);

@@ -237,6 +237,10 @@ class SmsFollowUpsTest extends TestCase
             'asks if there is still some' => ['Meron pa ba kayo ng 3+2 promo', SmsReply::OTHER],
             'price question' => ['Mam magkano 3 pcs', SmsReply::OTHER],
             'just ok' => ['Ok, po', SmsReply::OTHER],
+            'orders a quantity' => ['1 bottle only', SmsReply::YES],
+            'orders boxes' => ['2 box po', SmsReply::YES],
+            'orders in tagalog' => ['isang bote lang po', SmsReply::YES],
+            'has some left is not an order' => ['may 1 bottle pa ako', SmsReply::HAS_STOCK],
         ];
     }
 
