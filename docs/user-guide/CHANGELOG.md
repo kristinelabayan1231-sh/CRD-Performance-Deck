@@ -7,6 +7,7 @@ never needs to re-read the whole PDF. Newest first.
 
 <!-- Add one line per user-facing change: `- YYYY-MM-DD · <Module> · <what changed> · shots: <screenshot names>` -->
 
+- 2026-12-07 · SMS Reminders (AI agent) · The AI answers only replies that come in after it's switched on, and stays out of a chat the CRA typed in during the last 7 days; a hand-over with no order going says only "para masagot ito" · shots: none
 - 2026-12-07 · SMS Reminders (AI agent) · A reply the AI can't read goes straight to the CRA with the hand-over text; it no longer asks "pakiulit" first · shots: none
 - 2026-12-07 · SMS Reminders (AI agent) · The AI sends today's texts first (follow-ups before list texts), then the last 2 days' carried over; older texts stay for the CRA to send by hand · shots: none
 - 2026-12-07 · Exclusive Lead Tracker · The month's 7,000 is half leftovers (the oldest carried into the 1st; extra untouched ones go back to the pool for the month) and half new leads spread evenly over the days left; each calendar day shows 250 with leftovers filling what new leads leave · shots: none

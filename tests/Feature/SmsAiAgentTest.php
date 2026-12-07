@@ -58,7 +58,7 @@ class SmsAiAgentTest extends TestCase
         $this->canPro = Product::create(['name' => 'CanPro Guyabano', 'keywords' => 'CanPro', 'consumption_days' => 30, 'srp' => 499]);
         $this->anna = User::create(['email' => 'anna@example.com', 'display_name' => 'Anna', 'sms_name' => 'Gina', 'role_id' => Role::firstWhere('slug', Role::CRA)->id,
             'is_active' => true, 'exclusive_from' => '2026-11-01', 'sms_ai_enabled' => true, 'shift_start' => '06:00', 'shift_end' => '15:00']);
-        $this->anna->forceFill(['call_webhook_url' => 'https://trigger.macrodroid.com/device-1/call', 'sms_confirmed_at' => now(), 'sms_marked_ready_by' => $this->anna->id])->save();
+        $this->anna->forceFill(['call_webhook_url' => 'https://trigger.macrodroid.com/device-1/call', 'sms_confirmed_at' => now(), 'sms_marked_ready_by' => $this->anna->id, 'sms_ai_on_at' => now()->subDay()])->save();
     }
 
     private function text(string $phone, string $status = RestockReminder::SENT, string $remindOn = '2026-11-20'): RestockReminder
@@ -238,7 +238,7 @@ class SmsAiAgentTest extends TestCase
 
         $reply = SmsReply::sole();
         $this->assertSame([SmsReply::OTHER, null], [$reply->kind, $reply->handled_at]);
-        $this->assertSame(['Sige po Maria, may tatawag po sa inyo na personal order assistant para masagot ito at ma-process ang order ninyo. Salamat po!'], $this->textsSent());
+        $this->assertSame(['Sige po Maria, may tatawag po sa inyo na personal order assistant para masagot ito. Salamat po!'], $this->textsSent());
         $this->assertSame([SmsAiFlow::HANDED_OVER, 'Asks how to take it'], [$this->flow()->stage, $this->flow()->note]);
         $this->assertTrue(SmsAiTakeover::has('9170000001'));
     }
@@ -250,7 +250,7 @@ class SmsAiAgentTest extends TestCase
 
         $this->reply('09170000001', 'hmm sige');
 
-        $this->assertSame(['Sige po Maria, may tatawag po sa inyo na personal order assistant para masagot ito at ma-process ang order ninyo. Salamat po!'], $this->textsSent());
+        $this->assertSame(['Sige po Maria, may tatawag po sa inyo na personal order assistant para masagot ito. Salamat po!'], $this->textsSent());
         $this->assertSame([SmsAiFlow::HANDED_OVER, 'Unclear'], [$this->flow()->stage, $this->flow()->note]);
         $this->assertTrue(SmsAiTakeover::has('9170000001'));
     }
@@ -438,6 +438,40 @@ class SmsAiAgentTest extends TestCase
         $anna = $this->anna->fresh();
         $this->assertSame(['13:00', '22:00', false], [$anna->shift_start, $anna->shift_end, $anna->sms_ai_enabled]);
         $this->get(route('settings.sms-reminders.index'))->assertOk()->assertSee('CRA shifts');
+
+        // Switched on: replies from now on only.
+        $this->travel(1)->minutes();
+        $this->put(route('settings.sms-reminders.shifts'), ['shifts' => [$this->anna->id => ['start' => '13:00', 'end' => '22:00', 'ai' => 1]]])->assertSessionHasNoErrors();
+        $this->assertTrue($this->anna->fresh()->sms_ai_on_at->equalTo(now()->startOfSecond()));
+    }
+
+    public function test_replies_from_before_the_ai_was_switched_on_are_left_for_the_cra(): void
+    {
+        // The reply came in a minute before she switched the AI on.
+        $this->anna->forceFill(['sms_ai_on_at' => now()->addMinute()])->save();
+        $this->text('09170000001');
+        $this->brain->says('unclear', []);
+        $this->reply('09170000001', 'ok po');
+
+        $this->travel(5)->minutes();
+        $this->artisan('reminders:send');
+
+        $this->assertNull(SmsReply::sole()->ai_read_at);
+        $this->assertSame(0, SmsAiCall::count());
+    }
+
+    public function test_the_ai_stays_out_of_a_chat_the_cra_is_typing_in(): void
+    {
+        $text = $this->text('09170000001');
+        SmsMessage::create(['restock_reminder_id' => $text->id, 'phone_user_id' => $this->anna->id, 'sent_by' => $this->anna->id,
+            'phone_number' => '09170000001', 'body' => 'Para makita ang result, consistent lang po.', 'sent_at' => now()->subMinutes(20)]);
+        $this->brain->says('unclear', []);
+
+        $this->reply('09170000001', 'ok po');
+
+        $this->assertSame([], $this->textsSent());
+        $this->assertNull(SmsReply::sole()->ai_read_at);
+        $this->assertSame(0, SmsAiCall::count());
     }
 
     public function test_a_cra_sees_only_her_customers_reasons(): void

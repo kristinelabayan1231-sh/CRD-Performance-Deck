@@ -48,6 +48,8 @@ return [
         'confirmation' => "Order confirmation po:\nName: {name}\nAddress: {address}\n{lines}\nTotal: {total} + shipping fee\nReply YES po kung tama, o i-text ang babaguhin. - {cra_name}",
         'confirmed' => 'Salamat po {first_name}! May tatawag po sa inyo na personal order assistant para i-process ang order ninyo at i-confirm ang shipping fee. - {cra_name}',
         'hand_over' => 'Sige po {first_name}, may tatawag po sa inyo na personal order assistant para masagot ito at ma-process ang order ninyo. Salamat po!',
+        // A hand-over with no order going (a question, a complaint, a reply it can't read).
+        'hand_over_other' => 'Sige po {first_name}, may tatawag po sa inyo na personal order assistant para masagot ito. Salamat po!',
         'ask_why' => 'Sige po {first_name}, salamat sa sagot. Pwede po malaman kung bakit hindi muna kayo o-order? Para po mas mapabuti namin ang serbisyo. - {cra_name}',
         'thanks_reason' => 'Naiintindihan po namin, salamat sa pag-share! Ite-text ko po kayo ulit sa {date}. - {cra_name}',
         'later' => 'Sige po {first_name}, salamat! Ite-text ko po kayo ulit sa {date}. - {cra_name}',

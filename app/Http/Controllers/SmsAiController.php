@@ -58,7 +58,10 @@ class SmsAiController extends Controller
             if ($shift['end'] <= $shift['start']) {
                 return back()->withErrors(['shifts' => "{$cra->displayName()}'s shift has to end after it starts."])->withInput();
             }
-            $cra->update(['shift_start' => $shift['start'], 'shift_end' => $shift['end'], 'sms_ai_enabled' => (bool) ($shift['ai'] ?? false)]);
+            $aiOn = (bool) ($shift['ai'] ?? false);
+            // Switched on now: the AI answers only replies from here on, never older ones waiting for her.
+            $cra->update(['shift_start' => $shift['start'], 'shift_end' => $shift['end'], 'sms_ai_enabled' => $aiOn,
+                ...($aiOn && ! $cra->sms_ai_enabled ? ['sms_ai_on_at' => now()] : [])]);
             $saved++;
         }
 

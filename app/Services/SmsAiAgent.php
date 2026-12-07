@@ -50,15 +50,32 @@ class SmsAiAgent
 
     public function __construct(private SmsAiBrain $brain, private SmsSender $sender, private SmsReplyFollowUps $followUps, private SmsAiOrderFlow $flow) {}
 
+    /** Days back a CRA's own typed text to a customer keeps the AI out of their chat. */
+    public const CRA_TALKING_DAYS = 7;
+
     /**
-     * Whether the AI answers this reply now: the CRA's agent is on, it's her shift, the customer wasn't taken over and
-     * the month's spend limit isn't reached. STOP keeps its own instant confirmation.
+     * Whether the AI answers this reply now: the CRA's agent is on, it's her shift, the reply came in after her agent was
+     * switched on, she isn't talking to the customer herself (a typed text in the last week), the customer wasn't taken
+     * over and the month's spend limit isn't reached. STOP keeps its own instant confirmation.
      */
     public function handles(SmsReply $reply): bool
     {
+        $cra = $reply->cra;
+
         return $reply->kind !== SmsReply::STOP && $reply->restock_reminder_id !== null
-            && SmsAiSettings::worksFor($reply->cra) && SmsAiSettings::answersNow($reply->cra)
+            && SmsAiSettings::worksFor($cra) && SmsAiSettings::answersNow($cra)
+            && $cra->sms_ai_on_at !== null && $reply->received_at !== null && $reply->received_at->greaterThanOrEqualTo($cra->sms_ai_on_at)
+            && ! $this->craIsTalking($reply)
             && ! SmsAiTakeover::has($reply->phone_key) && SmsAiSettings::underLimit();
+    }
+
+    /**
+     * Whether a CRA typed a text to this customer in the week before the reply or since: the chat is hers, not the AI's.
+     */
+    public function craIsTalking(SmsReply $reply): bool
+    {
+        return SmsMessage::whereIn('restock_reminder_id', RestockReminder::where('phone_key', $reply->phone_key)->select('id'))
+            ->whereNotNull('sent_by')->where('sent_at', '>=', $reply->received_at->subDays(self::CRA_TALKING_DAYS))->exists();
     }
 
     /**

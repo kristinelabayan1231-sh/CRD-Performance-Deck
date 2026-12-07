@@ -231,7 +231,8 @@ class SmsAiOrderFlow
     {
         $ordering ??= in_array($state['stage'], SmsAiFlow::ORDERING, true);
 
-        return $this->result([...$state, 'stage' => SmsAiFlow::HANDED_OVER, 'note' => mb_substr($note, 0, 250)], [$this->text('hand_over', $ctx)],
+        // Mid-order: the call processes their order; otherwise it only answers them.
+        return $this->result([...$state, 'stage' => SmsAiFlow::HANDED_OVER, 'note' => mb_substr($note, 0, 250)], [$this->text($ordering ? 'hand_over' : 'hand_over_other', $ctx)],
             $ordering ? SmsReply::YES : SmsReply::OTHER, false, takeover: true, event: 'Handed to the CRA: '.$note);
     }
 
