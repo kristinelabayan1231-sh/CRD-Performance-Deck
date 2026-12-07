@@ -36,6 +36,12 @@ return [
     // The goal is constant; the days of a month may plan fewer (November 2026 plans 6,900).
     'month_target' => 7000,
 
+    // From this real day (Dec 7, 2026) a month's target is split: up to leftover_share_percent of it from the leftovers
+    // carried into the month's first day (the oldest; the extra untouched ones go back to the pool for the month), the rest
+    // new leads spread evenly over the month's days, at most the daily quota a day. A CRA with fewer leftovers gets more new.
+    'leftover_split_from' => '2026-12-07',
+    'leftover_share_percent' => 50,
+
     // Leads held for the CRA's days ahead: auto_hold kept held on their own, a supervisor's "Load more" holds hold_step
     // more, never past what's left of the month's target. The pool is read a batch at a time, never all at once.
     'auto_hold' => 1000,

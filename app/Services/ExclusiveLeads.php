@@ -160,6 +160,9 @@ class ExclusiveLeads
             return $added;
         }
 
+        if ($isFlat) {
+            $this->capLeftovers($cra, $day);
+        }
         $this->releaseLeftovers($cra, $day);
 
         // From fsd_accounts_only_from, FSD leads come only from the CRA's FSD accounts: random leads held earlier go back.
@@ -201,22 +204,137 @@ class ExclusiveLeads
     private function newLeadsRoom(User $cra, CarbonImmutable $day): int
     {
         $newToday = $this->listedOn($cra, $day)->where('source', '!=', self::LEFTOVER)->count();
+        $remaining = $this->monthRemaining($cra, $day);
 
-        return min(self::quotaFor($day) - $newToday, $this->monthRemaining($cra, $day));
+        if (! self::splitsLeftovers($day)) {
+            return min(self::quotaFor($day) - $newToday, $remaining);
+        }
+
+        // The month's new leads spread evenly over its days left, today included, at most the quota a day.
+        return min(self::quotaFor($day), $this->dayShare($remaining + $newToday, $day)) - $newToday;
     }
 
     /**
-     * What's left of the month's target of different leads, by the leads still theirs on the month's lists.
+     * A day's even share of $newLeft new leads over the month's days left from $day (today included).
+     */
+    private function dayShare(int $newLeft, CarbonImmutable $day): int
+    {
+        [, $to] = $this->leadDaysOfMonth($day);
+
+        return (int) ceil(max(0, $newLeft) / max(1, (int) $day->diffInDays($to) + 1));
+    }
+
+    /**
+     * What's left of the month's target of different leads, by the leads still theirs on the month's lists. From
+     * leftover_split_from, what's left of its new leads: the target less the leftover share (leftoverShare) and the new
+     * leads listed so far.
      */
     private function monthRemaining(User $cra, CarbonImmutable $day): int
     {
         [$from, $to] = $this->leadDaysOfMonth($day);
-        $different = ExclusiveListLead::where('user_id', $cra->id)->where('source', '!=', self::POS)
+        $target = ExclusiveLimits::on(WorkingDate::realDayFor($day))['month_target'];
+        $different = ExclusiveListLead::where('user_id', $cra->id)
+            ->whereNotIn('source', self::splitsLeftovers($day) ? [self::POS, self::LEFTOVER] : [self::POS])
             ->whereDate('list_date', '>=', $from)->whereDate('list_date', '<=', $to)
             ->whereIn('lead_id', Lead::where('assigned_to', $cra->id)->select('id'))
             ->distinct()->count('lead_id');
 
-        return ExclusiveLimits::on(WorkingDate::realDayFor($day))['month_target'] - $different;
+        return $target - (self::splitsLeftovers($day) ? $this->leftoverShare($cra, $day) : 0) - $different;
+    }
+
+    /**
+     * How much of the month's target the leftovers carried into its first day fill: all of them, up to
+     * leftover_share_percent of the target.
+     */
+    private function leftoverShare(User $cra, CarbonImmutable $day): int
+    {
+        [$from] = $this->leadDaysOfMonth($day);
+        $carried = ExclusiveListLead::where('user_id', $cra->id)->whereDate('list_date', $from)->where('source', self::LEFTOVER)->count();
+
+        return min($carried, self::leftoverCap($day));
+    }
+
+    /** The most of the month's target leftovers fill (leftover_share_percent of it). */
+    public static function leftoverCap(CarbonImmutable $leadDay): int
+    {
+        return (int) floor(ExclusiveLimits::on(WorkingDate::realDayFor($leadDay))['month_target'] * (int) config('exclusive_leads.leftover_share_percent') / 100);
+    }
+
+    /** Whether lead day $leadDay's month splits its target between leftovers and new leads (leftover_split_from). */
+    public static function splitsLeftovers(CarbonImmutable $leadDay): bool
+    {
+        $from = config('exclusive_leads.leftover_split_from');
+
+        return $from !== null && WorkingDate::realDayFor($leadDay)->toDateString() >= $from;
+    }
+
+    /**
+     * The leftovers carried into the month's first day past its leftover share: the oldest on her lists stay hers, the
+     * rest that nobody has worked go back to the pool (to the CRA who owns the customer, if another) and stay off her for
+     * the month. Her High AOV / VIP and handled customers, leads a supervisor tagged in and her page leads stay. Their
+     * POS tag comes off with the tag sync (ExclusiveLeadTagging::untagLeft).
+     *
+     * @return int leads let go
+     */
+    public function capLeftovers(User $cra, CarbonImmutable $day): int
+    {
+        if (! self::splitsLeftovers($day)) {
+            return 0;
+        }
+
+        [$from] = $this->leadDaysOfMonth($day);
+        $carried = ExclusiveListLead::where('user_id', $cra->id)->whereDate('list_date', $from)->where('source', self::LEFTOVER)->pluck('lead_id');
+        $cap = self::leftoverCap($day);
+        if ($carried->count() <= $cap) {
+            return 0;
+        }
+
+        // Oldest first: the first day each was on her lists.
+        $extra = $carried->chunk(1000)->flatMap(fn (Collection $ids) => ExclusiveListLead::where('user_id', $cra->id)->whereIn('lead_id', $ids->all())
+            ->groupBy('lead_id')->selectRaw('lead_id, min(list_date) as first_day')->get())
+            ->sortBy(fn ($row) => [(string) $row->first_day, (int) $row->lead_id])
+            ->slice($cap)->pluck('lead_id');
+
+        $leads = $extra->chunk(1000)->flatMap(fn (Collection $ids) => Lead::whereIn('id', $ids->all())->where('assigned_to', $cra->id)->untouched()
+            ->whereNotIn('id', $this->taggedIn($cra))->whereNotIn('id', $this->pageLeadsOf($cra))
+            ->get(['id', 'assigned_to', 'phone_number', 'product_name', 'listed_on', 'est_out_of_stock_date', 'lead_type']));
+        if ($leads->isEmpty()) {
+            return 0;
+        }
+
+        $classify = $this->classifier($cra, $day, $leads);
+        $moves = $leads->map(fn (Lead $lead) => ['lead' => $lead, 'classified' => $classify($lead)])
+            ->reject(fn (array $move) => in_array($move['classified']['source'], [self::HIGH_VALUE, self::HANDLED], true))
+            ->map(fn (array $move) => ['lead' => $move['lead'], 'to' => $move['classified']['owner'] !== $cra->id ? $move['classified']['owner'] : null])
+            ->values();
+        $now = now();
+
+        DB::transaction(function () use ($cra, $day, $moves, $now) {
+            $this->release($cra, $day, $moves);
+            foreach ($moves->chunk(500) as $chunk) {
+                $ids = $chunk->map(fn (array $move) => $move['lead']->id)->values()->all();
+                ExclusiveReservedLead::where('user_id', $cra->id)->whereIn('lead_id', $ids)->delete();
+                ExclusiveRemovedLead::insertOrIgnore(array_map(fn (int $id) => [
+                    'user_id' => $cra->id, 'lead_id' => $id, 'removed_by' => null, 'via' => ExclusiveRemovedLead::VIA_CAP, 'created_at' => $now, 'updated_at' => $now,
+                ], $ids));
+            }
+        });
+
+        return $moves->count();
+    }
+
+    /**
+     * The leads taken off the CRA for good, and those let go past the leftover share in $day's month (capLeftovers).
+     *
+     * @return Builder<ExclusiveRemovedLead>
+     */
+    private function removedFrom(User $cra, CarbonImmutable $day): Builder
+    {
+        $monthStart = CarbonImmutable::parse(WorkingDate::realDayFor($day)->startOfMonth()->toDateString(), config('segmentation.timezone'));
+
+        return ExclusiveRemovedLead::where('user_id', $cra->id)
+            ->where(fn (Builder $q) => $q->where('via', '!=', ExclusiveRemovedLead::VIA_CAP)->orWhere('created_at', '>=', $monthStart->utc()))
+            ->select('lead_id');
     }
 
     /**
@@ -369,7 +487,7 @@ class ExclusiveLeads
         $pool = Lead::withoutPosSales()->whereNull('assigned_to')->unprocessed()->whereDate('listed_on', '<=', $day)
             ->whereNotIn('id', ExclusiveReservedLead::select('lead_id'))
             ->whereNotIn('id', ExclusivePageLead::select('lead_id'))
-            ->whereNotIn('id', ExclusiveRemovedLead::where('user_id', $cra->id)->select('lead_id'))
+            ->whereNotIn('id', $this->removedFrom($cra, $day))
             ->orderBy('delivered_date')->orderBy('id');
         $found = [];
 
@@ -477,7 +595,7 @@ class ExclusiveLeads
         $waiting = Lead::withoutPosSales()->whereDate('listed_on', '<=', $day)
             ->whereNotIn('id', ExclusiveReservedLead::where('user_id', '!=', $cra->id)->select('lead_id'))
             ->whereNotIn('id', ExclusivePageLead::select('lead_id'))
-            ->whereNotIn('id', ExclusiveRemovedLead::where('user_id', $cra->id)->select('lead_id'))
+            ->whereNotIn('id', $this->removedFrom($cra, $day))
             ->where(fn (Builder $q) => $q->where(fn (Builder $q) => $q->whereNull('assigned_to')->unprocessed()
                 ->where(fn (Builder $q) => $q->whereIn('id', $held)->orWhereDate('listed_on', $day)))
                 ->orWhere(fn (Builder $q) => $q->whereDate('listed_on', '<', $day)->where('assigned_to', $cra->id)->untouched()))
@@ -560,7 +678,7 @@ class ExclusiveLeads
         $phoneOf = fn (Lead $lead) => LeadGenerator::normalizePhone((string) $lead->phone_number);
         $query = Lead::whereIn('id', ExclusivePageLead::where('user_id', $cra->id)->select('lead_id'))
             ->whereNull('assigned_to')->unprocessed()->whereDate('listed_on', '<=', $day)
-            ->whereNotIn('id', ExclusiveRemovedLead::where('user_id', $cra->id)->select('lead_id'))
+            ->whereNotIn('id', $this->removedFrom($cra, $day))
             ->orderByDesc('delivered_date')->orderBy('id');
         $found = collect();
 
@@ -1417,6 +1535,7 @@ class ExclusiveLeads
         $target = $monthLimits['month_target'];
         $seen = 0;
         $held = 0;
+        $newLeft = null;
         $leadToday = Lead::today();
 
         for ($day = $start; $day->lessThanOrEqualTo($end); $day = $day->addDay()) {
@@ -1439,10 +1558,21 @@ class ExclusiveLeads
             $counted = $all - $pos;
             $new = $counted - ($mix[self::LEFTOVER] ?? 0);
             $seen += $isShown ? ($firstSeenByDay[$leadDate] ?? 0) : 0;
-            // Past days are what was listed; from today, up to the quota until the month's target is reached.
+            // Past days are what was listed; from today, up to the quota until the month's target is reached. A month that
+            // splits its target (leftover_split_from) keeps the day's list at the quota, leftovers filling what the day's
+            // even share of new leads leaves; only days ahead add new leads to the plan.
             if (! $leadDay->lessThan($leadToday) && ! $day->lessThan($firstDay)) {
-                $quota = max(0, min($quota, $target - $seen - $held));
-                $held += $quota;
+                if (self::splitsLeftovers($leadDay)) {
+                    $newLeft ??= max(0, $leadDay->isSameDay($leadToday) ? $this->monthRemaining($cra, $leadDay) : $target - $seen);
+                    if ($leadDay->greaterThan($leadToday)) {
+                        $share = min($quota, $this->dayShare($newLeft, $leadDay));
+                        $newLeft -= $share;
+                        $held += $share;
+                    }
+                } else {
+                    $quota = max(0, min($quota, $target - $seen - $held));
+                    $held += $quota;
+                }
             }
             $worked = $isShown ? ($workedByDay[$leadDate] ?? 0) : 0;
             $isBeforeTransfer = $day->lessThan($firstDay);
@@ -1472,8 +1602,13 @@ class ExclusiveLeads
                 'is_before_transfer' => $isBeforeTransfer,
                 'listed' => $counted,
                 'new' => $new,
-                // The calendar's leads: new leads, or the whole list before flat_month_from, when carried-over leads filled the day's quota.
-                'day_leads' => $leadDay->lessThan(self::flatMonthFrom()) ? $counted : $new,
+                // The calendar's leads: the whole list before flat_month_from, when carried-over leads filled the day's quota; then
+                // new leads, with leftovers filling up to the quota (not on her day off).
+                'day_leads' => match (true) {
+                    $leadDay->lessThan(self::flatMonthFrom()) => $counted,
+                    $isDayOff => $new,
+                    default => $new + min($counted - $new, max(0, $quota - $new)),
+                },
                 'worked' => $worked,
                 'left' => $counted - $worked,
                 'pos' => $pos,
