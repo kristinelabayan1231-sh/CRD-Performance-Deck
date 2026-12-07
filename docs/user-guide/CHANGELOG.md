@@ -7,6 +7,7 @@ never needs to re-read the whole PDF. Newest first.
 
 <!-- Add one line per user-facing change: `- YYYY-MM-DD · <Module> · <what changed> · shots: <screenshot names>` -->
 
+- 2026-12-07 · SMS Reminders · The queue never holds more than the day's limit left (250–300 per phone): Send now, automatic sending and the AI queue today's texts first, follow-ups before list texts, then the last 2 days' carried over; older ones stay on the list to send by hand · shots: none
 - 2026-12-07 · Orders Confirmed · Lists orders made on the website (Create order), and orders made in Pancake only for customers who said yes (reply or AI) and were marked reordered on the website; other orders made straight in Pancake are left out. A "Made on the website" tile and Website / Pancake filters tell them apart. An order is the texting CRA's when it carries her exclusive tag or the customer's lead is hers, whoever processed it; the Texted (no YES) tile and filter are gone · shots: none
 - 2026-12-07 · Exclusive Lead Tracker · Supervisors stay on the CRA they picked when a link or filter doesn't carry it, so texting tabs no longer jump to the Segmentation Tracker · shots: none
 - 2026-12-07 · SMS Reminders · A waiting follow-up (or text with no lead of its own) moves to the CRA whose lead the customer is now, so it's texted from the right CRA's phone · shots: none

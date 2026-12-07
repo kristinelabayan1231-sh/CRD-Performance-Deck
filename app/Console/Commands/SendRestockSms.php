@@ -48,16 +48,15 @@ class SendRestockSms extends Command
         // Replies that came in before her shift are answered first once it starts (a few a minute).
         $this->answerWaitingReplies($agent, $aiCras->all());
 
-        if ($autoCras->isNotEmpty()) {
-            RestockReminder::toSendOn(WorkingDate::realToday())->where('status', RestockReminder::PENDING)->whereIn('user_id', $autoCras)
-                ->update(['status' => RestockReminder::QUEUED, 'queued_at' => now()]);
+        // Never more queued than the day's limit left (RestockReminders::queueFor): today's texts first, follow-ups before
+        // list texts, then the last few days' carried over; older ones wait for the CRA to send by hand.
+        foreach (User::whereIn('id', $autoCras)->get() as $cra) {
+            $reminders->queueFor($cra, SmsSettings::dailyLimitFor($cra));
         }
 
-        // The AI agent queues only the last few days' texts: older ones carried over wait for the CRA to send by hand.
-        if ($aiCras->isNotEmpty()) {
-            RestockReminder::toSendOn(WorkingDate::realToday())->where('status', RestockReminder::PENDING)->whereIn('user_id', $aiCras)
-                ->whereDate('remind_on', '>=', self::aiOldestDay())
-                ->update(['status' => RestockReminder::QUEUED, 'queued_at' => now()]);
+        // The AI agent queues within its own daily cap and carry window.
+        foreach (User::whereIn('id', $aiCras)->get() as $cra) {
+            $reminders->queueFor($cra, min(SmsSettings::dailyLimitFor($cra), (int) config('sms_ai.daily_follow_ups')));
         }
 
         // Handed to the phone but never confirmed as sent: the macro isn't set up to confirm, or the SMS failed on the phone.
@@ -91,7 +90,7 @@ class SendRestockSms extends Command
 
                 $kind = $this->nextKind($cra, $window, $now, $ready()->distinct()->pluck('kind')->all());
 
-                // Earlier days' texts carried over go first.
+                // Today's texts and follow-ups were queued first (RestockReminders::queueFor).
                 $reminder = $kind === null ? null : $ready()->where('kind', $kind)->orderBy('remind_on')->orderBy('queued_at')->orderBy('id')->first();
             }
 
