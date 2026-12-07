@@ -14,21 +14,26 @@ use Illuminate\Support\Facades\Cache;
 /**
  * Actual Income: the month's real income statement, as in the CRD sheet: the overall CRD card and a card per CRA.
  *
- * CRA card: Target Number of Leads, Number of Orders, Gross / Cancelled / Fulfilled Sales, Returns/Returning,
- * Delivered Sales and Product Cost are typed in. Unfulfilled Sales = Gross − Cancelled − Fulfilled − Returns − Delivered.
- * Conversion Rate = Orders ÷ Target Leads; AOV = Gross Sales ÷ Orders. Tax Allocation, Advertising Cost, Ads VAT,
- * Packaging Costs and Communication Allowance to HMO Expense = the CRD card's ÷ number of CRAs; Product Research = the
- * CRD card's ÷ 3. Shipping Fee = Orders × ₱75, COD Fee = Delivered × 2%, Fulfillment Fee = Orders × ₱25. Salaries, 13th
- * Month Allowance, SIL and Government Benefits = the CRA's 1M Monthly MNI figures for the month (as the Daily I.S.).
+ * The lines follow the CRD sheet's Actual Income. Breakdown lines (PARENTS) show under their line, their % of it.
  *
- * CRD card: Tax Allocation, Advertising Cost, Ads VAT, Product Research, Packaging Costs and Communication Allowance to
- * HMO Expense are typed in; every other line adds up the CRA cards (rates worked out from the totals).
+ * CRA card: Number of Leads, Number of Orders, Gross / Cancelled / Transferred / Fulfilled Sales, Returned / Refunded
+ * Shipments, Delivered Sales, Collected / Uncollected / Frozen Remittances, Standard Cost Per Message, VAT on COD Fee and
+ * Product Cost are typed in. Unfulfilled Sales = Cancelled + Transferred; Returned Sales = Returned + Refunded Shipments.
+ * Conversion Rate = Orders ÷ Leads; AOV = Gross Sales ÷ Orders; ROAS = Gross Sales ÷ Advertising Cost; Actual Cost Per
+ * Message = Advertising Cost ÷ Leads. Tax Allocation, Advertising Cost, Ads VAT, AI Expense, Product Samples and
+ * Communication Allowance to HMO Expense = the CRD card's ÷ number of CRAs; Product Research = the CRD card's ÷ 3.
+ * Shipping Fee = Orders × ₱75, COD Fee = Delivered × 2%, Fulfillment Fee = Orders × ₱25. Salaries, 13th Month Allowance,
+ * SIL and Government Benefits = the CRA's 1M Monthly MNI figures for the month (as the Daily I.S.).
  *
- * Gross Profit = Delivered − Tax Allocation − Product Cost. Total Selling Costs = Advertising Cost to Packaging Costs.
- * Total Operating Costs = Salaries to HMO Expense. NET INCOME = Gross Profit − Total Selling Costs − Total Operating Costs.
+ * CRD card: Standard Cost Per Message, Tax Allocation, Advertising Cost, Ads VAT, AI Expense, Product Samples, Product
+ * Research and Communication Allowance to HMO Expense are typed in; every other line adds up the CRA cards.
+ *
+ * Gross Profit = Delivered − Tax Allocation − Product Cost. Total Selling Costs = Advertising Cost to Product Research.
+ * Income Before OPEX = Gross Profit − Total Selling Costs. Total Operating Costs = Salaries to HMO Expense.
+ * NET INCOME = Income Before OPEX − Total Operating Costs.
  *
  * From config actual_income.filled_from (September 2026) a CRA card's Number of Orders, Gross / Cancelled / Fulfilled
- * Sales, Returns/Returning, Delivered Sales and Product Cost come from the CRA's orders (DailyIncomeStatement::orderFigures,
+ * Sales, Returned Shipments, Delivered Sales and Product Cost come from the CRA's orders (DailyIncomeStatement::orderFigures,
  * by each order's status now); an amount typed on one of those lines takes its place.
  *
  * Staff cards (config actual_income.staff, e.g. the Junior AI Engineer): a CRD - MC row's own card from the month they were
@@ -37,7 +42,8 @@ use Illuminate\Support\Facades\Cache;
  * salary isn't counted twice. The CRD card adds up the CRA and staff cards.
  *
  * A month taken from the CRD Sales Report sheet (actual_income_statements: January to August 2026) shows the sheet's cards
- * as they are, every line, nothing worked out. A supervisor can type over its lines in edit mode (editSheetLine). Its cards are the CRAs on the sheet, inactive
+ * as they are, every line; only the lines no total uses (Unfulfilled and Returned Sales, ROAS, Actual Cost Per Message) and
+ * Income Before OPEX are worked out from them. A supervisor can type over its lines in edit mode (editSheetLine). Its cards are the CRAs on the sheet, inactive
  * ones included; lines only the sheet had (SHEET_ONLY_LINES) show when a card has an amount on them.
  */
 class ActualIncome
@@ -57,34 +63,46 @@ class ActualIncome
      * mni (Monthly MNI) or formula.
      */
     public const LINES = [
-        ['Target Number of Leads in one month', 'target_leads', 'count', 'sum', 'input'],
-        ['Number of Orders', 'orders', 'count', 'sum', 'input'],
+        ['ROAS', 'roas', 'ratio', 'formula', 'formula'],
+        ['Standard Cost Per Message', 'standard_cost_per_message', 'ratio', 'input', 'input'],
+        ['Actual Cost Per Message', 'actual_cost_per_message', 'ratio', 'formula', 'formula'],
+        ['Number of Leads', 'target_leads', 'count', 'sum', 'input'],
         ['Conversion Rate', 'conversion', 'percent', 'formula', 'formula'],
+        ['Number of Orders', 'orders', 'count', 'sum', 'input'],
         ['Average Order Value', 'aov', 'money', 'formula', 'formula'],
         ['Gross Sales', 'gross', 'money', 'sum', 'input'],
-        ['Cancelled Sales', 'cancelled', 'money', 'sum', 'input'],
         ['Unfulfilled Sales', 'unfulfilled', 'money', 'formula', 'formula'],
+        ['Cancelled Sales', 'cancelled', 'money', 'sum', 'input'],
+        ['Transferred Sales', 'transferred', 'money', 'sum', 'input'],
         ['Fulfilled Sales', 'fulfilled', 'money', 'sum', 'input'],
-        ['Returns/Returning', 'returns', 'money', 'sum', 'input'],
+        ['Returned Sales', 'returned_sales', 'money', 'formula', 'formula'],
+        ['Returned Shipments', 'returns', 'money', 'sum', 'input'],
+        ['Refunded Shipments', 'refunded', 'money', 'sum', 'input'],
         ['Delivered Sales', 'delivered', 'money', 'sum', 'input'],
+        ['Collected Remittances', 'collected_remittances', 'money', 'sum', 'input'],
+        ['Uncollected Remittances', 'uncollected_remittances', 'money', 'sum', 'input'],
+        ['Frozen Remittances', 'frozen_remittances', 'money', 'sum', 'input'],
         ['Tax Allocation', 'tax', 'money', 'input', 'share'],
         ['Product Cost', 'product_cost', 'money', 'sum', 'input'],
         ['Gross Profit', 'gross_profit', 'total', 'formula', 'formula'],
         ['Selling And Marketing', null, 'section', null, null],
         ['Advertising Cost', 'advertising', 'money', 'input', 'share'],
         ['Ads VAT', 'ads_vat', 'money', 'input', 'share'],
+        ['AI Expense', 'ai_expense', 'money', 'input', 'share'],
         ['Shipping Fee', 'shipping', 'money', 'sum', 'formula'],
         ['COD Fee', 'cod', 'money', 'sum', 'formula'],
+        ['VAT on COD Fee', 'vat_on_cod', 'money', 'sum', 'input'],
         ['Fulfillment Fee', 'fulfillment', 'money', 'sum', 'formula'],
+        ['Product Samples', 'product_samples', 'money', 'input', 'share'],
         ['Product Research', 'product_research', 'money', 'input', 'research'],
-        ['Packaging Costs', 'packaging', 'money', 'input', 'share'],
         ['Total Selling Costs', 'selling', 'total', 'formula', 'formula'],
+        ['Income Before OPEX', 'income_before_opex', 'subtotal', 'formula', 'formula'],
         ['Operating Costs', null, 'section', null, null],
         ['Salaries', 'salaries', 'money', 'sum', 'mni'],
+        ['Communication Allowance', 'communication', 'money', 'input', 'share'],
         ['13th Month Allowance', 'thirteenth_month', 'money', 'sum', 'mni'],
         ['SIL', 'sil', 'money', 'sum', 'mni'],
         ['Government Benefits', 'gov_benefits', 'money', 'sum', 'mni'],
-        ['Communication Allowance', 'communication', 'money', 'input', 'share'],
         ['Miscellaneous expenses', 'misc', 'money', 'input', 'share'],
         ['Magic Fund', 'magic_fund', 'money', 'input', 'share'],
         ['Company Assets', 'company_assets', 'money', 'input', 'share'],
@@ -105,11 +123,19 @@ class ActualIncome
         ['NET INCOME', 'net_income', 'net', 'formula', 'formula'],
     ];
 
+    /** Breakdown lines, shown indented under their line: key => that line's key (their % is of it, not of Gross Sales). */
+    public const PARENTS = [
+        'cancelled' => 'unfulfilled', 'transferred' => 'unfulfilled',
+        'returns' => 'returned_sales', 'refunded' => 'returned_sales',
+        'collected_remittances' => 'delivered', 'uncollected_remittances' => 'delivered', 'frozen_remittances' => 'delivered',
+    ];
+
+    /** Lines worked out on every card, sheet months too (never typed). */
+    private const WORKED_OUT = ['aov', 'unfulfilled', 'returned_sales', 'roas', 'actual_cost_per_message'];
+
     /** Lines only some of the sheet's months have, each shown after a line of LINES: that line's key => [label, key]. */
     public const SHEET_ONLY_LINES = [
-        'ads_vat' => ['AI Expense', 'ai_expense'],
-        'cod' => ['VAT on COD Fee', 'vat_on_cod'],
-        'fulfillment' => ['Product Samples', 'product_samples'],
+        'product_research' => ['Packaging Costs', 'packaging'],
         'managers_allowance' => ['Training Allowance', 'training_allowance'],
         'electricity' => ['Other Company Car Expenses', 'other_car_expenses'],
     ];
@@ -117,8 +143,8 @@ class ActualIncome
     /** A CRA card's lines filled from their orders (from config actual_income.filled_from) unless typed. */
     public const FILLED = ['orders', 'gross', 'cancelled', 'fulfilled', 'returns', 'delivered', 'product_cost'];
 
-    /** Selling costs, Advertising Cost to Packaging Costs. */
-    private const SELLING = ['advertising', 'ads_vat', 'shipping', 'cod', 'fulfillment', 'product_research', 'packaging'];
+    /** Selling costs, Advertising Cost to Product Research. */
+    private const SELLING = ['advertising', 'ads_vat', 'ai_expense', 'shipping', 'cod', 'vat_on_cod', 'fulfillment', 'product_samples', 'product_research'];
 
     public function __construct(private MonthlyMni $mni, private DailyIncomeStatement $dailyIs) {}
 
@@ -178,14 +204,14 @@ class ActualIncome
     public static function sheetInputs(): array
     {
         $keys = collect(self::LINES)
-            ->filter(fn (array $line) => in_array($line[2], ['count', 'money'], true) && ! in_array($line[1], ['aov', 'unfulfilled'], true))
+            ->filter(fn (array $line) => in_array($line[2], ['count', 'money', 'ratio'], true) && ! in_array($line[1], self::WORKED_OUT, true))
             ->pluck(1);
 
         return [...$keys, ...array_column(self::SHEET_ONLY_LINES, 1)];
     }
 
     /**
-     * A sheet card with one line typed over: the lines worked out from it (Unfulfilled Sales, Gross Profit, the totals,
+     * A sheet card with one line typed over: the lines worked out from it (Gross Profit, the totals,
      * NET INCOME, Conversion Rate, AOV) move with it, so the rest of the sheet's figures stay as they were.
      *
      * @param  array<string, float|int|null>  $figures
@@ -199,20 +225,14 @@ class ActualIncome
             $figures[$total] = (float) ($figures[$total] ?? 0) + $by;
         };
 
-        $unfulfilled = match ($key) {
-            'gross' => $change,
-            'cancelled', 'fulfilled', 'returns', 'delivered' => -$change,
-            default => 0.0,
-        };
         $grossProfit = match ($key) {
             'delivered' => $change,
             'tax', 'product_cost' => -$change,
             default => 0.0,
         };
-        $selling = in_array($key, [...self::SELLING, 'ai_expense', 'vat_on_cod', 'product_samples'], true) ? $change : 0.0;
+        $selling = in_array($key, [...self::SELLING, 'packaging'], true) ? $change : 0.0;
         $operating = in_array($key, [...self::operatingKeys(), 'training_allowance', 'other_car_expenses'], true) ? $change : 0.0;
 
-        $move('unfulfilled', $unfulfilled);
         $move('gross_profit', $grossProfit);
         $move('selling', $selling);
         $move('operating', $operating);
@@ -336,7 +356,7 @@ class ActualIncome
                     : (float) ($figures[$key] ?? 0);
             }
 
-            return $values;
+            return [...self::breakdowns($values), 'income_before_opex' => $values['gross_profit'] - $values['selling']];
         };
 
         $shown = User::whereIn('id', $sheet->pluck('user_id')->filter())->inCraOrder()->get();
@@ -426,11 +446,29 @@ class ActualIncome
     {
         $card['conversion'] = $card['target_leads'] > 0 ? $card['orders'] / $card['target_leads'] : null;
         $card['aov'] = $card['orders'] > 0 ? $card['gross'] / $card['orders'] : null;
-        $card['unfulfilled'] = $card['gross'] - $card['cancelled'] - $card['fulfilled'] - $card['returns'] - $card['delivered'];
+        $card = self::breakdowns($card);
         $card['gross_profit'] = $card['delivered'] - $card['tax'] - $card['product_cost'];
         $card['selling'] = array_sum(array_map(fn (string $key) => $card[$key], self::SELLING));
+        $card['income_before_opex'] = $card['gross_profit'] - $card['selling'];
         $card['operating'] = array_sum(array_map(fn (string $key) => $card[$key], self::operatingKeys()));
-        $card['net_income'] = $card['gross_profit'] - $card['selling'] - $card['operating'];
+        $card['net_income'] = $card['income_before_opex'] - $card['operating'];
+
+        return $card;
+    }
+
+    /**
+     * The lines a card shows but no total uses: Unfulfilled Sales = Cancelled + Transferred, Returned Sales = Returned +
+     * Refunded Shipments, ROAS = Gross Sales ÷ Advertising Cost, Actual Cost Per Message = Advertising Cost ÷ Leads.
+     *
+     * @param  array<string, float|null>  $card
+     * @return array<string, float|null>
+     */
+    private static function breakdowns(array $card): array
+    {
+        $card['unfulfilled'] = $card['cancelled'] + $card['transferred'];
+        $card['returned_sales'] = $card['returns'] + $card['refunded'];
+        $card['roas'] = $card['advertising'] > 0 ? $card['gross'] / $card['advertising'] : null;
+        $card['actual_cost_per_message'] = $card['target_leads'] > 0 ? $card['advertising'] / $card['target_leads'] : null;
 
         return $card;
     }
