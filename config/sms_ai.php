@@ -22,6 +22,9 @@ return [
     'per_30_minutes' => 12,
     'daily_follow_ups' => 120,
 
+    // Days back the agent still sends a carried-over text (today's first); older ones wait for the CRA to send by hand.
+    'carry_days' => 2,
+
     // A shift when the CRA has none set.
     'default_shift' => ['06:00', '15:00'],
 

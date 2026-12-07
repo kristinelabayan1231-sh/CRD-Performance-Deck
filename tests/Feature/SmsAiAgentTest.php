@@ -350,6 +350,30 @@ class SmsAiAgentTest extends TestCase
         $this->assertNotNull($second->fresh()->handed_at);
     }
 
+    public function test_the_ai_sends_todays_follow_ups_first_and_leaves_old_carried_over_texts_to_the_cra(): void
+    {
+        $old = $this->text('09170000001', RestockReminder::PENDING, '2026-11-10');
+        $yesterday = $this->text('09170000002', RestockReminder::PENDING, '2026-11-19');
+        $followUp = $this->text('09170000003', RestockReminder::PENDING, '2026-11-20');
+        $followUp->update(['kind' => RestockReminder::FOLLOW_UP, 'follow_up_number' => 1]);
+
+        $this->artisan('reminders:send');
+
+        $this->assertNotNull($followUp->fresh()->handed_at);
+        $this->assertNull($yesterday->fresh()->handed_at);
+        $this->assertSame(RestockReminder::QUEUED, $yesterday->fresh()->status);
+        $this->assertSame(RestockReminder::PENDING, $old->fresh()->status);
+
+        $this->travel(10)->minutes();
+        $this->artisan('reminders:send');
+        $this->travel(10)->minutes();
+        $this->artisan('reminders:send');
+
+        $this->assertNotNull($yesterday->fresh()->handed_at);
+        $this->assertNull($old->fresh()->handed_at);
+        $this->assertSame(RestockReminder::PENDING, $old->fresh()->status);
+    }
+
     public function test_the_answer_format_sent_to_claude_follows_the_structured_output_rules(): void
     {
         $this->text('09170000001');
