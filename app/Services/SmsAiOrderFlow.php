@@ -41,6 +41,11 @@ class SmsAiOrderFlow
             return $this->optOut($state, $category, $ctx);
         }
 
+        // They asked for a call: "To Call", to the CRA whatever was going on.
+        if ($category === 'wants_call') {
+            return $this->handOver($state, 'To Call', $ctx);
+        }
+
         return match ($state['stage']) {
             SmsAiFlow::OFFERED, SmsAiFlow::ASKED_SAME => $this->choosing($state, $decision, $ctx),
             SmsAiFlow::CONFIRMING => $this->confirming($state, $decision, $ctx),

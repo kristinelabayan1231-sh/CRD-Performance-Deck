@@ -7,6 +7,7 @@ never needs to re-read the whole PDF. Newest first.
 
 <!-- Add one line per user-facing change: `- YYYY-MM-DD · <Module> · <what changed> · shots: <screenshot names>` -->
 
+- 2026-12-07 · SMS Reminders (AI agent) · A customer asking to be called is sorted "To Call" and handed to the CRA · shots: none
 - 2026-12-07 · SMS Reminders (AI agent) · The AI answers only replies that come in after it's switched on, and never answers in a chat a CRA touched (typed a text or marked a reply handled); a hand-over with no order going says only "para masagot ito" · shots: none
 - 2026-12-07 · SMS Reminders (AI agent) · A reply the AI can't read goes straight to the CRA with the hand-over text; it no longer asks "pakiulit" first · shots: none
 - 2026-12-07 · SMS Reminders (AI agent) · The AI sends today's texts first (follow-ups before list texts), then the last 2 days' carried over; older texts stay for the CRA to send by hand · shots: none

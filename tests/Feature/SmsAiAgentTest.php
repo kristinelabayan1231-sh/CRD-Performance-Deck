@@ -16,6 +16,7 @@ use App\Models\SmsPromo;
 use App\Models\SmsReply;
 use App\Models\User;
 use App\Services\PancakeOrderCreator;
+use App\Services\SmsAiAgent;
 use App\Services\SmsAiBrain;
 use App\Support\SmsAiSettings;
 use App\Support\SmsSettings;
@@ -252,6 +253,20 @@ class SmsAiAgentTest extends TestCase
 
         $this->assertSame(['Sige po Maria, may tatawag po sa inyo na personal order assistant para masagot ito. Salamat po!'], $this->textsSent());
         $this->assertSame([SmsAiFlow::HANDED_OVER, 'Unclear'], [$this->flow()->stage, $this->flow()->note]);
+        $this->assertTrue(SmsAiTakeover::has('9170000001'));
+    }
+
+    public function test_a_customer_asking_for_a_call_is_labelled_to_call_and_handed_to_the_cra(): void
+    {
+        $this->text('09170000001');
+        $this->brain->says('wants_call', ['summary' => 'Asks for a call']);
+
+        $this->reply('09170000001', 'Call po kayo pls');
+
+        $this->assertSame(['Sige po Maria, may tatawag po sa inyo na personal order assistant para masagot ito. Salamat po!'], $this->textsSent());
+        $this->assertSame('wants_call', SmsReply::sole()->ai_category);
+        $this->assertSame('To Call', SmsAiAgent::labels()['wants_call']);
+        $this->assertSame([SmsAiFlow::HANDED_OVER, 'To Call'], [$this->flow()->stage, $this->flow()->note]);
         $this->assertTrue(SmsAiTakeover::has('9170000001'));
     }
 

@@ -45,6 +45,7 @@ class SmsAiAgent
         'opt_out' => ['Opted out', 'opt_out'],
         'wrong_number' => ['Wrong number', 'opt_out'],
         'unclear' => ['Unclear', 'unclear'],
+        'wants_call' => ['To Call', null],
         'needs_cra' => ['Needs CRA', null],
     ];
 
@@ -371,6 +372,7 @@ class SmsAiAgent
         - has_stock: they still have some left (follow_up_on if they say when).
         - already_ordered: they say they already ordered or received it.
         - opt_out: they ask to stop the texts. wrong_number: the number isn't the customer's.
+        - wants_call: they ask to be called ("call po kayo", "tawagan nyo po ako", "pa-call po").
         - needs_cra: any question (how to take it, ingredients, delivery, health, side effects), prices or discounts not
           in the promos sent, complaints, refunds, missing or wrong deliveries, anything else a person must answer.
         - unclear: you can't tell what they mean.
