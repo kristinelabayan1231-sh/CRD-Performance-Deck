@@ -54,6 +54,5 @@ return [
         'already_ordered' => 'Salamat po {first_name}! - {cra_name}',
         'opt_out' => 'Sige po, hindi na po namin kayo ite-text. Salamat po!',
         'wrong_number' => 'Pasensya na po sa abala, hindi na po namin ite-text ang number na ito.',
-        'unclear' => 'Pasensya na po {first_name}, pwede po pakiulit kung ano ang gusto ninyo? - {cra_name}',
     ],
 ];

@@ -24,7 +24,7 @@ class SmsAiSettings
         'ready_to_order' => "Ready to order: send her promos in effect, take the pick, send the order confirmation, then Ready to order for the CRA's call",
         'later' => "No / later / still has stock: ask why if they didn't say, save the reason, follow up in 7 days or on their date",
         'opt_out' => 'Opt out / wrong number: confirm once, stop for good',
-        'unclear' => 'Unclear: ask once what they mean, then the CRA',
+        'unclear' => 'Unclear: straight to the CRA (the hand-over text)',
     ];
 
     private const TRACKER_KEY = 'sms_ai.tracker.';

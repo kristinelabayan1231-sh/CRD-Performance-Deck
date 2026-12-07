@@ -243,6 +243,18 @@ class SmsAiAgentTest extends TestCase
         $this->assertTrue(SmsAiTakeover::has('9170000001'));
     }
 
+    public function test_an_unclear_reply_goes_straight_to_the_cra_without_asking_again(): void
+    {
+        $this->text('09170000001');
+        $this->brain->says('unclear', []);
+
+        $this->reply('09170000001', 'hmm sige');
+
+        $this->assertSame(['Sige po Maria, may tatawag po sa inyo na personal order assistant para masagot ito at ma-process ang order ninyo. Salamat po!'], $this->textsSent());
+        $this->assertSame([SmsAiFlow::HANDED_OVER, 'Unclear'], [$this->flow()->stage, $this->flow()->note]);
+        $this->assertTrue(SmsAiTakeover::has('9170000001'));
+    }
+
     public function test_a_kind_of_reply_switched_off_waits_for_the_cra_unanswered(): void
     {
         SmsAiSettings::setAuto(['ready_to_order', 'opt_out', 'unclear']);
