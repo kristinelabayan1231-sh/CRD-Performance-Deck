@@ -36,13 +36,15 @@
         <h4 style="margin: 0; font-size: 12px; font-weight: 700; letter-spacing: .02em; text-transform: uppercase; color: var(--pb-muted)">{{ $monthName($months[$cur]) }} vs {{ $base === null ? '—' : $months[$base]['label'] }}</h4>
         <span style="font-size: 11px; color: var(--pb-muted)">{{ $hint }}</span>
     </div>
+    {{-- Labels wrap so the Change column stays inside the card; the wrapper scrolls rather than spill into the next card. --}}
+    <div style="overflow-x: auto; max-width: 100%">
     <table style="width: 100%; border-collapse: collapse; font-size: 13px">
         <thead>
             <tr style="font-size: 11px; text-align: right; color: var(--pb-muted)">
                 <th scope="col" style="text-align: left; font-weight: 600; padding: 4px 0">Figure</th>
-                <th scope="col" style="font-weight: 700; padding: 4px 6px; color: var(--pb-text); white-space: nowrap">{{ $monthName($months[$cur]) }}</th>
-                <th scope="col" style="font-weight: 600; padding: 4px 6px">{{ $base === null ? '—' : $months[$base]['label'] }}</th>
-                <th scope="col" style="font-weight: 600; padding: 4px 0 4px 6px">Change</th>
+                <th scope="col" style="font-weight: 700; padding: 4px 4px; color: var(--pb-text); white-space: nowrap">{{ $monthName($months[$cur]) }}</th>
+                <th scope="col" style="font-weight: 600; padding: 4px 4px; white-space: nowrap">{{ $base === null ? '—' : $months[$base]['label'] }}</th>
+                <th scope="col" style="font-weight: 600; padding: 4px 0 4px 4px; white-space: nowrap">Change</th>
             </tr>
         </thead>
         <tbody>
@@ -53,12 +55,13 @@
                     $isPart = $compareRow[5] ?? false;
                 @endphp
                 <tr style="text-align: right; {{ $isPart ? 'font-size: 12px; color: var(--pb-soft)' : 'border-top: 1px solid var(--pb-row)' }}">
-                    <th scope="row" style="text-align: left; font-weight: {{ $isPart ? 500 : 600 }}; padding: {{ $isPart ? '2px 0 2px 12px' : '6px 0' }}; white-space: nowrap">{{ $isPart ? '· ' : '' }}{{ $label }}@if ($about)<span style="{{ $isPart ? 'margin-left: 4px' : 'display: block' }}; font-size: 10px; font-weight: 500; color: var(--pb-muted)">{{ $about }}</span>@endif</th>
-                    <td style="padding: {{ $isPart ? '2px 6px' : '6px' }}; font-weight: {{ $isPart ? 600 : 700 }}; white-space: nowrap; {{ $label === 'NI' && $now['ni'] !== null ? 'color: '.($now['ni'] < 0 ? $lost : $added) : '' }}">{{ $nowText }}</td>
-                    <td style="padding: {{ $isPart ? '2px 6px' : '6px' }}; white-space: nowrap; color: var(--pb-soft)">{{ $wasText }}</td>
-                    <td style="padding: {{ $isPart ? '2px 0 2px 6px' : '6px 0 6px 6px' }}">@if ($change)<span style="{{ $change['style'] }}">{{ $change['text'] }}</span>@elseif (! $isPart)<span style="font-size: 12px; color: var(--pb-muted)">—</span>@endif</td>
+                    <th scope="row" style="text-align: left; font-weight: {{ $isPart ? 500 : 600 }}; padding: {{ $isPart ? '2px 0 2px 12px' : '6px 0' }}; white-space: normal; min-width: 96px">{{ $isPart ? '· ' : '' }}{{ $label }}@if ($about)<span style="{{ $isPart ? 'margin-left: 4px' : 'display: block' }}; font-size: 10px; font-weight: 500; color: var(--pb-muted)">{{ $about }}</span>@endif</th>
+                    <td style="padding: {{ $isPart ? '2px 4px' : '6px 4px' }}; font-weight: {{ $isPart ? 600 : 700 }}; white-space: nowrap; {{ $label === 'NI' && $now['ni'] !== null ? 'color: '.($now['ni'] < 0 ? $lost : $added) : '' }}">{{ $nowText }}</td>
+                    <td style="padding: {{ $isPart ? '2px 4px' : '6px 4px' }}; white-space: nowrap; color: var(--pb-soft)">{{ $wasText }}</td>
+                    <td style="padding: {{ $isPart ? '2px 0 2px 4px' : '6px 0 6px 4px' }}; white-space: nowrap">@if ($change)<span style="{{ $change['style'] }}">{{ $change['text'] }}</span>@elseif (! $isPart)<span style="font-size: 12px; color: var(--pb-muted)">—</span>@endif</td>
                 </tr>
             @endforeach
         </tbody>
     </table>
+    </div>
 </div>
