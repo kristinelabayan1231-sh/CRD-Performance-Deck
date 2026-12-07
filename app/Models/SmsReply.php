@@ -34,8 +34,11 @@ class SmsReply extends Model
 
     public const WRONG_NUMBER = 'wrong_number';
 
-    /** Replies after which no automatic follow-up goes out. */
-    public const STOPS_FOLLOW_UPS = [self::ORDERED, self::NOT_INTERESTED];
+    /**
+     * Replies after which no automatic follow-up goes out. A YES puts them on Ready to order, where the CRA calls to
+     * confirm the order; a later "still has stock" or "later" reply brings follow-ups back (RestockReminders::stoppedSince).
+     */
+    public const STOPS_FOLLOW_UPS = [self::ORDERED, self::NOT_INTERESTED, self::YES];
 
     /** Kind => [label, badge classes]. */
     public const KINDS = [

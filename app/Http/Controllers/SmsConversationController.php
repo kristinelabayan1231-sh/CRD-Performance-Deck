@@ -15,6 +15,7 @@ use App\Services\PancakeOrderCreator;
 use App\Services\PhoneDialer;
 use App\Services\RestockReminders;
 use App\Services\SmsConversations;
+use App\Services\SmsReplyFollowUps;
 use App\Services\SmsSender;
 use App\Support\SmsAiSettings;
 use App\Support\SmsSettings;
@@ -174,7 +175,7 @@ class SmsConversationController extends Controller
      * pasensya na…", an iPhone "Loved" reaction). The reply becomes an open YES, so the customer shows in Ready to
      * order unless they already have a Pancake order since that day.
      */
-    public function ready(Request $request, string $phoneKey): RedirectResponse
+    public function ready(Request $request, string $phoneKey, SmsReplyFollowUps $followUps): RedirectResponse
     {
         $latest = $this->latestFor($request->user(), $phoneKey);
         $reply = SmsReply::where('phone_key', $phoneKey)->whereNotNull('restock_reminder_id')->latest('received_at')->latest('id')->first();
@@ -182,8 +183,10 @@ class SmsConversationController extends Controller
             return back()->withErrors(['ready' => 'This customer hasn\'t replied yet, so there is nothing to mark.']);
         }
 
-        $reply->update(['kind' => SmsReply::YES, 'follow_up_on' => null, 'handled_at' => null, 'handled_by' => null,
-            'action' => 'Marked ready to order by '.$request->user()->displayName()]);
+        $reply->update(['kind' => SmsReply::YES, 'follow_up_on' => null, 'handled_at' => null, 'handled_by' => null]);
+        // On Ready to order the CRA calls them: their waiting automatic follow-ups are cancelled.
+        $followUps->apply($reply);
+        $reply->update(['action' => 'Marked ready to order by '.$request->user()->displayName().' · automatic follow-ups stopped']);
 
         $name = $latest->customer_name ?: 'The customer';
         $replyDay = $reply->received_at->timezone(config('segmentation.timezone'))->toDateString();

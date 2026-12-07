@@ -140,12 +140,17 @@ class ReadyToOrderTest extends TestCase
         $this->actingAs($this->regina)->get(route('sms-reminders.ready.index'))->assertViewHas('threads', fn ($threads) => $threads->isEmpty());
         $this->actingAs($this->regina)->get(route('sms-reminders.conversations.index', ['phone' => $key, 'show' => 'all']))->assertSee('Mark ready to order');
 
+        $followUp = RestockReminder::create(['phone_key' => $key, 'phone_number' => '09170000102', 'customer_name' => 'Benjamin Tolentino', 'products' => 'Pterygium',
+            'customer_type' => 'repeat', 'run_out_on' => '2026-12-08', 'remind_on' => '2026-12-10', 'kind' => RestockReminder::FOLLOW_UP, 'follow_up_number' => 1,
+            'user_id' => $this->regina->id, 'status' => RestockReminder::PENDING]);
         $this->actingAs($this->lhea)->post(route('sms-reminders.conversations.ready', $key))->assertForbidden();
         $this->actingAs($this->regina)->post(route('sms-reminders.conversations.ready', $key))
             ->assertRedirect(route('sms-reminders.ready.index', ['phone' => $key]));
 
         $reply = SmsReply::where('phone_key', $key)->sole();
-        $this->assertSame([SmsReply::YES, null, 'Marked ready to order by Regina'], [$reply->kind, $reply->handled_at, $reply->action]);
+        $this->assertSame([SmsReply::YES, null, 'Marked ready to order by Regina · automatic follow-ups stopped'], [$reply->kind, $reply->handled_at, $reply->action]);
+        // On Ready to order the CRA calls them: no automatic follow-up.
+        $this->assertSame([RestockReminder::SKIPPED, 'Said yes (Ready to order)'], [$followUp->fresh()->status, $followUp->fresh()->error]);
         $this->actingAs($this->regina)->get(route('sms-reminders.ready.index'))->assertViewHas('threads', fn ($threads) => $threads->pluck('phone_key')->all() === [$key]);
         $this->actingAs($this->regina)->get(route('sms-reminders.conversations.index', ['phone' => $key, 'show' => 'all']))->assertDontSee('Mark ready to order');
     }

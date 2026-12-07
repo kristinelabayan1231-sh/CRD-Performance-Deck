@@ -149,6 +149,38 @@ class SmsAiAgentTest extends TestCase
             ->assertSeeInOrder(['Confirmed by customer', 'Maria Santos', 'AI-assisted']);
     }
 
+    public function test_a_yes_to_the_ai_gets_no_follow_up_and_going_quiet_mid_order_hands_them_to_the_cra(): void
+    {
+        $this->text('09170000001');
+        $this->text('09170000002');
+        $this->promos();
+        $this->lastOrder();
+        $this->brain->says('ready_to_order', [], 'ready_to_order', []);
+        $this->reply('09170000001', 'Opo, order po ako ulit');
+
+        // The 9 PM check: a yes gets no follow-up, and an order step answered today stays with the AI.
+        $this->travelTo(CarbonImmutable::parse('2026-11-20 21:00', 'Asia/Manila'));
+        $this->artisan('reminders:follow-up');
+        $this->assertSame(['9170000002'], RestockReminder::where('kind', RestockReminder::FOLLOW_UP)->pluck('phone_key')->all());
+        $this->assertSame(SmsAiFlow::OFFERED, $this->flow()->stage);
+
+        // A day on with no pick: to Ready to order for her call, and the AI stops answering them.
+        $this->travelTo(CarbonImmutable::parse('2026-11-21 21:00', 'Asia/Manila'));
+        $this->artisan('reminders:follow-up');
+        $this->assertSame([SmsAiFlow::HANDED_OVER, SmsAiAgent::WENT_QUIET], [$this->flow()->stage, $this->flow()->note]);
+        $this->assertNull(SmsReply::where('phone_key', '9170000001')->sole()->handled_at);
+        $this->assertTrue(SmsAiTakeover::has('9170000001'));
+        $this->actingAs($this->anna)->get(route('sms-reminders.ready.index'))->assertOk()
+            ->assertViewHas('threads', fn ($threads) => $threads->pluck('phone_key')->all() === ['9170000001'])->assertSee(SmsAiAgent::WENT_QUIET);
+
+        // Texting again while on Ready to order: the AI is told they said yes and the CRA will call.
+        SmsAiTakeover::where('phone_key', '9170000001')->delete();
+        SmsAiFlow::query()->update(['stage' => SmsAiFlow::DONE]);
+        $this->travelTo(CarbonImmutable::parse('2026-11-22 10:00', 'Asia/Manila'));
+        $this->reply('09170000001', 'Kailan po dadating?');
+        $this->assertStringContainsString('They already said yes to reordering', end($this->brain->contexts));
+    }
+
     public function test_with_no_promo_in_effect_the_ai_asks_if_it_is_the_same_as_the_last_order(): void
     {
         $this->text('09170000001');

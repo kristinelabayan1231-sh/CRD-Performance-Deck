@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\DoNotText;
 use App\Models\OrderDraft;
+use App\Models\PancakeOrder;
 use App\Models\Product;
 use App\Models\RestockReminder;
 use App\Models\SmsAiCall;
@@ -30,6 +31,9 @@ use Throwable;
  */
 class SmsAiAgent
 {
+    /** Why a customer who went quiet mid-order is handed to the CRA (handOverQuietOrders). */
+    public const WENT_QUIET = 'Said yes to the AI, then went quiet';
+
     /** Category => [label, AUTO switch (null: always)]. */
     public const CATEGORIES = [
         'ready_to_order' => ['Wants to order', 'ready_to_order'],
@@ -81,6 +85,40 @@ class SmsAiAgent
     {
         return SmsMessage::whereIn('restock_reminder_id', RestockReminder::where('phone_key', $phoneKey)->select('id'))->whereNotNull('sent_by')->exists()
             || SmsReply::where('phone_key', $phoneKey)->whereNotNull('handled_by')->exists();
+    }
+
+    /**
+     * The 9 PM check: customers who said yes to the AI but haven't answered its order step (promos, same as last order?,
+     * the confirmation) since before today go to Ready to order for the CRA's call, as a hand-over. A yes gets no
+     * automatic follow-ups, so they'd otherwise be on no list. Those who ordered since or opted out are closed instead.
+     *
+     * @return int customers handed over
+     */
+    public function handOverQuietOrders(): int
+    {
+        $tz = config('segmentation.timezone');
+        $before = CarbonImmutable::now($tz)->startOfDay()->utc();
+        $handed = 0;
+
+        SmsAiFlow::whereIn('stage', SmsAiFlow::ORDERING)->where('updated_at', '<', $before)->orderBy('id')->get()
+            ->each(function (SmsAiFlow $flow) use ($tz, &$handed) {
+                $since = CarbonImmutable::parse($flow->created_at)->timezone($tz)->toDateString();
+                if (DoNotText::has($flow->phone_key) || PancakeOrder::counted()->where('phone_key', $flow->phone_key)->where('ordered_on', '>=', $since)->exists()) {
+                    $flow->update(['stage' => SmsAiFlow::DONE]);
+
+                    return;
+                }
+
+                $reply = SmsReply::where('phone_key', $flow->phone_key)->whereNotNull('restock_reminder_id')
+                    ->where('received_at', '<=', $flow->updated_at)->latest('received_at')->latest('id')->first();
+                $flow->update(['stage' => SmsAiFlow::HANDED_OVER, 'note' => self::WENT_QUIET]);
+                $reply?->update(['kind' => SmsReply::YES, 'handled_at' => null, 'handled_by' => null,
+                    'action' => trim(($reply->action ? $reply->action.' · ' : '').'Handed to the CRA: '.self::WENT_QUIET)]);
+                SmsAiTakeover::firstOrCreate(['phone_key' => $flow->phone_key], ['user_id' => null]);
+                $handed++;
+            });
+
+        return $handed;
     }
 
     /**
@@ -267,7 +305,7 @@ class SmsAiAgent
         $lastOrder = null;
         $loaded = false;
 
-        return $this->baseFacts($cra, $text->firstName() ?: '', $productId, (string) ($item['name'] ?? $text->products), (string) $reply->body,
+        return [...$this->baseFacts($cra, $text->firstName() ?: '', $productId, (string) ($item['name'] ?? $text->products), (string) $reply->body,
             function () use (&$lastOrder, &$loaded, $reply, $text) {
                 if (! $loaded) {
                     $loaded = true;
@@ -275,7 +313,10 @@ class SmsAiAgent
                 }
 
                 return $lastOrder;
-            });
+            }),
+            // An earlier yes still open: on Ready to order, no follow-ups, the CRA calls them.
+            'said_yes' => SmsReply::wantsToReorder()->where('phone_key', $reply->phone_key)->whereKeyNot($reply->id)->exists(),
+        ];
     }
 
     /**
@@ -342,7 +383,9 @@ class SmsAiAgent
                 ."\nAddress: ".trim(($state['form']['address'] ?? '').' '.($state['form']['location'] ?? '')),
             SmsAiFlow::REASON_ASKED => 'We asked why they will not order now.',
             SmsAiFlow::ASKED_UNCLEAR => 'We asked them once what they meant.',
-            default => 'We texted a restock follow-up. Nothing else is open.',
+            default => ($ctx['said_yes'] ?? false)
+                ? 'They already said yes to reordering: they are on Ready to order, get no more restock follow-ups, and their CRA will call to confirm the order.'
+                : 'We texted a restock follow-up. Nothing else is open.',
         };
         $conversation = collect($lines)->map(fn (array $line) => "[{$line['at']}] {$line['from']}: {$line['body']}")->join("\n");
 

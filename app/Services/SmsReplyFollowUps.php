@@ -11,12 +11,16 @@ use Illuminate\Support\Collection;
 /**
  * What a customer's reply does to their automatic follow-ups (the ones the 9 PM check adds; a follow-up the CRA
  * scheduled is theirs and stays):
- *  - already ordered, not interested: the waiting ones are cancelled and the 9 PM check adds no more;
+ *  - already ordered, not interested, yes (Ready to order: the CRA calls them): the waiting ones are cancelled and the
+ *    9 PM check adds no more;
  *  - still has stock, later: the next one moves to the day they named (else 14 / 7 days on), or is added for it.
  * The reply keeps what was done (action), shown in their conversation. The reply still waits for the CRA's answer.
  */
 class SmsReplyFollowUps
 {
+    /** Why follow-ups stop after a YES. */
+    public const SAID_YES = 'Said yes (Ready to order)';
+
     /** How many days on a follow-up may move when its day already has a text for the customer. */
     private const FREE_DAY_TRIES = 7;
 
@@ -45,7 +49,11 @@ class SmsReplyFollowUps
      */
     private function stop(Collection $automatic, SmsReply $reply): string
     {
-        $reason = $reply->kind === SmsReply::ORDERED ? 'Said they already ordered' : 'Said they\'re not interested';
+        $reason = match ($reply->kind) {
+            SmsReply::ORDERED => 'Said they already ordered',
+            SmsReply::YES => self::SAID_YES,
+            default => 'Said they\'re not interested',
+        };
         RestockReminder::whereIn('id', $automatic->modelKeys())->update(['status' => RestockReminder::SKIPPED, 'error' => $reason, 'queued_at' => null]);
 
         return 'Automatic follow-ups stopped';

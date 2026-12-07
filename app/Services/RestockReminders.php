@@ -513,8 +513,9 @@ class RestockReminders
     }
 
     /**
-     * Texts whose customer, after $sinceOf (a moment), replied that they already ordered or aren't interested, or talked
-     * to a CRA on the phone (a recorded call of TALK_SECONDS or more, on any of their numbers): no automatic follow-up.
+     * Texts whose customer, after $sinceOf (a moment), replied that they already ordered or aren't interested, or said YES
+     * (Ready to order: the CRA calls them) with no "still has stock" or "later" reply after it, or talked to a CRA on the
+     * phone (a recorded call of TALK_SECONDS or more, on any of their numbers): no automatic follow-up.
      *
      * @param  Collection<int, RestockReminder>  $texts
      * @param  Closure(RestockReminder): CarbonImmutable  $sinceOf
@@ -529,8 +530,9 @@ class RestockReminders
         $members = $this->members($texts->pluck('phone_key')->unique()->values()->all());
         $numbersOf = fn (RestockReminder $text) => $members[$text->phone_key] ?? [$text->phone_key];
         $since = $texts->map($sinceOf)->min();
-        $replies = SmsReply::whereIn('phone_key', $texts->pluck('phone_key')->unique())->whereIn('kind', SmsReply::STOPS_FOLLOW_UPS)
-            ->where('received_at', '>=', $since)->get(['phone_key', 'kind', 'received_at']);
+        $replies = SmsReply::whereIn('phone_key', $texts->pluck('phone_key')->unique())
+            ->whereIn('kind', [...SmsReply::STOPS_FOLLOW_UPS, SmsReply::HAS_STOCK, SmsReply::LATER])
+            ->where('received_at', '>=', $since)->orderBy('received_at')->orderBy('id')->get(['phone_key', 'kind', 'received_at']);
         $calls = CallRecording::whereIn('phone_key', $texts->flatMap($numbersOf)->unique())->where('called_at', '>=', $since)
             ->where('duration_seconds', '>=', self::TALK_SECONDS)->get(['phone_key', 'called_at']);
         $tz = config('segmentation.timezone');
@@ -539,11 +541,14 @@ class RestockReminders
         foreach ($texts as $text) {
             $after = $sinceOf($text);
             $numbers = $numbersOf($text);
-            $reply = $replies->first(fn (SmsReply $reply) => $reply->phone_key === $text->phone_key && $reply->received_at->gte($after));
+            $theirs = $replies->filter(fn (SmsReply $reply) => $reply->phone_key === $text->phone_key && $reply->received_at->gte($after));
+            $reply = $theirs->first(fn (SmsReply $reply) => in_array($reply->kind, [SmsReply::ORDERED, SmsReply::NOT_INTERESTED], true))
+                ?? ($theirs->last()?->kind === SmsReply::YES ? $theirs->last() : null);
             $call = $calls->first(fn (CallRecording $call) => in_array($call->phone_key, $numbers, true) && $call->called_at->gte($after));
 
             $why = match (true) {
                 $reply?->kind === SmsReply::ORDERED => 'Said they already ordered',
+                $reply?->kind === SmsReply::YES => SmsReplyFollowUps::SAID_YES,
                 $reply !== null => 'Said they\'re not interested',
                 $call !== null => 'Talked on the phone '.$call->called_at->timezone($tz)->format('M j'),
                 default => null,
