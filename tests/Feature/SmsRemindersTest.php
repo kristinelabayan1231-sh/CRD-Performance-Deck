@@ -1257,7 +1257,11 @@ class SmsRemindersTest extends TestCase
             $this->assertMatchesRegularExpression($active('exclusive-leads.index'), $html);
             $this->assertDoesNotMatchRegularExpression($active('segmentation.index'), $html);
         }
-        $html = $this->get(route('sms-reminders.conversations.index'))->assertOk()->assertSee('font-semibold">Segmentation Tracker <span', false)->getContent();
+        // A link without ?cra= keeps the CRA picked last (RememberTrackerCra): still her Exclusive Lead Tracker.
+        $html = $this->get(route('sms-reminders.conversations.index'))->assertOk()->assertSee('tracking-tight">Exclusive Lead Tracker</h1>', false)->getContent();
+        $this->assertMatchesRegularExpression($active('exclusive-leads.index'), $html);
+        // A CRA on the Segmentation Tracker picked: her texts are that tracker's.
+        $html = $this->get(route('sms-reminders.conversations.index', ['cra' => $this->mika->id]))->assertOk()->assertSee('font-semibold">Segmentation Tracker <span', false)->getContent();
         $this->assertMatchesRegularExpression($active('segmentation.index'), $html);
         $this->actingAs($this->mika)->get(route('exclusive-leads.index'))->assertOk()->assertSee('View only.')->assertDontSee(route('sms-reminders.templates.index'), false);
     }

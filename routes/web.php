@@ -81,6 +81,7 @@ use App\Http\Controllers\UserAccessController;
 use App\Http\Controllers\WeeklySegmentationController;
 use App\Http\Controllers\WorkingDateController;
 use App\Http\Middleware\EnsureUserIsActive;
+use App\Http\Middleware\RememberTrackerCra;
 use App\Models\Role;
 use App\Support\SettingsTabs;
 use Illuminate\Http\Request;
@@ -155,7 +156,7 @@ Route::middleware(['auth', EnsureUserIsActive::class])->group(function () {
         Route::put('/schedule', DutyScheduleController::class)->name('schedule');
     });
 
-    Route::get('/exclusive-leads', [ExclusiveLeadController::class, 'index'])->middleware('can:exclusive_leads.view')->name('exclusive-leads.index');
+    Route::get('/exclusive-leads', [ExclusiveLeadController::class, 'index'])->middleware(['can:exclusive_leads.view', RememberTrackerCra::class])->name('exclusive-leads.index');
     Route::get('/exclusive-leads/dashboard', [ExclusiveLeadDashboardController::class, 'index'])->middleware('can:exclusive_leads.view_all')->name('exclusive-leads.dashboard');
     Route::get('/exclusive-leads/dashboard/phones', [ExclusiveLeadDashboardController::class, 'phones'])->middleware('can:exclusive_leads.view_all')->name('exclusive-leads.dashboard.phones');
     Route::post('/exclusive-leads/{cra}/hold', [ExclusiveLeadController::class, 'hold'])->middleware(['can:exclusive_leads.manage', 'throttle:20,1'])->name('exclusive-leads.hold');
@@ -180,7 +181,8 @@ Route::middleware(['auth', EnsureUserIsActive::class])->group(function () {
         Route::get('/{callRecording}/audio', [CallRecordingController::class, 'audio'])->name('audio');
     });
 
-    Route::prefix('sms-reminders')->name('sms-reminders.')->middleware('can:sms_reminders.view')->group(function () {
+    // The CRA picked is remembered, so a link without ?cra= stays on the Exclusive Lead Tracker (RememberTrackerCra).
+    Route::prefix('sms-reminders')->name('sms-reminders.')->middleware(['can:sms_reminders.view', RememberTrackerCra::class])->group(function () {
         Route::get('/', [SmsReminderController::class, 'index'])->name('index');
         Route::patch('/reminders/{restockReminder}', [SmsReminderController::class, 'update'])->name('update');
         Route::post('/reminders/{restockReminder}/text', [SmsReminderController::class, 'text'])->middleware('throttle:30,1')->name('text');
