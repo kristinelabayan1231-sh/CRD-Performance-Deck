@@ -54,9 +54,9 @@ class SendRestockSms extends Command
             $reminders->queueFor($cra, SmsSettings::dailyLimitFor($cra));
         }
 
-        // The AI agent queues within its own daily cap and carry window.
+        // The AI agent sends as many as its pacing allows during the shift, up to the phone's daily limit.
         foreach (User::whereIn('id', $aiCras)->get() as $cra) {
-            $reminders->queueFor($cra, min(SmsSettings::dailyLimitFor($cra), (int) config('sms_ai.daily_follow_ups')));
+            $reminders->queueFor($cra, SmsSettings::dailyLimitFor($cra));
         }
 
         // Handed to the phone but never confirmed as sent: the macro isn't set up to confirm, or the SMS failed on the phone.
@@ -178,7 +178,7 @@ class SendRestockSms extends Command
 
     /**
      * Whether the AI agent may hand her phone its next text now: inside her shift (not on her day off), past the random
-     * gap after the last one, under the cap per 30 minutes and the daily cap.
+     * gap after the last one, under the cap per 30 minutes and her phone's daily limit.
      */
     private function aiMaySendNow(User $cra, CarbonImmutable $now): bool
     {
@@ -188,7 +188,7 @@ class SendRestockSms extends Command
 
         $lastHalfHour = RestockReminder::where('user_id', $cra->id)->where('handed_at', '>=', now()->subMinutes(30))->count();
 
-        return $lastHalfHour < (int) config('sms_ai.per_30_minutes') && SmsSettings::sentToday($cra->id) < (int) config('sms_ai.daily_follow_ups');
+        return $lastHalfHour < (int) config('sms_ai.per_30_minutes') && SmsSettings::sentToday($cra->id) < SmsSettings::dailyLimitFor($cra);
     }
 
     /** The oldest day whose texts the AI agent sends: today less sms_ai.carry_days. */
@@ -203,9 +203,8 @@ class SendRestockSms extends Command
     }
 
     /**
-     * Which kind the phone sends next in this window: list texts and follow-ups each get half the window
-     * (SmsSettings::sharePerWindow); a kind with nothing waiting leaves its share to the other. The kind further behind
-     * its share goes first, so the two take turns. Null when the window's texts are all sent.
+     * Which kind the phone sends next in this window: follow-ups first, then list texts, until the window's share of her
+     * daily limit (SmsSettings::perWindow) is sent. Null when the window's texts are all sent.
      *
      * @param  array{from: string, until: string}  $window
      * @param  list<string>  $waiting  kinds with a text ready to go
@@ -213,18 +212,12 @@ class SendRestockSms extends Command
     private function nextKind(User $cra, array $window, CarbonImmutable $now, array $waiting): ?string
     {
         $windowStart = $now->setTimeFromTimeString($window['from'])->utc();
-        $sent = RestockReminder::where('user_id', $cra->id)->where('handed_at', '>=', $windowStart)
-            ->selectRaw('kind, count(*) as total')->groupBy('kind')->pluck('total', 'kind');
-        $share = SmsSettings::sharePerWindow($cra);
+        $sent = RestockReminder::where('user_id', $cra->id)->where('handed_at', '>=', $windowStart)->count();
 
-        if ($sent->sum() >= array_sum($share)) {
+        if ($sent >= SmsSettings::perWindow($cra)) {
             return null;
         }
 
-        return collect($share)
-            ->filter(fn (int $slots, string $kind) => in_array($kind, $waiting, true)
-                && (($sent[$kind] ?? 0) < $slots || array_diff($waiting, [$kind]) === []))
-            ->sortBy(fn (int $slots, string $kind) => ($sent[$kind] ?? 0) / max(1, $slots))
-            ->keys()->first();
+        return in_array(RestockReminder::FOLLOW_UP, $waiting, true) ? RestockReminder::FOLLOW_UP : ($waiting === [] ? null : RestockReminder::REMINDER);
     }
 }

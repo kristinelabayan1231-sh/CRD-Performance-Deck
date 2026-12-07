@@ -401,6 +401,20 @@ class SmsAiAgentTest extends TestCase
         $this->assertSame(RestockReminder::PENDING, $old->fresh()->status);
     }
 
+    public function test_the_ai_keeps_sending_through_the_shift_up_to_the_phones_daily_limit(): void
+    {
+        $this->anna->forceFill(['sms_schedule' => ['daily_limit' => 2]])->save();
+        $texts = collect(['09170000001', '09170000002', '09170000003'])->map(fn (string $phone) => $this->text($phone, RestockReminder::QUEUED));
+
+        foreach (range(1, 3) as $ignored) {
+            $this->artisan('reminders:send');
+            $this->travel(6)->minutes();
+        }
+
+        // Paced, 2 sent: the phone's daily limit, not a cap of its own.
+        $this->assertSame(2, $texts->filter(fn (RestockReminder $text) => $text->fresh()->handed_at !== null)->count());
+    }
+
     public function test_the_answer_format_sent_to_claude_follows_the_structured_output_rules(): void
     {
         $this->text('09170000001');
