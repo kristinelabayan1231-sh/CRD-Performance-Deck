@@ -3,16 +3,18 @@
     $now = $craFigures[$cur];
     $was = $base === null ? null : $craFigures[$base];
     $isOpenMonth = $isRunning && $cur === $monthCount - 1;
+    $chipBase = 'display: inline-block; padding: 2px 7px; border-radius: 999px; font-size: 11px; font-weight: 700; white-space: nowrap; ';
+    $tag = fn (string $text) => ['text' => $text, 'style' => $chipBase.'background: var(--pb-chip); color: var(--pb-muted)'];
     // Counts that build up day by day are compared at the running month's full-month pace, as the board's other chips.
-    $flowChip = fn (string $key) => $was && $now[$key] && $was[$key] ? $chip($isOpenMonth ? $paced($now[$key]) : $now[$key], $was[$key]) : null;
+    // Against a month she started partway through, gross and orders have no fair change, so that month is named instead.
+    $flowChip = fn (string $key) => $was && ($was['part_month'] ?? false) && $now[$key] && $was[$key] ? $tag('part month')
+        : ($was && $now[$key] && $was[$key] ? $chip($isOpenMonth ? $paced($now[$key]) : $now[$key], $was[$key]) : null);
     $plainChip = fn (string $key) => $was && $now[$key] !== null && $was[$key] ? $chip($now[$key], $was[$key]) : null;
     // Counts a day, whole numbers.
     $perDay = fn (?float $value) => $value === null ? '—' : number_format($value);
     $signedPeso = fn (?float $value) => $value === null ? '—' : ($value < 0 ? '−' : '').$peso(abs($value));
     // NI can be negative, so its change is in pesos, not %.
     $niChange = $was && $now['ni'] !== null && $was['ni'] !== null ? $now['ni'] - $was['ni'] : null;
-    $chipBase = 'display: inline-block; padding: 2px 7px; border-radius: 999px; font-size: 11px; font-weight: 700; white-space: nowrap; ';
-    $tag = fn (string $text) => ['text' => $text, 'style' => $chipBase.'background: var(--pb-chip); color: var(--pb-muted)'];
     $compareRows = [
         ['Gross', $isOpenMonth ? 'paced in the change' : '', $now['gross'] ? $pesoShort($now['gross']) : '—', $was && $was['gross'] ? $pesoShort($was['gross']) : '—', $flowChip('gross')],
         ['Orders', '', $now['orders'] ? $number($now['orders']) : '—', $was && $was['orders'] ? $number($was['orders']) : '—', $flowChip('orders')],

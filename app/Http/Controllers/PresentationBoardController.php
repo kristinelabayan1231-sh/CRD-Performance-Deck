@@ -102,14 +102,16 @@ class PresentationBoardController extends Controller
 
     /**
      * Each month's figures per CRA, for the CRA cards' trend lines, month popups and comparison: the same range() a
-     * month at a time.
+     * month at a time. part_month = she started partway through it (PresentationBoardCras::partMonths()).
      *
      * @param  array<string, mixed>  $craSnapshot
      * @param  list<string>  $months
-     * @return array<string, array<int, array{gross: float, orders: int, aov: ?float, convert_per_day: ?float, leads_per_day: ?float, segmentation_per_day: ?float, broadcast_per_day: ?float, ni: ?float}>> month => user id => figures
+     * @return array<string, array<int, array{gross: float, orders: int, aov: ?float, convert_per_day: ?float, leads_per_day: ?float, segmentation_per_day: ?float, broadcast_per_day: ?float, ni: ?float, part_month: bool}>> month => user id => figures
      */
     private function craMonths(PresentationBoardCras $cras, array $craSnapshot, array $months): array
     {
+        $parts = PresentationBoardCras::partMonths($craSnapshot);
+
         return collect($months)->mapWithKeys(fn (string $month) => [$month => collect($cras->range($craSnapshot, $month, $month)['rows'])
             ->mapWithKeys(fn (array $row) => [$row['user']->id => [
                 'gross' => (float) $row['gross'],
@@ -122,6 +124,7 @@ class PresentationBoardController extends Controller
                 'untagged_per_day' => $row['untagged_per_day'],
                 'engagements_per_day' => $row['engagements_per_day'],
                 'ni' => $row['ni'],
+                'part_month' => isset($parts[$row['user']->id][$month]),
             ]])
             ->all()])->all();
     }

@@ -7,6 +7,7 @@ never needs to re-read the whole PDF. Newest first.
 
 <!-- Add one line per user-facing change: `- YYYY-MM-DD · <Module> · <what changed> · shots: <screenshot names>` -->
 
+- 2026-12-07 · Presentation Board · CRA cards compare with the CRA's first full month, not a month she started partway through (Lhea from Aug, not her 3-day Jul; Rose-An from Sep); a part month is tagged "part month" in the card and in CRAs by month, side by side, and the month after it shows no % change against it. A change over tenfold reads as a multiple (e.g. ▲ 15.1×) · shots: none
 - 2026-12-07 · Presentation Board · CRA cards: the month comparison's labels wrap so the Change column stays inside each card instead of spilling over the next one · shots: none
 - 2026-12-07 · SMS Reminders · The AI agent has no daily cap of its own: through the shift it sends as many as its pacing allows (2–5 min apart, 12 per 30 min), up to the phone's daily limit · shots: none
 - 2026-12-07 · SMS Reminders · The queue never holds more than the day's limit left (250–300 per phone): Send now, automatic sending and the AI queue follow-ups first, then list texts, each today's before the last 2 days' carried over; older ones stay on the list to send by hand · shots: none

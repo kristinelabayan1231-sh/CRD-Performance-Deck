@@ -165,6 +165,11 @@ function initSideBySide(board) {
         const bad = !figure.neutral && (figure.lower ? up : down);
         const colours = good ? 'background: var(--pb-good-bg); color: var(--pb-good)' : (bad ? 'background: var(--pb-bad-bg); color: var(--pb-bad)' : 'background: var(--pb-chip); color: var(--pb-soft)');
 
+        // A count that grew more than tenfold reads as a multiple (15.1×), as the board's own chips.
+        if (!figure.rate && before > 0 && amount > 999) {
+            return { text: `▲ ${(now / before).toFixed(1)}×`, style: `display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 700; white-space: nowrap; ${colours}` };
+        }
+
         return {
             text: `${up ? '▲ +' : (down ? '▼ −' : '')}${Math.abs(amount).toFixed(1)}${figure.rate ? ' pts' : '%'}`,
             style: `display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 700; ${colours}`,
