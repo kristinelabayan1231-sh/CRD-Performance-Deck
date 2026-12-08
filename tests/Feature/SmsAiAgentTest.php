@@ -114,7 +114,7 @@ class SmsAiAgentTest extends TestCase
         return SmsAiFlow::latest('id')->firstOrFail();
     }
 
-    public function test_stop_opts_out_at_once_asks_why_and_may_stock_pa_is_tagged_with_no_reply(): void
+    public function test_stop_opts_out_at_once_asks_why_and_may_stock_pa_goes_back_on_the_follow_ups_with_no_reply(): void
     {
         $this->text('09170000001');
 
@@ -123,12 +123,12 @@ class SmsAiAgentTest extends TestCase
         $this->assertSame(['Noted po, hindi na po namin kayo ite-text. Pwede po bang malaman bakit? 1) May stock pa po 2) Hindi na kailangan 3) Iba pa'], $this->textsSent());
 
         $this->reply('09170000001', '1');
-        $this->assertTrue(DoNotText::has('9170000001'));
+        $this->assertFalse(DoNotText::has('9170000001'));
         $this->assertSame('has_stock', SmsDeclineReason::sole()->category);
-        $this->assertSame(SmsReply::HAS_STOCK, SmsReply::latest('id')->first()->kind);
-        // No reply to their answer, no follow-up; 1, 2 and 3 are read without Claude.
+        $followUp = RestockReminder::where('kind', RestockReminder::FOLLOW_UP)->sole();
+        $this->assertSame(['2026-11-23', 1, RestockReminder::PENDING], [$followUp->remind_on->toDateString(), $followUp->follow_up_number, $followUp->status]);
+        // No reply to their answer; 1, 2 and 3 are read without Claude.
         $this->assertCount(1, $this->textsSent());
-        $this->assertFalse(RestockReminder::where('kind', RestockReminder::FOLLOW_UP)->exists());
         $this->assertSame(0, SmsAiCall::count());
     }
 
@@ -486,7 +486,9 @@ class SmsAiAgentTest extends TestCase
 
         $this->assertCount(1, $this->brain->contexts);
         $this->assertNotNull(SmsReply::sole()->ai_read_at);
-        $this->assertStringContainsString('Ite-text ko po kayo ulit sa Dec 4', $this->textsSent()[0]);
+        // Still has stock: no reply, the follow-ups stay on schedule.
+        $this->assertSame([], $this->textsSent());
+        $this->assertSame(SmsReply::HAS_STOCK, SmsReply::sole()->kind);
     }
 
     public function test_the_ai_leaves_replies_to_the_rules_when_it_should_not_answer(): void

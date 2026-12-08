@@ -47,8 +47,9 @@ return [
     // How many changes to a confirmed order the AI takes; the next one goes to the CRA.
     'changes' => 1,
 
-    // Days to the next follow-up when a customer says no (asked why), or still has stock, with no date of their own.
-    'follow_up_days' => ['no' => 7, 'has_stock' => 14, 'later' => 7],
+    // Days to the next follow-up when a customer says no (asked why) or later, with no date of their own. Still has stock
+    // keeps the follow-ups on day 3, 7 and 14.
+    'follow_up_days' => ['no' => 7, 'later' => 7],
 
     // Every text the AI sends besides the promo message (SmsAiOrderFlow). {first_name} and {cra_name} as in templates;
     // {last_order}, {lines}, {total}, {name}, {address} and {date} where shown. Prices go out as P899 (GSM, 160 per SMS).
@@ -64,7 +65,8 @@ return [
         'later' => 'Sige po {first_name}, salamat! Ite-text ko po kayo ulit sa {date}. - {cra_name}',
         'already_ordered' => 'Salamat po {first_name}! - {cra_name}',
         'opt_out' => 'Sige po, hindi na po namin kayo ite-text. Salamat po!',
-        // STOP: they're opted out at once and asked why once; their answer gets no reply.
+        // STOP: they're opted out at once and asked why once; their answer gets no reply ("may stock pa" goes back on the
+        // follow-ups: day 3, 7 and 14).
         'stop_ask' => 'Noted po, hindi na po namin kayo ite-text. Pwede po bang malaman bakit? 1) May stock pa po 2) Hindi na kailangan 3) Iba pa',
         // "Yes" to a list of promos: which one, asked once.
         'which_promo' => 'Salamat po! Alin po ang gusto ninyo: {choices}? Reply {numbers} lang po.',

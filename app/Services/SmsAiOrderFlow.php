@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\RestockReminder;
 use App\Models\SmsAiFlow;
 use App\Models\SmsReply;
 use Carbon\CarbonImmutable;
@@ -37,7 +38,7 @@ class SmsAiOrderFlow
     {
         $category = $decision['category'];
 
-        // After STOP: their answer to why is saved; they stay opted out.
+        // After STOP: their answer to why is saved. Still has stock goes back on the follow-ups; the rest stay opted out.
         if ($state['stage'] === SmsAiFlow::STOP_ASKED) {
             return $this->stopAnswered($state, $decision, $ctx);
         }
@@ -236,10 +237,18 @@ class SmsAiOrderFlow
                 reason: $reason, event: 'Says they ordered: follow-ups stopped');
         }
 
+        // Still has stock: no reply; their follow-ups stay on day 3, 7 and 14 unless they named a day.
+        if ($category === 'has_stock') {
+            $named = $decision['follow_up_on'] && CarbonImmutable::parse($decision['follow_up_on'])->isAfter($ctx['today']) ? $decision['follow_up_on'] : null;
+
+            return $this->result([...$state, 'stage' => SmsAiFlow::DONE], [], SmsReply::HAS_STOCK, true, followUpOn: $named, reason: $reason,
+                event: $named ? 'Still has stock: next follow-up '.$this->day($named) : 'Still has stock: follow-ups stay on schedule');
+        }
+
         $date = $this->followUpOn($decision, $ctx, $category);
 
         return $this->result([...$state, 'stage' => SmsAiFlow::DONE], [$this->text('later', $ctx, ['{date}' => $this->day($date)])],
-            $category === 'has_stock' ? SmsReply::HAS_STOCK : SmsReply::LATER, true, followUpOn: $date, reason: $reason, event: 'Next follow-up '.$this->day($date));
+            SmsReply::LATER, true, followUpOn: $date, reason: $reason, event: 'Next follow-up '.$this->day($date));
     }
 
     /**
@@ -272,16 +281,19 @@ class SmsAiOrderFlow
     }
 
     /**
-     * Their answer to why they stopped: the reason is saved (still has stock tagged as such) and they stay opted out,
-     * with no reply and no more texts.
+     * Their answer to why they stopped, with no reply. Still has stock: off the opt-out list and back on the follow-ups
+     * (the 1st one first_follow_up_days on, then day 7 and 14). Anything else: the reason is saved and they stay opted
+     * out with no more texts.
      */
     private function stopAnswered(array $state, array $decision, array $ctx): array
     {
         $category = $decision['category'];
 
         if ($category === 'has_stock') {
-            return $this->result([...$state, 'stage' => SmsAiFlow::DONE], [], SmsReply::HAS_STOCK, true,
-                reason: ['id' => $state['reason_id'], 'category' => 'has_stock', 'text' => $ctx['body']], event: 'Stopped, still has stock: stays opted out');
+            $date = $ctx['today']->addDays(RestockReminder::followUpGap(1))->toDateString();
+
+            return $this->result([...$state, 'stage' => SmsAiFlow::DONE], [], SmsReply::HAS_STOCK, true, followUpOn: $date, optIn: true,
+                reason: ['id' => $state['reason_id'], 'category' => 'has_stock', 'text' => $ctx['body']], event: 'Stopped, still has stock: follow-ups again from '.$this->day($date));
         }
 
         if ($category === 'opt_out') {
@@ -479,13 +491,13 @@ class SmsAiOrderFlow
      * @param  array{id: ?int, category: string, text: string}|null  $reason
      */
     private function result(array $state, array $texts, string $kind, bool $handled, ?string $followUpOn = null, ?array $reason = null,
-        ?string $optOut = null, bool $confirmed = false, bool $takeover = false, string $event = ''): array
+        ?string $optOut = null, bool $confirmed = false, bool $takeover = false, string $event = '', bool $optIn = false): array
     {
         return [
             'state' => $state,
             'texts' => $texts,
             'effects' => ['kind' => $kind, 'handled' => $handled, 'follow_up_on' => $followUpOn, 'reason' => $reason, 'opt_out' => $optOut,
-                'confirmed' => $confirmed, 'takeover' => $takeover, 'event' => $event],
+                'confirmed' => $confirmed, 'takeover' => $takeover, 'event' => $event, 'opt_in' => $optIn],
         ];
     }
 }

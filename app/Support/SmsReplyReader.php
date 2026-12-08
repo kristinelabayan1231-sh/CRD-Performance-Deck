@@ -14,9 +14,6 @@ use Carbon\CarbonImmutable;
  */
 class SmsReplyReader
 {
-    /** Days the next follow-up waits when the customer still has stock and gives no day. */
-    public const HAS_STOCK_DAYS = 14;
-
     /** Days the next follow-up waits when the customer says later and gives no day. */
     public const LATER_DAYS = 7;
 
@@ -121,7 +118,8 @@ class SmsReplyReader
     ];
 
     /**
-     * What $body means and, for still has stock / later, the day to text them again (their own day, else 14 or 7 days on).
+     * What $body means and, for still has stock / later, the day to text them again: their own day; else for later 7 days
+     * on, and for still has stock none (their follow-ups stay on day 3, 7 and 14).
      *
      * @return array{kind: string, follow_up_on: ?CarbonImmutable}
      */
@@ -129,7 +127,7 @@ class SmsReplyReader
     {
         $kind = self::kindOf($body);
         $followUpOn = match ($kind) {
-            SmsReply::HAS_STOCK => self::dayIn(self::normalize($body), $today) ?? $today->addDays(self::HAS_STOCK_DAYS),
+            SmsReply::HAS_STOCK => self::dayIn(self::normalize($body), $today),
             SmsReply::LATER => self::dayIn(self::normalize($body), $today) ?? $today->addDays(self::LATER_DAYS),
             default => null,
         };

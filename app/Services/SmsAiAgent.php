@@ -212,6 +212,16 @@ class SmsAiAgent
             'handled_at' => $effects['handled'] ? now() : null,
         ]);
 
+        // Still has stock after STOP: off the opt-out list, and follow-up 1 on its day (then day 7 and 14 as usual).
+        if (($effects['opt_in'] ?? false) && $effects['follow_up_on']) {
+            DoNotText::where('phone_key', $reply->phone_key)->delete();
+            RestockReminder::create([
+                ...$text->only(['phone_key', 'phone_number', 'customer_name', 'product_id', 'products', 'covers', 'customer_type', 'run_out_on', 'user_id']),
+                'remind_on' => $effects['follow_up_on'], 'kind' => RestockReminder::FOLLOW_UP, 'follow_up_number' => 1,
+                'note' => 'Stopped, still has stock', 'status' => RestockReminder::PENDING,
+            ]);
+        }
+
         if ($effects['reason']) {
             $saved = $effects['reason']['id'] ? SmsDeclineReason::find($effects['reason']['id']) : null;
             $fields = ['category' => $effects['reason']['category'], 'reason' => mb_substr($effects['reason']['text'], 0, 1000), 'sms_reply_id' => $reply->id];

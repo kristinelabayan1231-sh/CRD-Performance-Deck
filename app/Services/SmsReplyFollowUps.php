@@ -13,7 +13,8 @@ use Illuminate\Support\Collection;
  * scheduled is theirs and stays):
  *  - already ordered, not interested, yes (Ready to order: the CRA calls them): the waiting ones are cancelled and the
  *    9 PM check adds no more;
- *  - still has stock, later: the next one moves to the day they named (else 14 / 7 days on), or is added for it.
+ *  - later: the next one moves to the day they named (else 7 days on), or is added for it;
+ *  - still has stock: the same when they named a day, else their follow-ups stay on day 3, 7 and 14.
  * The reply keeps what was done (action), shown in their conversation. The reply still waits for the CRA's answer.
  */
 class SmsReplyFollowUps
@@ -70,6 +71,11 @@ class SmsReplyFollowUps
     {
         $note = $reply->kind === SmsReply::HAS_STOCK ? 'Said they still have stock' : 'Asked to be texted later';
         $next = $automatic->first();
+
+        // Still has stock with no day of their own: the follow-ups stay on schedule (the 9 PM check adds the next one).
+        if ($reply->follow_up_on === null) {
+            return $next ? 'Follow-ups stay on schedule ('.$next->remind_on->format('M j').')' : 'Follow-ups stay on schedule';
+        }
 
         if ($next) {
             $day = $this->freeDay($reply->phone_key, $reply->follow_up_on, $next->id);
