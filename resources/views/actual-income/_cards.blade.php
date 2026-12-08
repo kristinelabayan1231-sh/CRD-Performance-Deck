@@ -1,8 +1,6 @@
-@use('App\Services\ActualIncome')
 {{--
     The CRD card and a card per CRA, laid out like the CRD sheet. Re-drawn after each amount is saved
-    (X-Actual-Income-Cards). Money lines show their % of the card's Gross Sales; breakdown lines (ActualIncome::PARENTS)
-    sit indented under their line and show their % of it.
+    (X-Actual-Income-Cards). Money lines show their % of the card's Gross Sales.
 --}}
 @php
     $cards = collect([['title' => 'Customer Retention Department', 'sub' => 'All CRAs', 'cra' => null, 'staff' => null, 'figures' => $data['department'], 'typed' => $data['typed']['department'], 'filled' => [], 'department' => true]])
@@ -45,12 +43,9 @@
                             $shown = match (true) {
                                 $value === null => '—',
                                 $kind === 'percent' => number_format($value * 100, 2).'%',
-                                $kind === 'ratio' => number_format($value, 2),
                                 default => number_format($value, 2),
                             };
-                            $isKpi = in_array($key, ['roas', 'standard_cost_per_message', 'actual_cost_per_message', 'target_leads', 'orders', 'conversion', 'aov'], true);
-                            $parent = ActualIncome::PARENTS[$key] ?? null;
-                            $base = $parent !== null ? $f[$parent] : $f['gross'];
+                            $isKpi = in_array($key, ['target_leads', 'orders', 'conversion', 'aov'], true);
                             // A sheet month's lines are typed over as they are; a typed month's boxes hold what was typed.
                             $typable = $canEdit && ($data['fromSheet'] ? in_array($key, $sheetInputs, true) : $source === 'input');
                             $boxValue = $data['fromSheet'] ? ($value ? number_format($value, 2) : '') : (isset($card['typed'][$key]) ? number_format($card['typed'][$key], 2) : '');
@@ -59,14 +54,13 @@
                         @endphp
                         <tr @class([
                             'font-semibold text-ink' => $isKpi || $key === 'gross',
-                            'text-[#5f5b6b]' => $kind === 'money' && ! $isKpi && $key !== 'gross' && $parent === null,
-                            'text-muted italic' => $parent !== null,
+                            'text-[#5f5b6b]' => $kind === 'money' && ! $isKpi && $key !== 'gross',
                             'border-y-[1.5px] border-ink font-bold' => $kind === 'subtotal',
                             'border-t-[1.5px] border-ink font-bold' => $kind === 'total',
                             'border-y-[3px] border-double border-ink font-bold' => $kind === 'net',
                             'text-coral-700' => $kind === 'net' && $value < 0,
                         ])>
-                            <td @class(['truncate py-0.5 pr-1.5', 'pl-3' => $parent === null, 'pl-7' => $parent !== null]) title="{{ $label }}">{{ $label }}</td>
+                            <td class="truncate py-0.5 pr-1.5 pl-3" title="{{ $label }}">{{ $label }}</td>
                             @if ($typable)
                                 <td class="py-0.5 pr-1.5">
                                     <input type="text" inputmode="decimal" data-actual-income-input data-cra="{{ $card['cra'] }}" data-staff="{{ $card['staff'] }}" data-field="{{ $key }}"
@@ -78,19 +72,11 @@
                                 <td class="py-0.5 pr-1.5 text-right"><span class="block px-1.5 py-0.5">{{ $shown }}</span></td>
                             @endif
                             <td class="py-0.5 pr-3 text-right text-xs">
-                                @if (! $isKpi && $base > 0)
-                                    {{ number_format($value / $base * 100, 2) }}%
+                                @if (! $isKpi && $f['gross'] > 0)
+                                    {{ number_format($value / $f['gross'] * 100, 2) }}%
                                 @endif
                             </td>
                         </tr>
-                        @if ($key === 'gross_profit')
-                            {{-- Gross Sales again under Gross Profit, as on the sheet --}}
-                            <tr class="font-semibold text-ink">
-                                <td class="py-0.5 pr-1.5 pl-3"></td>
-                                <td class="py-0.5 pr-1.5 text-right"><span class="block px-1.5 py-0.5">{{ number_format($f['gross'], 2) }}</span></td>
-                                <td class="py-0.5 pr-3 text-right text-xs">@if ($f['gross'] > 0)100.00%@endif</td>
-                            </tr>
-                        @endif
                         @if ($key === 'aov')
                             <tr><td colspan="3" class="h-2"></td></tr>
                         @endif

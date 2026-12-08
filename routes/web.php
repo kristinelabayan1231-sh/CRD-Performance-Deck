@@ -315,6 +315,8 @@ Route::middleware(['auth', EnsureUserIsActive::class])->group(function () {
     Route::prefix('actual-income')->name('actual-income.')->middleware('can:actual_income.view')->group(function () {
         Route::get('/', [ActualIncomeController::class, 'index'])->name('index');
         Route::put('/', [ActualIncomeController::class, 'update'])->middleware('can:actual_income.manage')->name('update');
+        Route::post('/lock', [ActualIncomeController::class, 'lock'])->middleware('can:actual_income.manage')->name('lock');
+        Route::delete('/lock', [ActualIncomeController::class, 'unlock'])->middleware('can:actual_income.manage')->name('unlock');
     });
 
     Route::get('/cra-gross-sales', [CraGrossSalesController::class, 'index'])->middleware('can:cra_gross_sales.view')->name('cra-gross-sales.index');
