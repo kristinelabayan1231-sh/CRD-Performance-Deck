@@ -61,9 +61,12 @@
         $good = ! $neutral && ($lowerIsBetter ? $down : $up);
         $bad = ! $neutral && ($lowerIsBetter ? $up : $down);
 
+        // A count that grew more than tenfold reads as a multiple (15.1×), so the chip stays short and on one line.
+        $isMultiple = ! $rate && $before > 0 && $change > 999;
+
         return [
-            'text' => ($up ? '▲ +' : ($down ? '▼ −' : '')).number_format(abs($change), 1).($rate ? ' pts' : '%'),
-            'style' => $base.($good ? 'background: var(--pb-good-bg); color: var(--pb-good)' : ($bad ? 'background: var(--pb-bad-bg); color: var(--pb-bad)' : 'background: var(--pb-chip); color: var(--pb-soft)')),
+            'text' => $isMultiple ? '▲ '.number_format($current / $before, 1).'×' : ($up ? '▲ +' : ($down ? '▼ −' : '')).number_format(abs($change), 1).($rate ? ' pts' : '%'),
+            'style' => $base.($isMultiple ? 'white-space: nowrap; ' : '').($good ? 'background: var(--pb-good-bg); color: var(--pb-good)' : ($bad ? 'background: var(--pb-bad-bg); color: var(--pb-bad)' : 'background: var(--pb-chip); color: var(--pb-soft)')),
         ];
     };
 
@@ -1471,12 +1474,22 @@
                     <div class="grid gap-3" style="grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); padding: 16px">
                         @foreach ($craPerformance['rows'] as $row)
                             @php
-                                $craFigures = array_map(fn (array $month) => $craMonths[$month['key']][$row['user']->id] ?? ['gross' => 0.0, 'orders' => 0, 'aov' => null, 'convert_per_day' => null, 'leads_per_day' => null, 'segmentation_per_day' => null, 'broadcast_per_day' => null, 'untagged_per_day' => null, 'engagements_per_day' => null, 'ni' => null], $months);
+                                $craFigures = array_map(fn (array $month) => $craMonths[$month['key']][$row['user']->id] ?? ['gross' => 0.0, 'orders' => 0, 'aov' => null, 'convert_per_day' => null, 'leads_per_day' => null, 'segmentation_per_day' => null, 'broadcast_per_day' => null, 'untagged_per_day' => null, 'engagements_per_day' => null, 'ni' => null, 'part_month' => false], $months);
                                 $color = $craColor($row['user']);
                                 $craValues = array_column($craFigures, 'gross');
-                                // By default against her first month with sales in the range (a CRA who started later has none before).
+                                // By default against her first full month with sales in the range: a month she started partway
+                                // through (Lhea's account counts from Jul 29) would make the change meaningless. With no full month
+                                // yet, her first month with sales, named as a part month.
                                 $craFirst = collect($craValues)->search(fn (float $value) => $value > 0);
-                                $craBase = $craFirst !== false && $craFirst < $monthCount - 1 ? $craFirst : null;
+                                $craFull = collect($craFigures)->search(fn (array $figures, int $index) => $index < $monthCount - 1 && $figures['gross'] > 0 && ! $figures['part_month']);
+                                $craBase = $craFull !== false ? $craFull : ($craFirst !== false && $craFirst < $monthCount - 1 ? $craFirst : null);
+                                $craHint = match (true) {
+                                    $craBase === null => 'No earlier month with sales',
+                                    $craFigures[$craBase]['part_month'] => 'vs '.$months[$craBase]['label'].', a part month: no full month yet',
+                                    $craBase !== $craFirst => 'vs '.$months[$craBase]['label'].', her first full month',
+                                    $craBase > 0 => 'vs '.$months[$craBase]['label'].', the first month with sales',
+                                    default => 'last month vs first month picked',
+                                };
                                 $craPeak = max(1, ...$craValues);
                                 $craY = fn (float $value) => round($value / $craPeak * 88, 2);
                                 $craX = fn (int $index) => round(($index + .5) / $monthCount * 100, 2);
@@ -1521,7 +1534,7 @@
                                                 @php
                                                     $isOpen = $isRunning && $index === $monthCount - 1;
                                                     $before = $index > 0 ? $craFigures[$index - 1] : null;
-                                                    $dotChange = $index === 0 ? 'First month picked' : ($before['gross'] > 0 ? 'vs '.$months[$index - 1]['label'].' '.$chip($isOpen ? $paced($figures['gross']) : $figures['gross'], $before['gross'])['text'].($isOpen ? ', at its pace' : '') : 'No sales in '.$months[$index - 1]['label']);
+                                                    $dotChange = $index === 0 ? 'First month picked' : ($before['part_month'] ? 'vs '.$months[$index - 1]['label'].', a part month' : ($before['gross'] > 0 ? 'vs '.$months[$index - 1]['label'].' '.$chip($isOpen ? $paced($figures['gross']) : $figures['gross'], $before['gross'])['text'].($isOpen ? ', at its pace' : '') : 'No sales in '.$months[$index - 1]['label']));
                                                     $left = $craX($index);
                                                     $tipShift = $left < 25 ? '0' : ($left > 75 ? '-100%' : '-50%');
                                                 @endphp
@@ -1548,7 +1561,7 @@
 
                                 <div style="padding-top: 12px; border-top: 1px solid var(--pb-line)">
                                     <div data-cra-compare="default">
-                                        @include('presentation-board._cra-compare', ['cur' => $monthCount - 1, 'base' => $craBase, 'craRow' => $row, 'hint' => $craBase === null ? 'No earlier month with sales' : ($craBase > 0 ? 'vs '.$months[$craBase]['label'].', the first month with sales' : 'last month vs first month picked')])
+                                        @include('presentation-board._cra-compare', ['cur' => $monthCount - 1, 'base' => $craBase, 'craRow' => $row, 'hint' => $craHint])
                                     </div>
                                     @foreach ($craFigures as $index => $figures)
                                         <div data-cra-compare="{{ $index }}" hidden>
@@ -1565,6 +1578,7 @@
                             ...$gridRowOf($row['user']->displayName(), fn (string $key) => [
                                 'gross' => (float) ($craMonths[$key][$row['user']->id]['gross'] ?? 0),
                                 'orders' => (int) ($craMonths[$key][$row['user']->id]['orders'] ?? 0),
+                                'part' => (bool) ($craMonths[$key][$row['user']->id]['part_month'] ?? false),
                             ]),
                             'rank' => $row['rank'],
                             'color' => $craColor($row['user']),

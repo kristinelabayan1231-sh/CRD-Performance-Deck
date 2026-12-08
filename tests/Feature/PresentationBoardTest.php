@@ -894,6 +894,68 @@ class PresentationBoardTest extends TestCase
             ->assertDontSee('These figures appear after the next scheduled refresh.');
     }
 
+    public function test_a_cra_card_compares_with_her_first_full_month_not_one_she_started_partway(): void
+    {
+        Cache::forever(PresentationBoard::CACHE_KEY, $this->snapshot());
+        $month = fn (float $gross, int $orders) => [$this->cra->id => ['gross' => $gross, 'orders' => $orders, 'ni' => null]];
+        // Her account counts from Jul 29: three July orders, then whole months.
+        Cache::forever(PresentationBoardCras::CACHE_KEY, [
+            'months' => [
+                '2026-06' => $month(0, 0),
+                '2026-07' => $month(3000, 3),
+                '2026-08' => $month(350000, 400),
+                '2026-09' => $month(360000, 410),
+                '2026-10' => $month(340000, 400),
+                '2026-11' => $month(70000, 80),
+            ],
+            'high_value' => [],
+        ]);
+
+        $this->actingAs($this->supervisor)->get(route('presentation-board.index', ['from' => '2026-07', 'to' => '2026-11']))
+            ->assertOk()
+            ->assertSeeInOrder(['data-cra-compare="default"', 'Nov 1–6 vs Aug', 'vs Aug, her first full month', '₱350K'], false)
+            // August against July: the month she started partway is named, not compared.
+            ->assertSeeInOrder(['data-cra-dot="1"', 'vs Jul, a part month'], false)
+            ->assertSeeInOrder(['data-cra-compare="1"', 'Aug vs Jul', '₱350K', '₱3,000', 'part month'], false)
+            ->assertSeeInOrder(['CRAs by month, side by side', 'Regina', '₱3,000', 'part month', '₱350K', '400 orders', '₱360K', '▲ +2.9%'], false)
+            ->assertDontSee('11,566.7%');
+    }
+
+    public function test_a_cra_with_no_full_month_yet_is_compared_with_her_part_month_and_says_so(): void
+    {
+        Cache::forever(PresentationBoard::CACHE_KEY, $this->snapshot());
+        Cache::forever(PresentationBoardCras::CACHE_KEY, [
+            'months' => [
+                '2026-09' => [$this->cra->id => ['gross' => 0.0, 'orders' => 0, 'ni' => null]],
+                '2026-10' => [$this->cra->id => ['gross' => 1000.0, 'orders' => 1, 'ni' => null]],
+                '2026-11' => [$this->cra->id => ['gross' => 30000.0, 'orders' => 30, 'ni' => null]],
+            ],
+            'high_value' => [],
+        ]);
+
+        $this->actingAs($this->supervisor)->get(route('presentation-board.index', ['from' => '2026-10', 'to' => '2026-11']))
+            ->assertOk()
+            ->assertSeeInOrder(['data-cra-compare="default"', 'Nov 1–6 vs Oct', 'vs Oct, a part month: no full month yet', '₱30K', '₱1,000', 'part month'], false);
+    }
+
+    public function test_a_change_over_tenfold_reads_as_a_multiple(): void
+    {
+        Cache::forever(PresentationBoard::CACHE_KEY, $this->snapshot());
+        Cache::forever(PresentationBoardCras::CACHE_KEY, [
+            'months' => [
+                '2026-08' => [$this->cra->id => ['gross' => 10000.0, 'orders' => 10, 'ni' => null]],
+                '2026-09' => [$this->cra->id => ['gross' => 10000.0, 'orders' => 10, 'ni' => null]],
+                '2026-10' => [$this->cra->id => ['gross' => 200000.0, 'orders' => 200, 'ni' => null]],
+            ],
+            'high_value' => [],
+        ]);
+
+        $this->actingAs($this->supervisor)->get(route('presentation-board.index', ['from' => '2026-09', 'to' => '2026-10']))
+            ->assertOk()
+            ->assertSeeInOrder(['CRAs by month, side by side', 'Regina', '₱200K', '▲ 20.0×'], false)
+            ->assertDontSee('+1,900.0%');
+    }
+
     public function test_an_exclusive_cra_gets_their_own_section_and_other_cras_do_not(): void
     {
         $this->sale('2026-11-03', 1000);
