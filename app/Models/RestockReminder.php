@@ -126,6 +126,54 @@ class RestockReminder extends Model
     }
 
     /**
+     * Days from the text before to automatic follow-up $number (sms_reminders.follow_up_gaps: day 3, 7 and 14 after the
+     * first text).
+     */
+    public static function followUpGap(int $number): int
+    {
+        $gaps = config('sms_reminders.follow_up_gaps');
+
+        return (int) ($gaps[$number] ?? (end($gaps) ?: self::FOLLOW_UP_DAYS));
+    }
+
+    /**
+     * Whether the customer's product ran out sms_reminders.lapsed_days or more before $day: they get the first text with
+     * promos and fewer follow-ups.
+     */
+    public function isLapsedOn(CarbonImmutable $day): bool
+    {
+        return $this->run_out_on !== null && $this->run_out_on->lte($day->subDays((int) config('sms_reminders.lapsed_days')));
+    }
+
+    /**
+     * The automatic follow-ups this customer gets: fewer for one who was lapsed on the day of their first text ($day is
+     * this text's day; a follow-up's first text was its gaps before it).
+     */
+    public function maxFollowUpsOn(CarbonImmutable $day): int
+    {
+        $firstDay = $day->subDays(collect(range(1, max(1, $this->follow_up_number)))
+            ->sum(fn (int $number) => $this->follow_up_number > 0 ? self::followUpGap($number) : 0));
+
+        return $this->isLapsedOn($firstDay) ? (int) config('sms_reminders.lapsed_follow_ups') : self::MAX_FOLLOW_UPS;
+    }
+
+    /**
+     * Who gets texted first: follow-ups due, then customers who ran out in the last 7 days (they order the most), then
+     * those running out in the next 7 days, then the rest, then lapsed ones (ran out lapsed_days or more ago); within each,
+     * the latest day first.
+     */
+    public function scopeOrderByPriority(Builder $query, CarbonImmutable $today): Builder
+    {
+        $day = fn (int $days) => $today->addDays($days)->toDateString();
+        $runOut = 'date(run_out_on)';
+
+        return $query->orderBy('kind')
+            ->orderByRaw("case when run_out_on is null then 3 when {$runOut} between ? and ? then 0 when {$runOut} > ? and {$runOut} <= ? then 1"
+                ." when {$runOut} > ? then 2 else 4 end", [$day(-7), $day(0), $day(0), $day(7), $day(-1 * (int) config('sms_reminders.lapsed_days'))])
+            ->orderByDesc('remind_on');
+    }
+
+    /**
      * What the text is for: [label, detail], e.g. ["Follow-up 1 of 3", "Automatic"] or ["Tracker list", "Out of stock Oct 1 and Oct 2"].
      *
      * @return array{0: string, 1: string}
@@ -133,7 +181,7 @@ class RestockReminder extends Model
     public function why(): array
     {
         if ($this->isFollowUp()) {
-            $label = $this->scheduled_by ? 'Follow-up' : 'Follow-up '.$this->follow_up_number.' of '.self::MAX_FOLLOW_UPS;
+            $label = $this->scheduled_by ? 'Follow-up' : 'Follow-up '.$this->follow_up_number.' of '.$this->maxFollowUpsOn($this->remind_on);
 
             return [$label, $this->scheduled_by ? 'Scheduled by '.($this->scheduler?->displayName() ?? 'a CRA') : 'Automatic, no reorder yet'];
         }

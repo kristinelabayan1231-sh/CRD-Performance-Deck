@@ -15,8 +15,9 @@ use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
 /**
- * SMS Reminders → Templates: each CRA's own restock texts per product and customer type, and the name she goes by in
- * them ({cra_name}). A CRA sees and edits only hers; someone who can see every CRA's texts picks the CRA.
+ * SMS Reminders → Templates: each CRA's own restock texts per product and customer type (reminders, the first text with
+ * promos for first-time buyers and lapsed customers, follow-ups; {promos} lists the promos she ticks), and the name she
+ * goes by in them ({cra_name}). A CRA sees and edits only hers; someone who can see every CRA's texts picks the CRA.
  */
 class SmsTemplateController extends Controller
 {
@@ -38,6 +39,8 @@ class SmsTemplateController extends Controller
             'selected' => $request->query('new') ? null : ($templates->firstWhere('id', (int) $request->query('template')) ?? $templates->first()),
             'products' => $products,
             'followUps' => self::followUpsByProduct($templates, $products),
+            // First text with promos: the one for any product first, then by product
+            'firstTimes' => $templates->where('purpose', SmsTemplate::FIRST_TIME)->sortBy(fn (SmsTemplate $template) => [$template->product_id === null ? 0 : 1, $template->product?->name])->values(),
             // Promos by product (SmsPromoController) and the promo message the AI agent sends
             'promos' => SmsPromo::where('user_id', $owner?->id)->orderBy('price')->orderBy('id')->get()->groupBy('product_id'),
             'promoBody' => $owner ? SmsPromos::bodyFor($owner) : (string) config('sms_reminders.promo_body'),
@@ -50,7 +53,7 @@ class SmsTemplateController extends Controller
     {
         $owner = self::owner($request);
         abort_unless($owner, 404);
-        $template = SmsTemplate::create([...$this->validated($request), 'user_id' => $owner->id, 'updated_by' => $request->user()->id]);
+        $template = SmsTemplate::create([...$this->validated($request, $owner), 'user_id' => $owner->id, 'updated_by' => $request->user()->id]);
 
         return redirect()->route('sms-reminders.templates.index', self::query($request, $owner, ['template' => $template->id]))->with('status', "Template \"{$template->name}\" added.");
     }
@@ -58,7 +61,7 @@ class SmsTemplateController extends Controller
     public function update(Request $request, SmsTemplate $smsTemplate): RedirectResponse
     {
         $this->authorizeOwner($request->user(), $smsTemplate);
-        $smsTemplate->update([...$this->validated($request), 'updated_by' => $request->user()->id]);
+        $smsTemplate->update([...$this->validated($request, $smsTemplate->owner), 'updated_by' => $request->user()->id]);
 
         return redirect()->route('sms-reminders.templates.index', self::query($request, $smsTemplate->owner, ['template' => $smsTemplate->id]))->with('status', "Template \"{$smsTemplate->name}\" saved.");
     }
@@ -138,9 +141,9 @@ class SmsTemplateController extends Controller
     }
 
     /**
-     * @return array{name: string, purpose: string, product_id: ?int, customer_type: ?string, body: string, is_active: bool}
+     * @return array{name: string, purpose: string, product_id: ?int, customer_type: ?string, body: string, is_active: bool, promo_ids: ?list<int>}
      */
-    private function validated(Request $request): array
+    private function validated(Request $request, ?User $owner): array
     {
         $data = $request->validate([
             'name' => ['required', 'string', 'max:100'],
@@ -149,7 +152,14 @@ class SmsTemplateController extends Controller
             'customer_type' => ['nullable', Rule::in(array_keys(config('sms_reminders.customer_types')))],
             'body' => ['required', 'string', 'max:480'],
             'is_active' => ['sometimes', 'boolean'],
+            'promo_ids' => ['nullable', 'array'],
+            'promo_ids.*' => ['integer'],
         ], [], ['body' => 'message']);
+
+        // Ticked promos: only the CRA's own, for the template's product; none ticked = all in effect.
+        $productId = $data['product_id'] ?? null;
+        $ticked = $productId && str_contains($data['body'], '{promos}') ? SmsPromo::where('user_id', $owner?->id)->where('product_id', $productId)
+            ->whereIn('id', $data['promo_ids'] ?? [])->orderBy('price')->orderBy('id')->pluck('id')->all() : [];
 
         return [
             'name' => $data['name'],
@@ -158,6 +168,7 @@ class SmsTemplateController extends Controller
             'product_id' => $data['product_id'] ?? null,
             'customer_type' => $data['customer_type'] ?? null,
             'is_active' => $request->boolean('is_active'),
+            'promo_ids' => $ticked === [] ? null : $ticked,
         ];
     }
 }

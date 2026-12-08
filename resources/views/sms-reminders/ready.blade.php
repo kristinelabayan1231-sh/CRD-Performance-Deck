@@ -31,7 +31,7 @@
                 <form method="GET" action="{{ route('sms-reminders.ready.index') }}" class="grid gap-2 border-b border-line p-3">
                     <input type="search" name="q" value="{{ request('q') }}" placeholder="Search name or number" aria-label="Search name or number" class="{{ $control }}">
                     @if (request('cra'))<input type="hidden" name="cra" value="{{ request('cra') }}">@endif
-                    <p class="text-xs text-muted">Replied YES and haven't ordered since. Newest first.</p>
+                    <p class="text-xs text-muted">Replied YES and haven't ordered since. Newest first. Call within {{ intdiv((int) config('sms_ai.call_within_minutes'), 60) }} hours of their YES (counted in your shift): after that it turns red.</p>
                 </form>
                 @if ($threads->isEmpty())
                     <p class="px-4 py-10 text-center text-sm text-muted">Nobody is waiting for their order.</p>
@@ -57,8 +57,11 @@
                                    class="flex min-w-0 flex-1 gap-2.5 px-3.5 py-3 hover:bg-brand-50/60">
                                     <span class="grid size-8.5 shrink-0 place-items-center rounded-full border border-brand-500 bg-white text-[0.6875rem] font-bold">{{ \Illuminate\Support\Str::of($row['name'] ?: '?')->explode(' ')->take(2)->map(fn ($part) => mb_substr($part, 0, 1))->join('') }}</span>
                                     <span class="grid min-w-0 flex-1 gap-0.5">
+                                        {{-- How long the YES has waited; red once the call is overdue (within her shift) --}}
+                                        @php($rowCra = $cras->firstWhere('id', $row['user_id']))
+                                        @php($overdue = $rowCra && now()->greaterThan(\App\Support\SmsAiSettings::callDueAt($rowCra, $row['last_at']->toImmutable())))
                                         <span class="flex justify-between gap-2"><strong class="truncate text-sm">{{ $row['name'] ?: $row['number'] }}</strong>
-                                            <span class="shrink-0 text-[0.6875rem] text-muted">{{ $row['last_at']->timezone($tz)->isToday() ? $row['last_at']->timezone($tz)->format('g:i A') : ($row['last_at']->timezone($tz)->isYesterday() ? 'Yesterday' : $row['last_at']->timezone($tz)->format('M j')) }}</span></span>
+                                            <span @class(['shrink-0 text-[0.6875rem]', 'font-bold text-coral-700' => $overdue, 'text-muted' => ! $overdue])>@if ($overdue)Call overdue · @endif{{ $row['last_at']->timezone($tz)->isToday() ? $row['last_at']->timezone($tz)->format('g:i A') : ($row['last_at']->timezone($tz)->isYesterday() ? 'Yesterday' : $row['last_at']->timezone($tz)->format('M j')) }}</span></span>
                                         <span class="truncate text-[0.8125rem] text-[#44443f]">“{{ $row['last_text'] }}”</span>
                                         @php($rowFlow = $aiFlows[$row['phone_key']] ?? null)
                                         @if ($rowFlow?->stage === \App\Models\SmsAiFlow::CONFIRMED)
@@ -107,6 +110,58 @@
                             <p class="text-sm">{{ $panelFlow->note }}</p>
                         </div>
                     @endif
+                    {{-- Said yes, but not interested on the call: the reason, and off this list --}}
+                    @php($notInterestedOpen = $errors->has('reason') || $errors->has('note') || $errors->has('follow_up_on'))
+                    <div class="flex justify-end px-3 pt-3">
+                        <button type="button" data-open-dialog="not-interested-dialog" class="h-9 rounded-lg border border-ink bg-ink px-3.5 text-xs font-semibold text-white hover:bg-[#2a2a2a]">Not interested</button>
+                    </div>
+                    <dialog id="not-interested-dialog" @if ($notInterestedOpen) data-open-now @endif aria-labelledby="not-interested-title" class="m-auto w-[min(28rem,calc(100vw-2rem))] rounded-2xl border border-line p-0 shadow-xl backdrop:bg-ink/45">
+                        <form method="POST" action="{{ route('sms-reminders.ready.not-interested', array_filter(['phoneKey' => $phone, 'cra' => request('cra')])) }}">
+                            @csrf
+                            <header class="flex items-start gap-3 border-b border-line px-5 py-4">
+                                <div class="flex-1">
+                                    <h2 id="not-interested-title" class="text-base font-semibold">{{ $latest->firstName() ?: 'They' }} said yes, but not interested on the call</h2>
+                                    <p class="text-sm text-muted">Why? The reason goes to Reasons and AI Performance.</p>
+                                </div>
+                                <button type="button" data-close-dialog aria-label="Close" class="text-xl leading-none text-muted hover:text-ink">×</button>
+                            </header>
+                            <fieldset class="grid gap-2 px-5 py-4">
+                                <legend class="mb-2 text-xs font-semibold text-muted">Reason</legend>
+                                @foreach (\App\Http\Controllers\ReadyToOrderController::NOT_INTERESTED_REASONS as $reasonKey => $reasonLabel)
+                                    <label class="flex items-center gap-2.5 rounded-lg border border-line px-3 py-2.5 text-sm has-checked:border-brand-500 has-checked:bg-brand-50">
+                                        <input type="radio" name="reason" value="{{ $reasonKey }}" required @checked(old('reason', 'has_stock') === $reasonKey) class="size-4 accent-brand-600">
+                                        <span class="font-semibold">{{ $reasonLabel }}</span>
+                                    </label>
+                                    @if ($reasonKey === 'has_stock')
+                                        <label class="flex items-center gap-2 pl-9 text-sm">Follow up on
+                                            <input type="date" name="follow_up_on" value="{{ old('follow_up_on', now($tz)->addWeeks(3)->toDateString()) }}" min="{{ now($tz)->addDay()->toDateString() }}" class="h-9 rounded-lg border border-line px-2 text-sm">
+                                        </label>
+                                    @endif
+                                @endforeach
+                                <label class="grid gap-1 text-sm">Note <span class="text-xs text-muted">(needed for Other)</span>
+                                    <input type="text" name="note" maxlength="500" value="{{ old('note') }}" class="h-9 rounded-lg border border-line px-2.5 text-sm">
+                                </label>
+                                @if ($notInterestedOpen)
+                                    <p role="alert" class="text-sm text-coral-700">{{ $errors->first('reason') ?: $errors->first('note') ?: $errors->first('follow_up_on') }}</p>
+                                @endif
+                            </fieldset>
+                            <p class="px-5 pb-3 text-xs leading-relaxed text-muted">They leave Ready to order and show as Not interested in Conversations. Automatic follow-ups stop, except "May stock pa", which gets one follow-up on the day above. No text is sent.</p>
+                            <footer class="flex justify-end gap-2 border-t border-line bg-canvas/50 px-5 py-3">
+                                <button type="button" data-close-dialog class="h-9 rounded-lg border border-line bg-white px-4 text-sm font-semibold">Cancel</button>
+                                <button type="submit" class="h-9 rounded-lg bg-ink px-4 text-sm font-semibold text-white">Save</button>
+                            </footer>
+                        </form>
+                    </dialog>
+                    <script>
+                        (() => {
+                            const dialog = document.getElementById('not-interested-dialog');
+                            document.querySelectorAll('[data-open-dialog="not-interested-dialog"]').forEach((button) => button.addEventListener('click', () => dialog.showModal()));
+                            dialog.querySelectorAll('[data-close-dialog]').forEach((button) => button.addEventListener('click', () => dialog.close()));
+                            if (dialog.hasAttribute('data-open-now')) {
+                                dialog.showModal();
+                            }
+                        })();
+                    </script>
                     <nav aria-label="Customer panel tabs" class="grid grid-cols-2 border-b border-line">
                         @foreach (['info' => ['Information', route('sms-reminders.ready.index', $query(['phone' => $phone]))], 'order' => ['Create order', route('sms-reminders.ready.index', $query(['phone' => $phone, 'order' => 1]))]] as $key => [$label, $url])
                             <a href="{{ $url }}" @if ($tab === $key) aria-current="page" @endif

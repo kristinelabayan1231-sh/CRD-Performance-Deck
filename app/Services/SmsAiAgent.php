@@ -26,8 +26,10 @@ use Throwable;
  * reply is saved, or at the start of her shift for one that came in before it) is read by Claude (SmsAiBrain), which
  * only says what the reply means. SmsAiOrderFlow decides what happens: promos, the order confirmation, the draft for
  * Ready to order, asking why not, or the CRA. Every text it sends is the system's, signed with her name in texts. It
- * answers no product questions, prices or complaints: those go to the CRA. Customers she took over, replies outside her
- * shift and every reply once the month's spend limit is reached go by SmsReplyReader's rules instead.
+ * answers no product questions, prices or complaints: those go to the CRA. Customers she took over, replies outside its
+ * hours (sms_ai.hours, answered when they start) and every reply once the month's spend limit is reached go by
+ * SmsReplyReader's rules instead. A STOP is opted out at once and asked why once (askWhyOnStop); a YES with no order by
+ * the next day gets one nudge (nudgeQuietYeses).
  */
 class SmsAiAgent
 {
@@ -56,7 +58,7 @@ class SmsAiAgent
     public function __construct(private SmsAiBrain $brain, private SmsSender $sender, private SmsReplyFollowUps $followUps, private SmsAiOrderFlow $flow) {}
 
     /**
-     * Whether the AI answers this reply now: the CRA's agent is on, it's her shift, the reply came in after her agent was
+     * Whether the AI answers this reply now: the CRA's agent is on, it's within its hours, the reply came in after her agent was
      * switched on, no CRA has touched the customer's chat (touchedByCra), the customer wasn't taken over and the month's
      * spend limit isn't reached. STOP keeps its own instant confirmation.
      */
@@ -140,7 +142,8 @@ class SmsAiAgent
         $ctx = $this->facts($reply, $text, $cra);
 
         try {
-            $decision = $this->decide($cra, $this->context($ctx, $state, $this->conversation($reply)), $reply->id);
+            $decision = self::quickDecision($state, (string) $reply->body)
+                ?? $this->decide($cra, $this->context($ctx, $state, $this->conversation($reply)), $reply->id);
         } catch (Throwable $e) {
             report($e);
             SmsAiCall::create(['user_id' => $cra?->id, 'sms_reply_id' => $reply->id, 'model' => (string) config('sms_ai.model'), 'error' => mb_substr($e->getMessage(), 0, 250)]);
@@ -208,7 +211,6 @@ class SmsAiAgent
             'ai_read_at' => now(),
             'handled_at' => $effects['handled'] ? now() : null,
         ]);
-        $this->followUps->apply($reply);
 
         if ($effects['reason']) {
             $saved = $effects['reason']['id'] ? SmsDeclineReason::find($effects['reason']['id']) : null;
@@ -220,6 +222,12 @@ class SmsAiAgent
             }
             $state['reason_id'] = $saved->id;
         }
+
+        // OK to be reminded after STOP: off the opt-out list before the follow-up is added.
+        if ($effects['opt_in'] ?? false) {
+            DoNotText::where('phone_key', $reply->phone_key)->delete();
+        }
+        $this->followUps->apply($reply);
 
         if ($effects['opt_out'] && ! DoNotText::has($reply->phone_key)) {
             DoNotText::create(['phone_key' => $reply->phone_key, 'reason' => $effects['opt_out'] === 'opt_out' ? 'Replied asking to stop (AI)' : 'Replied: wrong number (AI)']);
@@ -253,6 +261,113 @@ class SmsAiAgent
                     'phone_number' => $reply->phone_number, 'body' => $body, 'sent_at' => now(), 'is_ai' => true]);
             }
         }
+    }
+
+    /**
+     * Whether a STOP is asked why (askWhyOnStop) instead of the plain confirmation: the CRA's agent is on and it's within
+     * its hours. The question is a fixed text, so the spend limit doesn't matter.
+     */
+    public function asksWhyOnStop(SmsReply $reply): bool
+    {
+        return $reply->kind === SmsReply::STOP && $reply->restock_reminder_id !== null
+            && SmsAiSettings::worksFor($reply->cra) && SmsAiSettings::answersNow($reply->cra);
+    }
+
+    /**
+     * STOP: opted out at once (follow-ups cancelled), with one text asking why; their answer is read like any reply
+     * (SmsAiOrderFlow::stopAnswered).
+     */
+    public function askWhyOnStop(SmsReply $reply): void
+    {
+        $reply->loadMissing(['reminder', 'cra']);
+        $text = $reply->reminder;
+        $cra = $reply->cra;
+        $step = SmsAiOrderFlow::stopAsked([], $text->firstName() ?: '', $cra?->smsName() ?? '', (string) $reply->body);
+
+        $this->apply($reply, $text, $cra, null, ['category' => 'opt_out', 'summary' => 'Asked to stop the texts'], $step);
+    }
+
+    /**
+     * A list text or follow-up with promos went out: the customer's pick ("1") continues from there, as after the AI's
+     * own promo message.
+     *
+     * @param  list<array{number: int, promo_id: int, name: string, price: int, quantity: int}>  $offered
+     */
+    public function offered(RestockReminder $text, array $offered): void
+    {
+        SmsAiFlow::create(['phone_key' => $text->phone_key, 'user_id' => $text->user_id, 'restock_reminder_id' => $text->id,
+            'product_id' => $text->product_id, 'stage' => SmsAiFlow::OFFERED, 'offered' => $offered]);
+    }
+
+    /**
+     * Customers of these CRAs who said YES before today (the last 3 days), still have no order and haven't been nudged:
+     * one text asking if the order is still on, up to $most a run. Not those who confirmed an order by text, are in the
+     * middle of one with the AI, were texted by their CRA since, or opted out.
+     *
+     * @param  list<int>  $craIds
+     * @return int nudges sent
+     */
+    public function nudgeQuietYeses(array $craIds, int $most): int
+    {
+        if ($craIds === []) {
+            return 0;
+        }
+
+        $tz = config('segmentation.timezone');
+        $todayStart = SmsSettings::now()->startOfDay()->utc();
+        $yeses = SmsReply::with(['reminder', 'cra'])->wantsToReorder()->whereIn('user_id', $craIds)->whereNull('nudged_at')
+            ->where('received_at', '<', $todayStart)->where('received_at', '>=', $todayStart->subDays(3))
+            ->orderBy('received_at')->limit($most * 10)->get()->unique('phone_key');
+        $sent = 0;
+
+        foreach ($yeses as $yes) {
+            if ($sent >= $most) {
+                break;
+            }
+
+            $since = CarbonImmutable::parse($yes->received_at);
+            $quiet = ! DoNotText::has($yes->phone_key)
+                && ! SmsReply::where('phone_key', $yes->phone_key)->whereNotNull('nudged_at')->where('received_at', '>=', $since->subDays(3))->exists()
+                && ! PancakeOrder::counted()->where('phone_key', $yes->phone_key)->where('ordered_on', '>=', $since->timezone($tz)->toDateString())->exists()
+                && ! SmsAiFlow::where('phone_key', $yes->phone_key)->whereIn('stage', [...SmsAiFlow::OPEN, SmsAiFlow::CONFIRMED])->where('updated_at', '>=', $since)->exists()
+                && ! SmsMessage::whereIn('restock_reminder_id', RestockReminder::where('phone_key', $yes->phone_key)->select('id'))
+                    ->whereNotNull('sent_by')->where('sent_at', '>=', $since)->exists();
+
+            // Looked at once either way, so a customer isn't checked every minute.
+            SmsReply::where('phone_key', $yes->phone_key)->wantsToReorder()->whereNull('nudged_at')->update(['nudged_at' => now()]);
+
+            if (! $quiet || ! $yes->cra || ! $yes->reminder) {
+                continue;
+            }
+
+            $body = trim(strtr((string) config('sms_ai.texts.yes_nudge'), ['{first_name}' => $yes->reminder->firstName() ?: 'po', '{cra_name}' => $yes->cra->smsName()]));
+            if ($this->sender->send($yes->cra, $yes->phone_number, $body) === SmsSender::SENT) {
+                SmsMessage::create(['restock_reminder_id' => $yes->restock_reminder_id, 'phone_user_id' => $yes->cra->id, 'sent_by' => null,
+                    'phone_number' => $yes->phone_number, 'body' => $body, 'sent_at' => now(), 'is_ai' => true]);
+                $sent++;
+            }
+        }
+
+        return $sent;
+    }
+
+    /**
+     * A reply read without Claude: 1, 2 or 3 to the STOP question, OK to "may we remind you?". Null: Claude reads it.
+     *
+     * @param  array<string, mixed>  $state
+     * @return array{category: string, summary: string, promo_number: ?int, same_as_last: bool, items: list<array{product: string, quantity: int}>, new_address: ?string, follow_up_on: ?string, reason_category: ?string}|null
+     */
+    public static function quickDecision(array $state, string $body): ?array
+    {
+        $answer = mb_strtolower(trim($body, " \t\n\r.!"));
+        $category = match ($state['stage']) {
+            SmsAiFlow::STOP_ASKED => ['1' => 'has_stock', '2' => 'not_interested', '3' => 'reason'][$answer] ?? null,
+            SmsAiFlow::REMIND_ASKED => in_array($answer, ['ok', 'okay', 'oo', 'opo', 'yes', 'sige', 'ok po', 'sige po', 'yes po', 'oo po'], true) ? 'confirmed' : null,
+            default => null,
+        };
+
+        return $category === null ? null : ['category' => $category, 'summary' => 'Replied "'.trim($body).'"', 'promo_number' => null, 'same_as_last' => false,
+            'items' => [], 'new_address' => null, 'follow_up_on' => null, 'reason_category' => $category === 'not_interested' ? 'not_needed' : null];
     }
 
     /**
@@ -376,12 +491,15 @@ class SmsAiAgent
     private function context(array $ctx, array $state, array $lines): string
     {
         $waiting = match ($state['stage']) {
-            SmsAiFlow::OFFERED => "We sent these promos and wait for their pick (a number):\n".SmsAiOrderFlow::promoLines($state['offered']),
+            SmsAiFlow::OFFERED => ($state['note'] === SmsAiFlow::ASKED_PICK ? 'They said yes; we asked which promo. ' : '')
+                ."We sent these promos and wait for their pick (a number):\n".SmsAiOrderFlow::promoLines($state['offered']),
             SmsAiFlow::ASKED_SAME => 'We asked if they will order the same as their last order: '
                 .(collect($state['form']['items'] ?? [])->map(fn (array $item) => $item['quantity'].' '.$item['name'])->join(', ') ?: $ctx['product_name']),
             SmsAiFlow::CONFIRMING => "We sent this order confirmation and wait for their YES or a change:\n".SmsAiOrderFlow::itemLines($state['items'])
                 ."\nAddress: ".trim(($state['form']['address'] ?? '').' '.($state['form']['location'] ?? '')),
             SmsAiFlow::REASON_ASKED => 'We asked why they will not order now.',
+            SmsAiFlow::STOP_ASKED => 'They asked to stop the texts; we asked why: 1) still has stock (has_stock) 2) does not need it any more (not_interested) 3) other (reason).',
+            SmsAiFlow::REMIND_ASKED => 'They still have stock; we asked if we may remind them when it runs low (OK = confirmed).',
             SmsAiFlow::ASKED_UNCLEAR => 'We asked them once what they meant.',
             default => ($ctx['said_yes'] ?? false)
                 ? 'They already said yes to reordering: they are on Ready to order, get no more restock follow-ups, and their CRA will call to confirm the order.'
@@ -427,7 +545,7 @@ class SmsAiAgent
         - unclear: you can't tell what they mean.
 
         promo_number only for a number of the promos sent. items only when they name a quantity; product is the product's
-        name as listed (empty for their own product). reason_category: has_stock, later, price, no_results, side_effect,
+        name as listed (empty for their own product). reason_category: has_stock, later, price, no_results, side_effect, not_needed,
         switched, already_ordered, other (or null). summary: one short English line for the CRA.
         TXT;
     }

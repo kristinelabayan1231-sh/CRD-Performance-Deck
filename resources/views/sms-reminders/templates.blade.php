@@ -56,13 +56,64 @@
         @endif
 
         @if ($owner)
+            {{-- First text with promos: instead of the reminder for first-time buyers and customers who ran out 30+ days ago --}}
+            @php($firstTimeDefault = $firstTimes->firstWhere('product_id', null))
+            <section aria-labelledby="first-time-title" class="overflow-hidden rounded-xl border border-line bg-white shadow-sm">
+                <header class="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-canvas/50 px-4 py-3">
+                    <div class="max-w-3xl">
+                        <h2 id="first-time-title" class="text-sm font-semibold">First text for first-time buyers</h2>
+                        <p class="text-xs text-muted">Goes out instead of the product reminder to customers with only 1 order, and to customers whose product ran out {{ config('sms_reminders.lapsed_days') }}+ days ago. Repeat and VIP customers keep the normal reminder. <strong class="text-ink">{promos}</strong> becomes the promos you tick, numbered, from your Promos by product; with none in effect, the normal reminder goes instead.</p>
+                    </div>
+                    <a href="{{ route('sms-reminders.templates.index', $whose + ['new' => 1, 'purpose' => \App\Models\SmsTemplate::FIRST_TIME]) }}#template-form"
+                       class="inline-flex h-8 items-center rounded-full border border-line bg-white px-3.5 text-xs font-semibold text-ink hover:border-ink">+ Text for a product</a>
+                </header>
+                <table class="w-full text-sm">
+                    <thead class="text-left text-[0.6875rem] font-semibold tracking-wide text-muted uppercase">
+                        <tr><th scope="col" class="px-4 py-2">Product</th><th scope="col" class="px-4 py-2">Text</th><th scope="col" class="px-4 py-2">Promos included</th><th scope="col" class="px-4 py-2"><span class="sr-only">Change</span></th></tr>
+                    </thead>
+                    <tbody class="divide-y divide-line">
+                        @unless ($firstTimeDefault)
+                            <tr>
+                                <td class="px-4 py-2.5 font-semibold whitespace-nowrap">All products <span class="block text-xs font-normal text-muted">Default</span></td>
+                                <td class="px-4 py-2.5 text-muted">Not set: first-time buyers get the normal reminder.</td>
+                                <td class="px-4 py-2.5 text-muted">—</td>
+                                <td class="px-4 py-2.5 text-right whitespace-nowrap"><a href="{{ route('sms-reminders.templates.index', $whose + ['new' => 1, 'purpose' => \App\Models\SmsTemplate::FIRST_TIME]) }}#template-form" class="inline-flex h-8 items-center rounded-full border border-line bg-white px-3.5 text-xs font-semibold text-ink hover:border-ink">Set text</a></td>
+                            </tr>
+                        @endunless
+                        @foreach ($firstTimes as $ftTemplate)
+                            @php($ftPromos = $ftTemplate->product_id ? $promos->get($ftTemplate->product_id, collect())->where('is_active', true)->when($ftTemplate->promo_ids, fn ($list) => $list->whereIn('id', $ftTemplate->promo_ids)) : collect())
+                            <tr @class(['opacity-60' => ! $ftTemplate->is_active])>
+                                <td class="px-4 py-2.5 font-semibold whitespace-nowrap">{{ $ftTemplate->product?->name ?? 'All products' }}@if (! $ftTemplate->product_id)<span class="block text-xs font-normal text-muted">Default</span>@endif @unless ($ftTemplate->is_active)<span class="block text-xs font-normal text-muted">Off</span>@endunless</td>
+                                <td class="px-4 py-2.5">{{ \Illuminate\Support\Str::limit($ftTemplate->body, 140) }}</td>
+                                <td class="px-4 py-2.5">
+                                    @if (! $ftTemplate->hasPromos())
+                                        <span class="text-xs text-muted">No {promos} in the text</span>
+                                    @elseif (! $ftTemplate->product_id)
+                                        <span class="rounded-full border border-line bg-canvas px-2 py-0.5 text-xs font-semibold">All in effect</span>
+                                    @else
+                                        <span class="flex flex-wrap gap-1">
+                                            @forelse ($ftPromos as $ftPromo)
+                                                <span class="rounded-full border border-brand-200 bg-brand-50 px-2 py-0.5 text-xs font-semibold">{{ $ftPromo->name }}</span>
+                                            @empty
+                                                <span class="text-xs text-coral-700">None in effect: the normal reminder goes</span>
+                                            @endforelse
+                                        </span>
+                                    @endif
+                                </td>
+                                <td class="px-4 py-2.5 text-right whitespace-nowrap"><a href="{{ route('sms-reminders.templates.index', $whose + ['template' => $ftTemplate->id]) }}#template-form" class="inline-flex h-8 items-center rounded-full border border-line bg-white px-3.5 text-xs font-semibold text-ink hover:border-ink">Edit</a></td>
+                            </tr>
+                        @endforeach
+                    </tbody>
+                </table>
+            </section>
+
             {{-- Follow-up by product: the text each product's customers get in their automatic follow-ups --}}
             @php($setCount = $followUps->filter(fn ($row) => $row['template'])->count())
             <section aria-labelledby="follow-up-products-title" class="overflow-hidden rounded-xl border border-line bg-white shadow-sm">
                 <header class="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-canvas/50 px-4 py-3">
                     <div>
                         <h2 id="follow-up-products-title" class="text-sm font-semibold">Follow-up text by product</h2>
-                        <p class="text-xs text-muted">A customer's automatic follow-ups use the text for the product of their last order. No text set: the built-in follow-up goes out.</p>
+                        <p class="text-xs text-muted">A customer's automatic follow-ups (day 3, 7 and 14) use the text for the product of their last order. No text set: the built-in follow-up goes out. Add <strong class="text-ink">{promos}</strong> to a follow-up to list the promos you tick.</p>
                     </div>
                     <span class="text-xs text-muted tabular-nums">{{ $setCount }} of {{ $followUps->count() }} products set</span>
                 </header>
@@ -246,7 +297,7 @@
                                 <span class="rounded-full bg-canvas px-2 py-0.5 text-[0.6875rem] font-semibold text-muted">Off</span>
                             @endunless
                         </span>
-                        <span class="text-xs text-muted">{{ $item->isFollowUp() ? 'Follow-up' : 'Reminder' }} · {{ $item->product?->name ?? 'Any product' }} · {{ $item->customerTypeLabel() }}</span>
+                        <span class="text-xs text-muted">{{ match ($item->purpose) { \App\Models\SmsTemplate::FOLLOW_UP => 'Follow-up', \App\Models\SmsTemplate::FIRST_TIME => 'First text with promos', default => 'Reminder' } }} · {{ $item->product?->name ?? 'Any product' }} · {{ $item->customerTypeLabel() }}</span>
                     </a>
                 @empty
                     <p class="px-4 py-6 text-sm text-muted">No templates yet: {{ $isOwn ? 'your' : 'these' }} customers get the built-in default until {{ $isOwn ? 'you add' : 'one is added' }}.</p>
@@ -266,12 +317,12 @@
 
                 <label class="flex flex-col gap-1.5 text-sm font-semibold">
                     Used for
-                    <select name="purpose" class="{{ $control }} font-normal">
+                    <select name="purpose" class="{{ $control }} font-normal" data-purpose>
                         @foreach (\App\Models\SmsTemplate::PURPOSES as $value => $purposeLabel)
                             <option value="{{ $value }}" @selected(old('purpose', $template?->purpose ?? $preset['purpose'] ?? \App\Models\SmsTemplate::REMINDER) === $value)>{{ $purposeLabel }}</option>
                         @endforeach
                     </select>
-                    <span class="text-xs font-normal text-muted">Reminders go out on the customer's reminder day; follow-ups 7 days after each text, for the product of their last order. Every active template can also be picked from the Text button's dropdown.</span>
+                    <span class="text-xs font-normal text-muted">Reminders go out on the customer's reminder day; the first text with promos instead of it to first-time buyers and customers who ran out {{ config('sms_reminders.lapsed_days') }}+ days ago; follow-ups on day 3, 7 and 14, for the product of their last order. Every active template can also be picked from the Text button's dropdown.</span>
                 </label>
 
                 <div class="grid gap-3 sm:grid-cols-2">
@@ -305,10 +356,30 @@
                         @endforeach
                     </div>
                     <textarea id="body" name="body" rows="5" required maxlength="480"
-                              class="w-full rounded-lg border border-line bg-white px-3 py-2.5 text-sm leading-relaxed focus:border-brand-500 focus:ring-2 focus:ring-brand-200 focus:outline-none">{{ old('body', $template?->body ?? config($preset['purpose'] === \App\Models\SmsTemplate::FOLLOW_UP ? 'sms_reminders.follow_up_body' : 'sms_reminders.default_body')) }}</textarea>
+                              class="w-full rounded-lg border border-line bg-white px-3 py-2.5 text-sm leading-relaxed focus:border-brand-500 focus:ring-2 focus:ring-brand-200 focus:outline-none">{{ old('body', $template?->body ?? config(match ($preset['purpose']) { \App\Models\SmsTemplate::FOLLOW_UP => 'sms_reminders.follow_up_body', \App\Models\SmsTemplate::FIRST_TIME => 'sms_reminders.first_time_body', default => 'sms_reminders.default_body' })) }}</textarea>
                     <p class="text-xs text-muted">"{{ config('sms_reminders.opt_out_line') }}" is added to the end when the message doesn't mention STOP.</p>
                     <p id="char-count" class="text-sm font-semibold" aria-live="polite"></p>
                 </div>
+
+                {{-- {promos}: which of the product's promos the text lists (none ticked = all in effect) --}}
+                @php($tickedPromos = array_map('intval', old('promo_ids', $template?->promo_ids ?? [])))
+                <fieldset id="promo-ticks" class="space-y-2" @if (! str_contains(old('body', $template?->body ?? ''), '{promos}') && $preset['purpose'] !== \App\Models\SmsTemplate::FIRST_TIME) hidden @endif>
+                    <legend class="text-sm font-semibold">Promos to include</legend>
+                    <p data-promo-any class="text-xs text-muted">For any product, {promos} lists all your promos in effect for the customer's product. Pick a product to choose which.</p>
+                    @foreach ($promos as $promoProductId => $productPromos)
+                        @foreach ($productPromos as $tickPromo)
+                            <label data-promo-product="{{ $promoProductId }}" data-promo-name="{{ $tickPromo->name }}" data-promo-price="{{ $tickPromo->priceForText() }}" data-promo-on="{{ $tickPromo->is_active ? 1 : 0 }}"
+                                   @class(['flex items-center gap-2.5 rounded-lg border border-line px-3 py-2 text-sm', 'opacity-60' => ! $tickPromo->is_active])>
+                                <input type="checkbox" name="promo_ids[]" value="{{ $tickPromo->id }}" @checked(in_array($tickPromo->id, $tickedPromos, true)) @disabled(! $tickPromo->is_active) class="size-4 rounded accent-brand-600">
+                                <span class="flex-1 font-semibold">{{ $tickPromo->name }}</span>
+                                <span class="tabular-nums">{{ $tickPromo->priceForText() }}</span>
+                                <span @class(['rounded-full px-2 py-0.5 text-[0.6875rem] font-semibold', 'bg-teal/15 text-teal-700' => $tickPromo->is_active, 'bg-canvas text-muted' => ! $tickPromo->is_active])>{{ $tickPromo->is_active ? 'In effect' : 'Off' }}</span>
+                            </label>
+                        @endforeach
+                    @endforeach
+                    <p data-promo-none class="text-xs text-coral-700" hidden>No promos for this product yet: add them in Promos by product above. Until one is in effect, this text isn't used.</p>
+                    <p class="text-xs text-muted">Only promos in effect can be ticked. None ticked: all in effect are listed. If a ticked promo is switched off, the text leaves it out.</p>
+                </fieldset>
 
                 <label class="flex items-center gap-2.5 text-sm">
                     <input type="hidden" name="is_active" value="0">
@@ -332,7 +403,7 @@
             <aside aria-label="Preview" class="space-y-3 rounded-xl border border-line bg-white p-5 shadow-sm lg:w-80 lg:shrink-0">
                 <h2 class="text-xs font-semibold tracking-wide text-muted uppercase">Preview</h2>
                 <div class="rounded-2xl bg-canvas p-4">
-                    <p id="preview" class="ml-auto max-w-[95%] rounded-2xl rounded-br-md bg-brand-600 px-3.5 py-2.5 text-sm leading-relaxed text-white"></p>
+                    <p id="preview" class="ml-auto max-w-[95%] rounded-2xl rounded-br-md bg-brand-600 px-3.5 py-2.5 text-sm leading-relaxed whitespace-pre-line text-white"></p>
                 </div>
                 <p class="text-xs text-muted">Sample: Maria, run-out date 27 Nov, {{ $owner?->smsName() ?? 'Anna' }}.</p>
             </aside>
@@ -349,13 +420,30 @@
             const longest = @js($products->pluck('name')->sortByDesc(fn ($name) => mb_strlen($name))->first() ?? 'Product');
             const gsm = /^[\n\r\x20-\x7E£¥èéùìòÇØøÅåÆæßÉÄÖÑÜäöñüà§¡¿€]*$/;
 
+            const ticks = document.getElementById('promo-ticks');
+            const purpose = document.querySelector('[data-purpose]');
+            // {promos}: the ticked promos of the product picked (all in effect when none are ticked), numbered.
+            const promoLines = () => {
+                const rows = Array.from(ticks.querySelectorAll('[data-promo-product]')).filter((row) => row.dataset.promoProduct === product.value && row.dataset.promoOn === '1');
+                const ticked = rows.filter((row) => row.querySelector('input').checked);
+                return (ticked.length ? ticked : rows).map((row, index) => `${index + 1}) ${row.dataset.promoName} - ${row.dataset.promoPrice}`).join('\n');
+            };
             const fill = (text, name) => {
                 const filled = text.replaceAll('{first_name}', 'Maria').replaceAll('{product}', name)
-                    .replaceAll('{run_out_date}', '27 Nov').replaceAll('{cra_name}', @js($owner?->smsName() ?? 'Anna')).trim();
+                    .replaceAll('{run_out_date}', '27 Nov').replaceAll('{cra_name}', @js($owner?->smsName() ?? 'Anna'))
+                    .replaceAll('{promos}', product.value ? promoLines() : '1) 2 Bottles - P799\n2) 3 + 2 Free - P999').trim();
                 return /stop/i.test(filled) ? filled : `${filled} ${optOut}`;
+            };
+            const showTicks = () => {
+                ticks.hidden = ! body.value.includes('{promos}') && purpose.value !== @js(\App\Models\SmsTemplate::FIRST_TIME);
+                const rows = ticks.querySelectorAll('[data-promo-product]');
+                rows.forEach((row) => { row.hidden = row.dataset.promoProduct !== product.value; });
+                ticks.querySelector('[data-promo-any]').hidden = product.value !== '';
+                ticks.querySelector('[data-promo-none]').hidden = product.value === '' || Array.from(rows).some((row) => ! row.hidden);
             };
 
             const refresh = () => {
+                showTicks();
                 const name = product.selectedIndex > 0 ? product.options[product.selectedIndex].text : longest;
                 preview.textContent = fill(body.value, name);
                 const longestText = fill(body.value, product.selectedIndex > 0 ? name : longest);
@@ -374,6 +462,8 @@
             }));
             body.addEventListener('input', refresh);
             product.addEventListener('change', refresh);
+            purpose.addEventListener('change', refresh);
+            ticks.addEventListener('change', refresh);
             refresh();
         })();
     </script>

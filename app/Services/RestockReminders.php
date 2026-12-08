@@ -9,10 +9,12 @@ use App\Models\DoNotText;
 use App\Models\Lead;
 use App\Models\PancakeOrder;
 use App\Models\RestockReminder;
+use App\Models\SmsPromo;
 use App\Models\SmsReply;
 use App\Models\SmsTemplate;
 use App\Models\User;
 use App\Support\NicheRules;
+use App\Support\SmsHoldout;
 use App\Support\SmsSettings;
 use App\Support\WorkingDate;
 use Carbon\CarbonImmutable;
@@ -44,6 +46,9 @@ class RestockReminders
 
     /** @var Collection<int, SmsTemplate>|null */
     private ?Collection $templates = null;
+
+    /** @var array<string, Collection<int, SmsPromo>> CRA:product => promos in effect */
+    private array $promos = [];
 
     public function __construct(private ProductCatalog $catalog) {}
 
@@ -143,6 +148,8 @@ class RestockReminders
             $status = match (true) {
                 $reason !== null => ['status' => RestockReminder::SKIPPED, 'error' => $reason],
                 $unticked => ['status' => RestockReminder::EXCLUDED, 'excluded_reason' => RestockReminder::UNTICKED, 'error' => null],
+                // The comparison group (SmsHoldout): no text, so their orders show what the texts bring in.
+                SmsHoldout::holds($primary, $remindOn) => ['status' => RestockReminder::SKIPPED, 'error' => SmsHoldout::REASON],
                 default => ['status' => RestockReminder::PENDING, 'error' => null],
             };
 
@@ -306,7 +313,7 @@ class RestockReminders
         foreach ($texts as $text) {
             // A list text: after its leads' deliveries; a follow-up: from the text it follows.
             $after = $text->isFollowUp()
-                ? $text->remind_on->subDays(RestockReminder::FOLLOW_UP_DAYS + 1)->toDateString()
+                ? $text->remind_on->subDays(RestockReminder::followUpGap($text->follow_up_number) + 1)->toDateString()
                 : (string) collect($text->lead_ids ?? [])->map(fn (int $id) => $deliveredOn[$id] ?? null)->filter()->max()?->toDateString();
             $products = collect($text->coveredItems())->pluck('product_id')->filter();
             $reordered = $after !== '' && collect($numbers)->contains(fn (string $number) => $products->contains(
@@ -400,8 +407,9 @@ class RestockReminders
 
     /**
      * The 9 PM check (reminders:follow-up): every customer texted on $day (their latest text that day) who hasn't
-     * reordered since gets a follow-up FOLLOW_UP_DAYS later, for the same products, with their CRA now, unless one is
-     * already waiting. After the last automatic follow-up (MAX_FOLLOW_UPS) they go on No response instead. A follow-up
+     * reordered since gets the next follow-up its gap later (RestockReminder::followUpGap: day 3, 7 and 14 after the
+     * first text), for the same products, with their CRA now, unless one is already waiting. After the last automatic
+     * follow-up (MAX_FOLLOW_UPS, one for a lapsed customer) they go on No response instead. A follow-up
      * the CRA scheduled doesn't use up one of the automatic ones. A customer who, after the text, replied that they
      * already ordered or aren't interested, or talked to a CRA on the phone, gets none (stopped).
      *
@@ -423,7 +431,7 @@ class RestockReminders
         $waiting = RestockReminder::whereIn('phone_key', $texted->pluck('phone_key'))->whereIn('status', [RestockReminder::PENDING, RestockReminder::QUEUED])
             ->whereDate('remind_on', '>', $day->toDateString())->pluck('phone_key')->flip();
         $optedOut = DoNotText::whereIn('phone_key', $texted->pluck('phone_key'))->pluck('phone_key')->flip();
-        $craFor = $this->craPicker($texted->pluck('phone_key')->all(), $day->addDays(RestockReminder::FOLLOW_UP_DAYS));
+        $craFor = $this->craPicker($texted->pluck('phone_key')->all(), $day->addDays(RestockReminder::followUpGap(1)));
         $counts = ['follow_ups' => 0, 'no_response' => 0, 'stopped' => 0];
 
         foreach ($texted as $text) {
@@ -437,14 +445,14 @@ class RestockReminders
                 continue;
             }
 
-            if ($text->follow_up_number >= RestockReminder::MAX_FOLLOW_UPS) {
+            if ($text->follow_up_number >= $text->maxFollowUpsOn($day)) {
                 $text->update(['no_response_at' => now()]);
                 $counts['no_response']++;
 
                 continue;
             }
 
-            $on = $day->addDays(RestockReminder::FOLLOW_UP_DAYS)->toDateString();
+            $on = $day->addDays(RestockReminder::followUpGap($text->follow_up_number + 1))->toDateString();
             if (RestockReminder::where('phone_key', $text->phone_key)->whereDate('remind_on', $on)->exists()) {
                 continue;
             }
@@ -606,7 +614,7 @@ class RestockReminders
             return 0;
         }
 
-        $ids = $toQueue()->orderBy('kind')->orderByDesc('remind_on')->orderBy('customer_name')->orderBy('id')->limit($room)->pluck('id');
+        $ids = $toQueue()->orderByPriority($today)->orderBy('customer_name')->orderBy('id')->limit($room)->pluck('id');
 
         return $ids->isEmpty() ? 0 : RestockReminder::whereIn('id', $ids->all())->where('status', RestockReminder::PENDING)
             ->update(['status' => RestockReminder::QUEUED, 'queued_at' => now()]);
@@ -651,7 +659,7 @@ class RestockReminders
             ->where(fn ($q) => $q->where('status', RestockReminder::PENDING)->orWhere(fn ($q) => $q->held())
                 ->orWhere(fn ($q) => $q->where('status', RestockReminder::QUEUED)->whereNull('handed_at')))
             ->where(fn ($q) => $q->whereDate('remind_on', '<', $remindOn->toDateString())->orWhere('kind', RestockReminder::FOLLOW_UP))
-            ->get(['id', 'phone_key', 'product_id', 'covers', 'lead_ids', 'products', 'run_out_on', 'remind_on', 'user_id', 'kind', 'status']);
+            ->get(['id', 'phone_key', 'product_id', 'covers', 'lead_ids', 'products', 'run_out_on', 'remind_on', 'user_id', 'kind', 'status', 'follow_up_number']);
 
         if ($carried->isEmpty()) {
             return;
@@ -661,7 +669,7 @@ class RestockReminders
         $numbersOf = fn (RestockReminder $reminder) => $members[$reminder->phone_key] ?? [$reminder->phone_key];
         $allNumbers = $carried->flatMap($numbersOf)->unique()->values()->all();
         $optedOut = DoNotText::whereIn('phone_key', $allNumbers)->pluck('phone_key')->flip();
-        $afterOf = fn (RestockReminder $reminder) => $reminder->isFollowUp() ? $reminder->remind_on->subDays(RestockReminder::FOLLOW_UP_DAYS) : $reminder->remind_on;
+        $afterOf = fn (RestockReminder $reminder) => $reminder->isFollowUp() ? $reminder->remind_on->subDays(RestockReminder::followUpGap($reminder->follow_up_number)) : $reminder->remind_on;
         $since = $carried->map($afterOf)->min();
         $ordered = $this->lastPancakeOrder($allNumbers, $since);
         $delivered = $this->latestDeliveries($allNumbers, $since);
@@ -775,9 +783,11 @@ class RestockReminders
     }
 
     /**
-     * The template a text gets: for a follow-up the one its CRA picked when scheduling it; else its CRA's active one for
-     * the purpose (restock reminder or follow-up) that fits most closely (product + customer type, then product, then
-     * customer type, then any), the newest when two fit as closely; null when none fits (another CRA's never does).
+     * The template a text gets: for a follow-up the one its CRA picked when scheduling it; for a list text to a first-time
+     * buyer or a lapsed customer (ran out lapsed_days or more ago), her first text with promos for the product, else one
+     * for any product; else her active one for the purpose (restock reminder or follow-up) that fits most closely
+     * (product + customer type, then product, then customer type, then any), the newest when two fit as closely; null
+     * when none fits (another CRA's never does). A text with {promos} only fits while one of its promos is in effect.
      */
     public function templateFor(RestockReminder $reminder): ?SmsTemplate
     {
@@ -791,12 +801,21 @@ class RestockReminders
             }
         }
 
-        $purpose = $reminder->isFollowUp() ? SmsTemplate::FOLLOW_UP : SmsTemplate::REMINDER;
-        $fitting = $this->templates
-            ->filter(fn (SmsTemplate $template) => $template->purpose === $purpose)
+        $mine = $this->templates
             ->filter(fn (SmsTemplate $template) => $reminder->user_id !== null && (int) $template->user_id === (int) $reminder->user_id
-                && ($template->customer_type === null || $template->customer_type === $reminder->customer_type));
+                && ($template->customer_type === null || $template->customer_type === $reminder->customer_type))
+            ->filter(fn (SmsTemplate $template) => ! $template->hasPromos() || $this->promosFor($template, $reminder)->isNotEmpty());
         $closest = fn (Collection $templates) => $templates->sortByDesc(fn (SmsTemplate $template) => $template->customer_type ? 1 : 0)->first();
+
+        if (! $reminder->isFollowUp() && ($reminder->customer_type === 'first' || $reminder->isLapsedOn(WorkingDate::realToday()))) {
+            $firstTime = $mine->where('purpose', SmsTemplate::FIRST_TIME);
+            $template = $closest($firstTime->where('product_id', $reminder->product_id)) ?? $closest($firstTime->whereNull('product_id'));
+            if ($template) {
+                return $template;
+            }
+        }
+
+        $fitting = $mine->where('purpose', $reminder->isFollowUp() ? SmsTemplate::FOLLOW_UP : SmsTemplate::REMINDER);
 
         // A follow-up goes by the products of the customer's last order: the first of them with a follow-up text of
         // its own (Templates → Follow-up text by product), else one for any product.
@@ -814,6 +833,41 @@ class RestockReminders
             ->filter(fn (SmsTemplate $template) => $template->product_id === null || $template->product_id === $reminder->product_id)
             ->sortByDesc(fn (SmsTemplate $template) => ($template->product_id ? 2 : 0) + ($template->customer_type ? 1 : 0))
             ->first();
+    }
+
+    /**
+     * The promos a template's {promos} lists for this customer: its CRA's promos in effect for the template's product (the
+     * customer's for a template for any product), only the ticked ones when some are ticked, numbered as SmsPromos does.
+     *
+     * @return Collection<int, SmsPromo>
+     */
+    public function promosFor(SmsTemplate $template, RestockReminder $reminder): Collection
+    {
+        $productId = $template->product_id ?? $reminder->product_id;
+        if (! $template->hasPromos() || ! $productId) {
+            return collect();
+        }
+
+        $key = $template->user_id.':'.$productId;
+        $this->promos[$key] ??= SmsPromo::inEffect()->where('user_id', $template->user_id)->where('product_id', $productId)->orderBy('price')->orderBy('id')->get();
+        $ticked = array_map('intval', $template->promo_ids ?? []);
+
+        return $ticked === [] ? $this->promos[$key] : $this->promos[$key]->whereIn('id', $ticked)->values();
+    }
+
+    /**
+     * The promos a list text or follow-up offers when it goes out (none when its text lists none), numbered as the
+     * customer sees them: the AI follow-up agent takes their pick ("1") from there.
+     *
+     * @return list<array{number: int, promo_id: int, name: string, price: int, quantity: int}>
+     */
+    public function offeredIn(RestockReminder $reminder): array
+    {
+        $template = $this->templateFor($reminder);
+
+        return $template ? $this->promosFor($template, $reminder)->values()
+            ->map(fn (SmsPromo $promo, int $index) => ['number' => $index + 1, 'promo_id' => $promo->id, 'name' => $promo->name, 'price' => $promo->price, 'quantity' => $promo->quantity])
+            ->all() : [];
     }
 
     /**
@@ -839,16 +893,24 @@ class RestockReminders
             default => config('sms_reminders.default_body'),
         };
 
-        return $this->fill($this->templateFor($reminder)?->body ?? $default, $reminder, $cra ?? $reminder->cra);
+        $template = $this->templateFor($reminder);
+
+        return $this->fill($template?->body ?? $default, $reminder, $cra ?? $reminder->cra, promos: $template ? $this->promosFor($template, $reminder) : null);
     }
 
-    public function fill(string $body, RestockReminder $reminder, ?User $cra, bool $withOptOut = true): string
+    /**
+     * A template's text for this customer. {promos} becomes the numbered $promos (nothing when none are given).
+     *
+     * @param  Collection<int, SmsPromo>|null  $promos
+     */
+    public function fill(string $body, RestockReminder $reminder, ?User $cra, bool $withOptOut = true, ?Collection $promos = null): string
     {
         $text = strtr($body, [
             '{first_name}' => $reminder->firstName() ?: 'po',
             '{product}' => $reminder->productsPhrase(),
             '{run_out_date}' => $reminder->runOutPhrase(),
             '{cra_name}' => $cra?->smsName() ?? 'ang CRA mo',
+            '{promos}' => SmsPromos::lines($promos ?? collect()),
         ]);
         $optOut = config('sms_reminders.opt_out_line');
 

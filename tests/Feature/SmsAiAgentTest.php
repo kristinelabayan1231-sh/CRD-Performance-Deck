@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\DoNotText;
 use App\Models\OrderDraft;
 use App\Models\Product;
 use App\Models\RestockReminder;
@@ -14,8 +15,10 @@ use App\Models\SmsDeclineReason;
 use App\Models\SmsMessage;
 use App\Models\SmsPromo;
 use App\Models\SmsReply;
+use App\Models\SmsTemplate;
 use App\Models\User;
 use App\Services\PancakeOrderCreator;
+use App\Services\RestockReminders;
 use App\Services\SmsAiAgent;
 use App\Services\SmsAiBrain;
 use App\Support\SmsAiSettings;
@@ -109,6 +112,150 @@ class SmsAiAgentTest extends TestCase
     private function flow(): SmsAiFlow
     {
         return SmsAiFlow::latest('id')->firstOrFail();
+    }
+
+    public function test_stop_opts_out_at_once_asks_why_and_only_an_ok_after_may_stock_pa_brings_texts_back(): void
+    {
+        $this->text('09170000001');
+
+        $this->reply('09170000001', 'STOP');
+        $this->assertTrue(DoNotText::has('9170000001'));
+        $this->assertSame(['Noted po, hindi na po namin kayo ite-text. Pwede po bang malaman bakit? 1) May stock pa po 2) Hindi na kailangan 3) Iba pa'], $this->textsSent());
+
+        $this->reply('09170000001', '1');
+        $this->assertStringContainsString('Pwede po ba namin kayong i-remind pag paubos na? Reply OK.', $this->textsSent()[1]);
+        $this->assertTrue(DoNotText::has('9170000001'));
+        $this->assertSame('has_stock', SmsDeclineReason::sole()->category);
+
+        $this->reply('09170000001', 'Ok po');
+        $this->assertFalse(DoNotText::has('9170000001'));
+        $this->assertSame('2026-12-04', RestockReminder::where('kind', RestockReminder::FOLLOW_UP)->sole()->remind_on->toDateString());
+        // Two texts after the STOP at most; 1, 2, 3 and OK are read without Claude.
+        $this->assertCount(2, $this->textsSent());
+        $this->assertSame(0, SmsAiCall::count());
+    }
+
+    public function test_after_stop_any_answer_but_may_stock_pa_keeps_them_opted_out_with_no_more_texts(): void
+    {
+        $this->text('09170000001');
+
+        $this->reply('09170000001', 'STOP');
+        $this->reply('09170000001', '2');
+
+        $this->assertTrue(DoNotText::has('9170000001'));
+        $this->assertSame('not_needed', SmsDeclineReason::sole()->category);
+        $this->assertCount(1, $this->textsSent());
+    }
+
+    public function test_a_plain_yes_to_several_promos_is_asked_which_one_once(): void
+    {
+        $this->text('09170000001');
+        $this->promos();
+        $this->lastOrder();
+        $this->brain->says('ready_to_order', [], 'ready_to_order', [], 'picked', ['promo_number' => 2]);
+
+        $this->reply('09170000001', 'Opo');
+        $this->reply('09170000001', 'Yes po');
+        $this->assertSame('Salamat po! Alin po ang gusto ninyo: 1) 2 box + 1 free P899 o 2) 3 box + 2 free P1,399? Reply 1 o 2 lang po.', $this->textsSent()[1]);
+        $this->assertSame(SmsAiFlow::OFFERED, $this->flow()->stage);
+
+        $this->reply('09170000001', '2');
+        $this->assertStringContainsString('5x CanPro Guyabano (3 box + 2 free) - P1,399', $this->textsSent()[2]);
+    }
+
+    public function test_a_first_time_buyer_gets_her_first_text_with_the_ticked_promos_and_their_number_starts_the_order(): void
+    {
+        $this->promos();
+        $ticked = SmsPromo::where('name', '3 box + 2 free')->sole();
+        SmsTemplate::create(['user_id' => $this->anna->id, 'name' => 'First', 'purpose' => SmsTemplate::FIRST_TIME, 'product_id' => $this->canPro->id, 'is_active' => true,
+            'body' => 'Hi {first_name}! Promo po: {promos} Reply 1 po. - {cra_name}', 'promo_ids' => [$ticked->id]]);
+        $first = $this->text('09170000001', RestockReminder::QUEUED);
+        $first->update(['customer_type' => 'first']);
+        $this->lastOrder();
+        $this->brain->says('picked', ['promo_number' => 1]);
+
+        $this->artisan('reminders:send');
+        $this->assertSame('Hi Maria! Promo po: 1) 3 box + 2 free - P1,399 Reply 1 po. - Gina Reply STOP to opt out.', $this->textsSent()[0]);
+        $this->assertSame([['number' => 1, 'promo_id' => $ticked->id, 'name' => '3 box + 2 free', 'price' => 1399, 'quantity' => 5]], $this->flow()->offered);
+
+        $first->update(['status' => RestockReminder::SENT, 'sent_at' => now()]);
+        $this->reply('09170000001', '1');
+        $this->assertStringContainsString('5x CanPro Guyabano (3 box + 2 free) - P1,399', $this->textsSent()[1]);
+    }
+
+    public function test_a_repeat_customer_keeps_the_normal_reminder_and_a_first_text_with_no_promo_in_effect_is_not_used(): void
+    {
+        SmsTemplate::create(['user_id' => $this->anna->id, 'name' => 'First', 'purpose' => SmsTemplate::FIRST_TIME, 'is_active' => true, 'body' => 'Promo po: {promos}']);
+        $repeat = $this->text('09170000001', RestockReminder::QUEUED);
+        $first = $this->text('09170000002', RestockReminder::QUEUED);
+        $first->update(['customer_type' => 'first']);
+
+        $this->assertNull(app(RestockReminders::class)->templateFor($first));
+        $this->promos();
+        $this->assertNull(app(RestockReminders::class)->templateFor($repeat->fresh()));
+        $this->assertSame('First', app(RestockReminders::class)->templateFor($first->fresh())?->name);
+    }
+
+    public function test_the_ai_texts_customers_who_just_ran_out_before_lapsed_ones(): void
+    {
+        $lapsed = $this->text('09170000001', RestockReminder::QUEUED);
+        $lapsed->update(['run_out_on' => '2026-09-30']);
+        $justRanOut = $this->text('09170000002', RestockReminder::QUEUED);
+        $justRanOut->update(['run_out_on' => '2026-11-17']);
+
+        $this->artisan('reminders:send');
+
+        $this->assertNotNull($justRanOut->fresh()->handed_at);
+        $this->assertNull($lapsed->fresh()->handed_at);
+    }
+
+    public function test_a_lapsed_customer_gets_one_follow_up_then_no_response(): void
+    {
+        $text = $this->text('09170000001');
+        $text->update(['run_out_on' => '2026-10-01', 'sent_at' => now()]);
+
+        $this->travelTo(CarbonImmutable::parse('2026-11-20 21:00', 'Asia/Manila'));
+        $this->artisan('reminders:follow-up');
+        $followUp = RestockReminder::where('kind', RestockReminder::FOLLOW_UP)->sole();
+        $this->assertSame('2026-11-23', $followUp->remind_on->toDateString());
+
+        $followUp->update(['status' => RestockReminder::SENT, 'sent_at' => CarbonImmutable::parse('2026-11-23 10:00', 'Asia/Manila')]);
+        $this->travelTo(CarbonImmutable::parse('2026-11-23 21:00', 'Asia/Manila'));
+        $this->artisan('reminders:follow-up');
+        $this->assertNotNull($followUp->fresh()->no_response_at);
+        $this->assertSame(1, RestockReminder::where('kind', RestockReminder::FOLLOW_UP)->count());
+    }
+
+    public function test_a_yes_with_no_order_by_the_next_morning_gets_one_nudge(): void
+    {
+        $text = $this->text('09170000001');
+        SmsReply::create(['user_id' => $this->anna->id, 'restock_reminder_id' => $text->id, 'phone_key' => '9170000001', 'phone_number' => '09170000001',
+            'body' => 'YES', 'kind' => SmsReply::YES, 'received_at' => now(), 'ai_read_at' => now()]);
+
+        $this->travelTo(CarbonImmutable::parse('2026-11-21 08:30', 'Asia/Manila'));
+        $this->artisan('reminders:send');
+        $this->assertSame([], $this->textsSent());
+
+        $this->travelTo(CarbonImmutable::parse('2026-11-21 09:30', 'Asia/Manila'));
+        $this->artisan('reminders:send');
+        $this->artisan('reminders:send');
+        $this->assertSame(['Hi Maria, tuloy pa po ba ang order ninyo? Reply YES at may tatawag po na personal order assistant para i-process ito. Salamat po!'], $this->textsSent());
+        $this->assertTrue(SmsMessage::sole()->is_ai);
+    }
+
+    public function test_replies_are_grouped_with_the_longest_wait_for_an_answer_first(): void
+    {
+        foreach ([['09170000001', 'Ana Reyes', 'magkano po?', SmsReply::OTHER, 3, null], ['09170000002', 'Ben Cruz', 'meron pa po', SmsReply::HAS_STOCK, 1, now()],
+            ['09170000003', 'Carla Diaz', 'ano po ito?', SmsReply::OTHER, 5, null]] as [$phone, $name, $body, $kind, $hoursAgo, $handled]) {
+            $text = $this->text($phone);
+            $text->update(['customer_name' => $name]);
+            SmsReply::create(['user_id' => $this->anna->id, 'restock_reminder_id' => $text->id, 'phone_key' => substr($phone, -10), 'phone_number' => $phone,
+                'body' => $body, 'kind' => $kind, 'received_at' => now()->subHours($hoursAgo), 'handled_at' => $handled]);
+        }
+
+        $this->actingAs($this->anna)->get(route('sms-reminders.conversations.index'))->assertOk()
+            ->assertSeeInOrder(['Needs an answer', 'Carla Diaz', 'waiting 5h', 'Ana Reyes', 'Still has stock', 'Ben Cruz']);
+        $this->get(route('sms-reminders.conversations.index', ['group' => 'stock']))->assertOk()->assertSee('Ben Cruz')->assertDontSee('Ana Reyes');
     }
 
     public function test_a_yes_gets_her_promos_a_pick_gets_the_confirmation_and_their_yes_saves_a_draft_for_her_call(): void
@@ -389,10 +536,11 @@ class SmsAiAgentTest extends TestCase
         $this->assertSame(1, SmsAiCall::count());
     }
 
-    public function test_follow_ups_go_out_only_during_her_shift_with_a_gap_between_texts(): void
+    public function test_follow_ups_go_out_from_6_am_to_10_pm_whatever_her_shift_with_a_gap_between_texts(): void
     {
         $first = $this->text('09170000001', RestockReminder::QUEUED);
         $second = $this->text('09170000002', RestockReminder::QUEUED);
+        $third = $this->text('09170000003', RestockReminder::QUEUED);
 
         $this->artisan('reminders:send');
         $this->artisan('reminders:send');
@@ -400,13 +548,19 @@ class SmsAiAgentTest extends TestCase
         $this->assertNotNull($first->fresh()->handed_at);
         $this->assertNull($second->fresh()->handed_at);
 
+        // After her shift (it ends at 3 PM) the AI still sends.
         $this->travelTo(CarbonImmutable::parse('2026-11-20 16:00', 'Asia/Manila'));
         $this->artisan('reminders:send');
-        $this->assertNull($second->fresh()->handed_at);
-
-        $this->travelTo(CarbonImmutable::parse('2026-11-21 08:00', 'Asia/Manila'));
-        $this->artisan('reminders:send');
         $this->assertNotNull($second->fresh()->handed_at);
+
+        // Not after 10 PM; again from 6 AM.
+        $this->travelTo(CarbonImmutable::parse('2026-11-20 22:30', 'Asia/Manila'));
+        $this->artisan('reminders:send');
+        $this->assertNull($third->fresh()->handed_at);
+
+        $this->travelTo(CarbonImmutable::parse('2026-11-21 06:10', 'Asia/Manila'));
+        $this->artisan('reminders:send');
+        $this->assertNotNull($third->fresh()->handed_at);
     }
 
     public function test_the_ai_sends_todays_follow_ups_first_and_leaves_old_carried_over_texts_to_the_cra(): void

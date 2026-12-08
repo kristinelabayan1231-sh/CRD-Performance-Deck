@@ -7,6 +7,7 @@ use App\Models\PancakeOrder;
 use App\Models\RestockReminder;
 use App\Models\Role;
 use App\Models\Setting;
+use App\Models\SmsDeclineReason;
 use App\Models\SmsReply;
 use App\Models\User;
 use App\Support\SmsSettings;
@@ -130,6 +131,45 @@ class ReadyToOrderTest extends TestCase
             'location' => 'Fe, Jamindan, Capiz', 'page_id' => 'page-9', 'warehouse_id' => 'wh-1', 'shipping_fee' => 50, 'last_order' => 'Jun 21, 2026',
             'items' => [['variation_id' => 'var-1', 'product_id' => 'prod-1', 'name' => 'Pterygium', 'quantity' => 2, 'price' => 895]],
         ], $changes);
+    }
+
+    public function test_a_yes_not_interested_on_the_call_leaves_ready_to_order_with_the_reason_and_one_follow_up_when_they_still_have_stock(): void
+    {
+        $key = $this->saidYes('09171234567');
+
+        $this->actingAs($this->regina)->post(route('sms-reminders.ready.not-interested', $key), ['reason' => 'has_stock', 'follow_up_on' => '2026-12-25'])
+            ->assertRedirect(route('sms-reminders.ready.index'))->assertSessionHas('status', 'Benjamin Tolentino is off Ready to order: May stock pa. Follow-up on Dec 25.');
+
+        $this->assertNotNull(SmsReply::sole()->handled_at);
+        $reason = SmsDeclineReason::sole();
+        $this->assertSame(['has_stock', SmsDeclineReason::CALL, $this->regina->id], [$reason->category, $reason->source, $reason->user_id]);
+        $followUp = RestockReminder::where('kind', RestockReminder::FOLLOW_UP)->sole();
+        $this->assertSame(['2026-12-25', RestockReminder::PENDING, $this->regina->id], [$followUp->remind_on->toDateString(), $followUp->status, $followUp->scheduled_by]);
+        $this->get(route('sms-reminders.ready.index'))->assertOk()->assertSee('Nobody is waiting for their order.');
+        $this->get(route('sms-reminders.conversations.index', ['group' => 'not_interested']))->assertOk()->assertSee('Benjamin Tolentino');
+    }
+
+    public function test_not_interested_needs_a_note_for_other_and_only_the_customers_cra_may_mark_it(): void
+    {
+        $key = $this->saidYes('09171234567');
+
+        $this->actingAs($this->lhea)->post(route('sms-reminders.ready.not-interested', $key), ['reason' => 'price'])->assertForbidden();
+        $this->actingAs($this->regina)->post(route('sms-reminders.ready.not-interested', $key), ['reason' => 'other'])
+            ->assertSessionHasErrors(['note' => 'The reason field is required when reason is other.']);
+
+        $this->assertNull(SmsReply::sole()->handled_at);
+        $this->assertSame(0, SmsDeclineReason::count());
+    }
+
+    public function test_a_yes_shows_call_overdue_two_hours_into_the_cras_shift(): void
+    {
+        $this->regina->update(['shift_start' => '06:00', 'shift_end' => '15:00']);
+        $this->saidYes('09171234567');
+
+        $this->actingAs($this->regina)->get(route('sms-reminders.ready.index'))->assertOk()->assertDontSee('Call overdue');
+
+        $this->travel(2)->hours();
+        $this->get(route('sms-reminders.ready.index'))->assertOk()->assertSee('Call overdue');
     }
 
     public function test_a_reply_the_app_missed_is_marked_ready_to_order_by_the_cra(): void

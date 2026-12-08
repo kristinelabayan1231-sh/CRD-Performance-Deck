@@ -6,6 +6,7 @@ use App\Models\DoNotText;
 use App\Models\PancakeOrder;
 use App\Models\RestockReminder;
 use App\Models\SmsAiFlow;
+use App\Models\SmsDeclineReason;
 use App\Models\SmsMessage;
 use App\Models\SmsReply;
 use App\Models\SmsTemplate;
@@ -60,12 +61,86 @@ class SmsConversations
     }
 
     /**
-     * The threads for $craId (null = every CRA), latest activity first. $show: reply (replies not answered yet),
-     * reorder (said YES, no call yet) or all.
-     *
-     * @return LengthAwarePaginator<int, array{phone_key: string, name: ?string, number: string, products: string, last_at: CarbonImmutable, last_text: string, kind: ?SmsReply, open: int}>
+     * The groups of the Replies list (show=grouped), in the order they show: group => [label, dot classes]. A customer
+     * is in one group only, the first that fits (groupsOf).
      */
-    public function threads(?int $craId, string $show, ?string $search, int $page): LengthAwarePaginator
+    public const GROUPS = [
+        'needs' => ['Needs an answer', 'bg-coral-700'],
+        'yes' => ['Said yes · waiting for your call', 'bg-teal'],
+        'ai' => ['AI assisted', 'bg-brand-500'],
+        'stock' => ['Still has stock', 'bg-[#14b8a6]'],
+        'not_interested' => ['Not interested', 'bg-[#8f8f8c]'],
+        'answered' => ['Answered', 'bg-line'],
+    ];
+
+    /**
+     * Each customer who replied in the last DAYS days (or still waits for an answer), in their group: needs an answer
+     * (a reply no one answered yet, not a YES, the AI not on it), said yes (Ready to order), the AI in the middle of it,
+     * still has stock or later, not interested (or opted out, or not interested on the call after a YES), else
+     * answered. Needs an answer is sorted by the longest wait; the rest by their latest reply.
+     *
+     * @param  callable(Builder, string=): Builder  $forCra
+     * @return Collection<string, array{group: string, at: string, waiting_since: ?string}> phone key => group, in list order
+     */
+    private function groupsOf(callable $forCra): Collection
+    {
+        $since = now()->subDays(self::DAYS);
+        $waiting = $forCra(SmsReply::needsAnswer())->where('kind', '!=', SmsReply::YES)
+            ->selectRaw('phone_key, min(received_at) as first_at')->groupBy('phone_key')->pluck('first_at', 'phone_key');
+        $latest = $forCra(SmsReply::whereNotNull('restock_reminder_id')->where('received_at', '>=', $since))->orderBy('received_at')->orderBy('id')
+            ->get(['phone_key', 'kind', 'received_at'])->keyBy('phone_key');
+        $yes = $this->readyToOrder($forCra);
+        $ai = $forCra(self::aiHandling())->pluck('phone_key')->flip();
+        $notOnCall = $forCra(SmsDeclineReason::where('source', SmsDeclineReason::CALL)->where('created_at', '>=', $since))
+            ->selectRaw('phone_key, max(created_at) as at')->groupBy('phone_key')->pluck('at', 'phone_key');
+
+        $order = array_flip(array_keys(self::GROUPS));
+
+        return collect($latest->keys())->concat($waiting->keys())->concat($yes->keys())->map(fn ($key) => (string) $key)->unique()
+            ->mapWithKeys(function (string $key) use ($waiting, $latest, $yes, $ai, $notOnCall) {
+                $reply = $latest[$key] ?? null;
+                $at = (string) ($reply?->received_at ?? $yes[$key] ?? $waiting[$key] ?? '');
+                $group = match (true) {
+                    isset($waiting[$key]) && ! isset($ai[$key]) => 'needs',
+                    isset($yes[$key]) => 'yes',
+                    isset($ai[$key]) => 'ai',
+                    isset($notOnCall[$key]) && (string) $notOnCall[$key] >= (string) $reply?->received_at => 'not_interested',
+                    in_array($reply?->kind, [SmsReply::HAS_STOCK, SmsReply::LATER], true) => 'stock',
+                    in_array($reply?->kind, [SmsReply::NOT_INTERESTED, SmsReply::STOP, SmsReply::WRONG_NUMBER], true) => 'not_interested',
+                    default => 'answered',
+                };
+
+                return [$key => ['group' => $group, 'at' => $at, 'waiting_since' => $group === 'needs' ? (string) $waiting[$key] : null]];
+            })
+            ->sort(function (array $a, array $b) use ($order) {
+                if ($a['group'] !== $b['group']) {
+                    return $order[$a['group']] <=> $order[$b['group']];
+                }
+
+                // The longest wait first; elsewhere the latest reply first.
+                return $a['group'] === 'needs' ? strcmp($a['waiting_since'], $b['waiting_since']) : strcmp($b['at'], $a['at']);
+            });
+    }
+
+    /**
+     * How many customers are in each group of the Replies list.
+     *
+     * @return array<string, int>
+     */
+    public function groupCounts(?int $craId): array
+    {
+        $groups = $this->groupsOf(fn (Builder $query, string $column = 'user_id') => $query->when($craId, fn (Builder $q) => $q->where($column, $craId)))->countBy('group');
+
+        return collect(self::GROUPS)->map(fn ($group, string $key) => (int) ($groups[$key] ?? 0))->all();
+    }
+
+    /**
+     * The threads for $craId (null = every CRA), latest activity first. $show: grouped (everyone who replied, in their
+     * groups; $group narrows to one), reply (replies not answered yet), reorder (said YES, no call yet) or all.
+     *
+     * @return LengthAwarePaginator<int, array{phone_key: string, name: ?string, number: string, products: string, last_at: CarbonImmutable, last_text: string, kind: ?SmsReply, open: int, group: ?string, waiting_since: ?CarbonImmutable}>
+     */
+    public function threads(?int $craId, string $show, ?string $search, int $page, ?string $group = null): LengthAwarePaginator
     {
         $since = now()->subDays(self::DAYS);
         $forCra = fn (Builder $query, string $column = 'user_id') => $query->when($craId, fn (Builder $q) => $q->where($column, $craId));
@@ -73,7 +148,9 @@ class SmsConversations
         $replies = $forCra(SmsReply::whereNotNull('restock_reminder_id')->where('received_at', '>=', $since));
         // Unanswered replies stay listed however old, so the list always matches its count.
         $open = $forCra(SmsReply::needsAnswer());
+        $grouped = $show === 'grouped' ? $this->groupsOf($forCra)->when($group, fn (Collection $rows) => $rows->where('group', $group)) : null;
         $last = match ($show) {
+            'grouped' => $grouped->map(fn (array $row) => $row['at']),
             'reply' => (clone $open)->selectRaw('phone_key, max(received_at) as last_at')->groupBy('phone_key')->pluck('last_at', 'phone_key'),
             'reorder' => $forCra(SmsReply::wantsToReorder())->selectRaw('phone_key, max(received_at) as last_at')->groupBy('phone_key')->pluck('last_at', 'phone_key'),
             'ai' => $forCra(self::aiHandling())->selectRaw('phone_key, max(updated_at) as last_at')->groupBy('phone_key')->pluck('last_at', 'phone_key'),
@@ -91,15 +168,16 @@ class SmsConversations
             $last = $last->filter(fn ($at, $key) => isset($matching[$key]));
         }
 
-        $keys = $last->sortDesc()->keys()->map(fn ($key) => (string) $key);
+        // Grouped: already in list order (groupsOf).
+        $keys = ($grouped ? $last : $last->sortDesc())->keys()->map(fn ($key) => (string) $key);
         $pageKeys = $keys->forPage($page, self::PER_PAGE)->values()->all();
         $openCounts = (clone $open)->whereIn('phone_key', $pageKeys)->selectRaw('phone_key, count(*) as n')->groupBy('phone_key')->pluck('n', 'phone_key');
-        $latestReminder = RestockReminder::whereIn('phone_key', $pageKeys)->orderByDesc('remind_on')->get(['phone_key', 'customer_name', 'phone_number', 'products'])->unique('phone_key')->keyBy('phone_key');
+        $latestReminder = RestockReminder::whereIn('phone_key', $pageKeys)->orderByDesc('remind_on')->get(['phone_key', 'customer_name', 'phone_number', 'products', 'user_id'])->unique('phone_key')->keyBy('phone_key');
         $latestReply = SmsReply::whereIn('phone_key', $pageKeys)->latest('received_at')->get(['phone_key', 'body', 'kind', 'follow_up_on', 'received_at'])->unique('phone_key')->keyBy('phone_key');
         $latestSent = RestockReminder::whereIn('phone_key', $pageKeys)->where('status', RestockReminder::SENT)->latest('sent_at')->get(['phone_key', 'message', 'sent_at'])->unique('phone_key')->keyBy('phone_key');
         $aiStage = SmsAiFlow::whereIn('phone_key', $pageKeys)->where('updated_at', '>=', $since)->orderBy('id')->pluck('stage', 'phone_key');
 
-        $rows = collect($pageKeys)->map(function (string $key) use ($last, $openCounts, $latestReminder, $latestReply, $latestSent, $aiStage) {
+        $rows = collect($pageKeys)->map(function (string $key) use ($last, $openCounts, $latestReminder, $latestReply, $latestSent, $aiStage, $grouped) {
             $reply = $latestReply[$key] ?? null;
             $sent = $latestSent[$key] ?? null;
             $lastText = $reply && (! $sent || $reply->received_at->gte($sent->sent_at)) ? $reply->body : (string) $sent?->message;
@@ -109,11 +187,14 @@ class SmsConversations
                 'name' => $latestReminder[$key]?->customer_name,
                 'number' => (string) $latestReminder[$key]?->phone_number,
                 'products' => (string) $latestReminder[$key]?->products,
+                'user_id' => $latestReminder[$key]?->user_id,
                 'last_at' => CarbonImmutable::parse($last[$key]),
                 'last_text' => $lastText,
                 'kind' => $reply,
                 'open' => (int) ($openCounts[$key] ?? 0),
                 'ai' => self::AI_BADGES[$aiStage[$key] ?? ''] ?? null,
+                'group' => $grouped[$key]['group'] ?? null,
+                'waiting_since' => ($grouped[$key]['waiting_since'] ?? null) ? CarbonImmutable::parse($grouped[$key]['waiting_since'], 'UTC') : null,
             ];
         });
 
@@ -384,8 +465,8 @@ class SmsConversations
         $waiting = $followUps->contains(fn (RestockReminder $text) => in_array($text->status, [RestockReminder::PENDING, RestockReminder::QUEUED], true));
         $stopped = $texts->contains(fn (RestockReminder $text) => $text->reordered_at || $text->no_response_at)
             || ($lastSent && $replies->contains(fn (SmsReply $reply) => in_array($reply->kind, SmsReply::STOPS_FOLLOW_UPS, true) && $reply->received_at->gte($lastSent->sent_at)));
-        if ($lastSent && ! $waiting && ! $stopped && $lastSent->follow_up_number < RestockReminder::MAX_FOLLOW_UPS) {
-            $steps[] = ['id' => null, 'label' => $ordinal($lastSent->follow_up_number + 1).' follow-up', 'day' => CarbonImmutable::parse($lastSent->sent_at)->timezone(config('segmentation.timezone'))->addDays(RestockReminder::FOLLOW_UP_DAYS)->format('M j'), 'state' => 'If no reorder', 'reason' => null, 'reason_from' => null];
+        if ($lastSent && ! $waiting && ! $stopped && $lastSent->follow_up_number < $lastSent->maxFollowUpsOn(CarbonImmutable::parse($lastSent->sent_at)->timezone(config('segmentation.timezone'))->startOfDay())) {
+            $steps[] = ['id' => null, 'label' => $ordinal($lastSent->follow_up_number + 1).' follow-up', 'day' => CarbonImmutable::parse($lastSent->sent_at)->timezone(config('segmentation.timezone'))->addDays(RestockReminder::followUpGap($lastSent->follow_up_number + 1))->format('M j'), 'state' => 'If no reorder', 'reason' => null, 'reason_from' => null];
         }
 
         return $steps;

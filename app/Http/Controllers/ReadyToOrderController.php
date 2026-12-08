@@ -2,16 +2,21 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\DoNotText;
 use App\Models\OrderDraft;
 use App\Models\RestockReminder;
 use App\Models\SmsAiFlow;
+use App\Models\SmsDeclineReason;
+use App\Models\SmsReply;
 use App\Models\User;
 use App\Services\PancakeClient;
 use App\Services\PancakeCustomerPanel;
 use App\Services\PancakeOrderCreator;
 use App\Services\SmsConversations;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 use RuntimeException;
 use Throwable;
@@ -20,8 +25,10 @@ use Throwable;
  * Exclusive Lead Tracker → Ready to order: customers who replied YES and haven't ordered since, newest first, with their
  * chat, Call and Mark reordered, and a customer panel like Pancake's. Information shows their notes (a CRA adds one to
  * the customer in Pancake) and latest orders with waybills (PancakeCustomerPanel). Create order is the order filled in
- * from their last Pancake order (PancakeOrderCreator); Save draft keeps it here, Create makes it in Pancake POS. A CRA
- * sees her own customers; who sees every CRA's texts picks the CRA.
+ * from their last Pancake order (PancakeOrderCreator); Save draft keeps it here, Create makes it in Pancake POS. Not
+ * interested takes off a customer who said yes but didn't want it on the call, with the reason. Each YES shows how long
+ * it has waited and turns red when the CRA's call is overdue (SmsAiSettings::callDueAt). A CRA sees her own customers;
+ * who sees every CRA's texts picks the CRA.
  */
 class ReadyToOrderController extends Controller
 {
@@ -103,6 +110,60 @@ class ReadyToOrderController extends Controller
         }
 
         return $back->with('status', 'Note saved to the customer in Pancake.');
+    }
+
+    /** Reasons a CRA picks when a customer who said yes isn't interested on the call: SmsDeclineReason category => label. */
+    public const NOT_INTERESTED_REASONS = [
+        'has_stock' => 'May stock pa',
+        'changed_mind' => 'Nagbago ang isip',
+        'price' => 'Mahal / walang budget',
+        'bought_elsewhere' => 'Bumili na sa iba',
+        'wrong_number' => 'Wrong number / hindi siya ang nag-reply',
+        'other' => 'Other',
+    ];
+
+    /**
+     * Said yes, but not interested on the call: off Ready to order (their YES answered), the reason saved for Reasons and
+     * AI Performance (source CALL), the AI's part with them closed. Automatic follow-ups stay stopped; "may stock pa"
+     * gets one follow-up on the day picked, a wrong number goes on the opt-out list. No text is sent.
+     */
+    public function notInterested(Request $request, string $phoneKey): RedirectResponse
+    {
+        $user = $request->user();
+        $latest = RestockReminder::where('phone_key', $phoneKey)->orderByDesc('remind_on')->orderByDesc('id')->firstOrFail();
+        abort_unless($latest->user_id === $user->id || $user->can('sms_reminders.view_all'), 403);
+        $data = $request->validate([
+            'reason' => ['required', Rule::in(array_keys(self::NOT_INTERESTED_REASONS))],
+            'note' => ['nullable', 'string', 'max:500', 'required_if:reason,other'],
+            'follow_up_on' => ['nullable', 'date', 'after:today', 'required_if:reason,has_stock'],
+        ], [], ['follow_up_on' => 'follow-up day', 'note' => 'reason']);
+        $label = self::NOT_INTERESTED_REASONS[$data['reason']];
+        $yes = SmsReply::where('phone_key', $phoneKey)->wantsToReorder()->latest('received_at')->get();
+
+        SmsReply::whereIn('id', $yes->modelKeys())->update(['handled_at' => now(), 'handled_by' => $user->id]);
+        $yes->first()?->update(['action' => trim(($yes->first()->action ? $yes->first()->action.' · ' : '').'Not interested on the call: '.$label)]);
+        SmsDeclineReason::create(['phone_key' => $phoneKey, 'user_id' => $latest->user_id, 'product_id' => $latest->product_id, 'sms_reply_id' => $yes->first()?->id,
+            'category' => $data['reason'], 'reason' => trim($label.(filled($data['note'] ?? null) ? ': '.$data['note'] : '')), 'source' => SmsDeclineReason::CALL]);
+        SmsAiFlow::where('phone_key', $phoneKey)->whereIn('stage', [...SmsAiFlow::OPEN, SmsAiFlow::CONFIRMED, SmsAiFlow::HANDED_OVER])->update(['stage' => SmsAiFlow::DONE]);
+        RestockReminder::where('phone_key', $phoneKey)->followUpsToSend()->whereNull('handed_at')->whereNull('scheduled_by')
+            ->update(['status' => RestockReminder::SKIPPED, 'error' => 'Not interested on the call', 'queued_at' => null]);
+
+        $status = ($latest->customer_name ?: 'The customer').' is off Ready to order: '.$label.'.';
+        if ($data['reason'] === 'has_stock' && ! DoNotText::has($phoneKey)) {
+            $on = CarbonImmutable::parse($data['follow_up_on']);
+            RestockReminder::create([
+                ...$latest->only(['phone_key', 'phone_number', 'customer_name', 'product_id', 'products', 'covers', 'customer_type', 'run_out_on', 'user_id']),
+                'remind_on' => $on->toDateString(), 'kind' => RestockReminder::FOLLOW_UP, 'follow_up_number' => min(RestockReminder::MAX_FOLLOW_UPS, $latest->follow_up_number + 1),
+                'scheduled_by' => $user->id, 'note' => 'Said yes, still has stock on the call', 'status' => RestockReminder::PENDING,
+            ]);
+            $status .= ' Follow-up on '.$on->format('M j').'.';
+        }
+        if ($data['reason'] === 'wrong_number' && ! DoNotText::has($phoneKey)) {
+            DoNotText::create(['phone_key' => $phoneKey, 'reason' => 'Wrong number (found on the call)']);
+            RestockReminder::where('phone_key', $phoneKey)->changeable()->update(['status' => RestockReminder::SKIPPED, 'error' => 'Opted out']);
+        }
+
+        return redirect()->route('sms-reminders.ready.index', array_filter(['cra' => $request->input('cra')]))->with('status', $status);
     }
 
     public function draft(Request $request, string $phoneKey): RedirectResponse

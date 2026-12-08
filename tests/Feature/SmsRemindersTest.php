@@ -17,6 +17,7 @@ use App\Models\SmsTemplate;
 use App\Models\User;
 use App\Services\ExclusiveLeads;
 use App\Services\RestockReminders;
+use App\Support\SmsHoldout;
 use App\Support\SmsSettings;
 use App\Support\WorkingDate;
 use Carbon\CarbonImmutable;
@@ -198,6 +199,19 @@ class SmsRemindersTest extends TestCase
         $this->artisan('reminders:build');
 
         $this->assertDatabaseHas('restock_reminders', ['phone_key' => $phoneKey, 'status' => RestockReminder::PENDING, 'products' => 'Clear Sight 3.0']);
+    }
+
+    public function test_customers_in_the_comparison_group_get_no_list_text_while_the_holdout_runs(): void
+    {
+        config(['sms_reminders.holdout' => ['percent' => 100, 'from' => '2026-11-20', 'until' => '2026-11-30']]);
+        $held = $this->delivered('09170000001', cra: $this->anna);
+        $this->artisan('reminders:build');
+        $this->assertSame([RestockReminder::SKIPPED, SmsHoldout::REASON], RestockReminder::where('phone_key', $held)->get(['status', 'error'])->map(fn ($text) => [$text->status, $text->error])->sole());
+
+        config(['sms_reminders.holdout.until' => '2026-11-19']);
+        $after = $this->delivered('09170000002', cra: $this->anna);
+        $this->artisan('reminders:build');
+        $this->assertSame(RestockReminder::PENDING, RestockReminder::where('phone_key', $after)->sole()->status);
     }
 
     public function test_rebuilding_leaves_customers_the_cra_already_left_out(): void
@@ -771,7 +785,7 @@ class SmsRemindersTest extends TestCase
         $text->update(['status' => RestockReminder::SENT, 'sent_at' => now()]);
         $followUp = fn (string $day) => RestockReminder::create([...$text->only(['phone_key', 'phone_number', 'customer_name', 'product_id', 'products', 'covers', 'customer_type', 'run_out_on', 'user_id']),
             'remind_on' => $day, 'kind' => RestockReminder::FOLLOW_UP, 'follow_up_number' => 1, 'status' => RestockReminder::PENDING]);
-        $next = $followUp('2026-11-27');
+        $next = $followUp('2026-11-23');
         Http::fake(['trigger.macrodroid.com/*' => Http::response('ok')]);
         $this->withToken($token)->postJson(route('api.sms-replies.store'), ['number' => '+639170000001', 'message' => 'STOP'])->assertCreated();
         $this->assertSame(RestockReminder::SKIPPED, $next->refresh()->status);

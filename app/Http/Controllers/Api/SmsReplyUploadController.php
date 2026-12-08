@@ -22,7 +22,8 @@ use Illuminate\Http\Request;
  * POST /api/sms-replies from a CRA's phone (MacroDroid "Forward replies" macro, on every text received): the sender's
  * number and the text, with the phone's upload token (Settings → Call Recordings) as the Bearer token. Texts from
  * numbers with no restock text are ignored, so personal texts never reach the app. STOP puts the number on the
- * do-not-text list, takes it off any text still to go, and gets one confirmation. Other replies are read
+ * do-not-text list, takes it off any text still to go, and gets one confirmation (with the AI agent on: one question
+ * why, SmsAiAgent::askWhyOnStop). Other replies are read
  * (SmsReplyReader) and change the customer's automatic follow-ups (SmsReplyFollowUps): already ordered or not
  * interested stops them, still has stock or later moves the next one. When the CRA's AI follow-up agent is on
  * (SmsAiAgent), Claude reads and answers the reply instead, right after this response; if it can't, the rules apply.
@@ -85,8 +86,13 @@ class SmsReplyUploadController extends Controller
             DoNotText::create(['phone_key' => $phoneKey, 'reason' => 'Replied '.strtoupper(trim($data['message']))]);
             RestockReminder::where('phone_key', $phoneKey)->changeable()
                 ->update(['status' => RestockReminder::SKIPPED, 'error' => 'Opted out']);
-            $sender->send($phoneOwner, $data['number'], $reminders->fill(config('sms_reminders.stop_confirmation'), $reminder, $phoneOwner, false));
-            $reply->update(['handled_at' => now()]);
+            // With the AI agent on: one text asking why (some still have stock); else the plain confirmation.
+            if ($agent->asksWhyOnStop($reply)) {
+                $agent->askWhyOnStop($reply);
+            } else {
+                $sender->send($phoneOwner, $data['number'], $reminders->fill(config('sms_reminders.stop_confirmation'), $reminder, $phoneOwner, false));
+                $reply->update(['handled_at' => now()]);
+            }
         }
 
         return response()->json(['message' => 'Reply saved.', 'kind' => $kind], 201);

@@ -2,7 +2,7 @@
 
 /*
  * The AI follow-up agent (App\Services\SmsAiAgent): it sends each CRA's follow-up templates and answers customers' replies
- * during her shift (Settings → SMS Reminders → CRA shifts). Claude only reads what a reply means; every text it sends is
+ * every day within 'hours' (her shift only times her Ready to order calls). Claude only reads what a reply means; every text it sends is
  * one of the texts below (SmsAiOrderFlow) or the CRA's own promo message. Website switches (which trackers, monthly spend limit, what it may answer on its own)
  * are in Settings → SMS Reminders; a CRA's own switch and shift on her AI agent tab.
  */
@@ -25,8 +25,17 @@ return [
     // Days back the agent still sends a carried-over text (today's first); older ones wait for the CRA to send by hand.
     'carry_days' => 2,
 
-    // A shift when the CRA has none set.
+    // When the agent sends texts and answers replies, every day (Manila). Replies after it wait for the next morning.
+    'hours' => ['06:00', '22:00'],
+
+    // A shift when the CRA has none set (Ready to order: a YES is due for her call within call_within_minutes of it).
     'default_shift' => ['06:00', '15:00'],
+
+    // A YES waiting longer than this (counted within the CRA's shift) turns red on Ready to order.
+    'call_within_minutes' => 120,
+
+    // A customer who said YES and has no order by the next day gets one nudge text (from this hour, Manila).
+    'nudge_from' => '09:00',
 
     // Defaults of the website switches (Settings → SMS Reminders).
     'trackers' => ['exclusive' => true, 'segmentation' => false],
@@ -40,6 +49,9 @@ return [
 
     // Days to the next follow-up when a customer says no (asked why), or still has stock, with no date of their own.
     'follow_up_days' => ['no' => 7, 'has_stock' => 14, 'later' => 7],
+
+    // After "may stock pa" to the STOP question and an OK to be reminded: their next follow-up, days on.
+    'stop_remind_days' => 14,
 
     // Every text the AI sends besides the promo message (SmsAiOrderFlow). {first_name} and {cra_name} as in templates;
     // {last_order}, {lines}, {total}, {name}, {address} and {date} where shown. Prices go out as P899 (GSM, 160 per SMS).
@@ -55,6 +67,13 @@ return [
         'later' => 'Sige po {first_name}, salamat! Ite-text ko po kayo ulit sa {date}. - {cra_name}',
         'already_ordered' => 'Salamat po {first_name}! - {cra_name}',
         'opt_out' => 'Sige po, hindi na po namin kayo ite-text. Salamat po!',
+        // STOP: they're opted out at once; one question why, then (only for "may stock pa") whether we may remind them later.
+        'stop_ask' => 'Noted po, hindi na po namin kayo ite-text. Pwede po bang malaman bakit? 1) May stock pa po 2) Hindi na kailangan 3) Iba pa',
+        'stop_has_stock' => 'Salamat po! Pwede po ba namin kayong i-remind pag paubos na? Reply OK. Kung hindi, wala na po kayong matatanggap na text.',
+        // "Yes" to a list of promos: which one, asked once.
+        'which_promo' => 'Salamat po! Alin po ang gusto ninyo: {choices}? Reply {numbers} lang po.',
+        // A YES with no order by the next day.
+        'yes_nudge' => 'Hi {first_name}, tuloy pa po ba ang order ninyo? Reply YES at may tatawag po na personal order assistant para i-process ito. Salamat po!',
         'wrong_number' => 'Pasensya na po sa abala, hindi na po namin ite-text ang number na ito.',
     ],
 ];

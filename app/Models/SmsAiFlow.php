@@ -43,8 +43,17 @@ class SmsAiFlow extends Model
     /** The reason saved or the answer given: the AI is done with this exchange. */
     public const DONE = 'done';
 
+    /** They replied STOP (opted out at once): asked why, 1) may stock pa 2) hindi na kailangan 3) iba pa. */
+    public const STOP_ASKED = 'stop_asked';
+
+    /** They still have stock: asked if we may remind them later (only OK brings texts back). */
+    public const REMIND_ASKED = 'remind_asked';
+
     /** Stages the customer's next reply continues. */
-    public const OPEN = [self::OFFERED, self::ASKED_SAME, self::CONFIRMING, self::REASON_ASKED, self::ASKED_UNCLEAR];
+    public const OPEN = [self::OFFERED, self::ASKED_SAME, self::CONFIRMING, self::REASON_ASKED, self::ASKED_UNCLEAR, self::STOP_ASKED, self::REMIND_ASKED];
+
+    /** $note while the AI asked which promo after a plain "yes" to the list (asked once). */
+    public const ASKED_PICK = 'Asked which promo';
 
     /** Stages of taking an order: a hand-over from one waits in Ready to order. */
     public const ORDERING = [self::OFFERED, self::ASKED_SAME, self::CONFIRMING];

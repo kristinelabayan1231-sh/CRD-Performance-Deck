@@ -47,8 +47,9 @@
                 </form>
             @endif
 
-            {{-- The AI follow-up agent: on/off and shift (website Settings → SMS Reminders → CRA shifts), and today's work --}}
+            {{-- The AI follow-up agent: on/off and its hours (every day; the shift only times Ready to order calls), and today's work --}}
             @php($aiShift = \App\Support\SmsAiSettings::shiftOf($cra))
+            @php($aiHours = \App\Support\SmsAiSettings::hours())
             @php($aiTracker = \App\Support\SmsAiSettings::trackerOf($cra))
             @php($aiWorks = \App\Support\SmsAiSettings::worksFor($cra))
             @php($todayStart = \App\Support\SmsSettings::now()->startOfDay()->utc())
@@ -61,11 +62,11 @@
                     </span>
                 </div>
                 <p class="text-sm text-muted">
-                    While it's on, the AI sends {{ $isOwn ? 'your' : $cra->displayName()."'s" }} product follow-ups and answers replies during the shift
-                    ({{ \App\Support\SmsAiSettings::timeLabel($aiShift['from']) }}–{{ \App\Support\SmsAiSettings::timeLabel($aiShift['until']) }}, not on days off), a random 2–5 minutes apart,
-                    signed "{{ $cra->smsName() }}". Replies that come in before the shift wait and are answered first when it starts.
+                    While it's on, the AI sends {{ $isOwn ? 'your' : $cra->displayName()."'s" }} follow-ups and answers replies every day from
+                    {{ \App\Support\SmsAiSettings::timeLabel($aiHours['from']) }} to {{ \App\Support\SmsAiSettings::timeLabel($aiHours['until']) }}, a random 2–5 minutes apart,
+                    signed "{{ $cra->smsName() }}". Replies that come in after {{ \App\Support\SmsAiSettings::timeLabel($aiHours['until']) }} wait and are answered first at {{ \App\Support\SmsAiSettings::timeLabel($aiHours['from']) }}.
                     When a customer wants to order, it sends the promos in effect, takes their pick, sends the order confirmation and puts the confirmed order in Ready to order for the call.
-                    The shift is set by admins in Settings → SMS Reminders → CRA shifts.
+                    The shift ({{ \App\Support\SmsAiSettings::timeLabel($aiShift['from']) }}–{{ \App\Support\SmsAiSettings::timeLabel($aiShift['until']) }}, set by admins in Settings → SMS Reminders → CRA shifts) no longer limits the AI: it only times the Ready to order calls.
                     @unless (\App\Support\SmsAiSettings::trackerOn($aiTracker)) <span class="font-semibold text-ink">The AI agent is off for the {{ $aiTracker === 'exclusive' ? 'Exclusive' : 'Segmentation' }} Lead Tracker in Settings → SMS Reminders.</span> @endunless
                     @unless (\App\Support\SmsAiSettings::hasKey()) <span class="font-semibold text-ink">No Claude API key yet.</span> @endunless
                 </p>

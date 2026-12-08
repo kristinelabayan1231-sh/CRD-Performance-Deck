@@ -12,19 +12,25 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * their CRA's that fits (product + type, then product, then type, then any; RestockReminders::templateFor), else the
  * built-in default. A follow-up template is used the same way for their follow-up texts (sms_reminders.follow_up_body
  * when none fits), and the CRA can pick one when scheduling a follow-up. Every active template can be picked for a text
- * typed by hand (the Text button, Conversations).
+ * typed by hand (the Text button, Conversations). A first-time template goes instead of the reminder to a first-time
+ * buyer or a customer who ran out 30+ days ago. {promos} lists the CRA's promos in effect for the product: the ones
+ * ticked (promo_ids), or all when none are ticked.
  */
-#[Fillable(['user_id', 'name', 'purpose', 'product_id', 'customer_type', 'body', 'is_active', 'updated_by'])]
+#[Fillable(['user_id', 'name', 'purpose', 'product_id', 'customer_type', 'body', 'is_active', 'updated_by', 'promo_ids'])]
 class SmsTemplate extends Model
 {
     public const REMINDER = 'reminder';
 
     public const FOLLOW_UP = 'follow_up';
 
+    /** The first text, with promos, for first-time buyers and lapsed customers (in place of the restock reminder). */
+    public const FIRST_TIME = 'first_time';
+
     /** Purpose => label. */
     public const PURPOSES = [
         self::REMINDER => 'Restock reminder (sent automatically)',
-        self::FOLLOW_UP => 'Follow-up (sent automatically 7 days later, and in the Text button)',
+        self::FIRST_TIME => 'First text with promos (first-time buyers and customers who ran out 30+ days ago)',
+        self::FOLLOW_UP => 'Follow-up (sent automatically on day 3, 7 and 14, and in the Text button)',
     ];
 
     protected $attributes = [
@@ -35,6 +41,7 @@ class SmsTemplate extends Model
     {
         return [
             'is_active' => 'boolean',
+            'promo_ids' => 'array',
         ];
     }
 
@@ -62,5 +69,11 @@ class SmsTemplate extends Model
     public function isFollowUp(): bool
     {
         return $this->purpose === self::FOLLOW_UP;
+    }
+
+    /** Whether the text lists promos ({promos}): it's only used while one of them is in effect. */
+    public function hasPromos(): bool
+    {
+        return str_contains($this->body, '{promos}');
     }
 }
