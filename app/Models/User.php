@@ -229,12 +229,12 @@ class User extends Authenticatable
     }
 
     /**
-     * Whether they may open Conversations → Simulation (a made-up chat with the AI follow-up agent): super admins and
-     * CRA supervisors.
+     * Whether they may open Conversations → Simulation (a made-up chat with the AI follow-up agent): roles given
+     * sms_ai.simulate (super admins have every permission).
      */
     public function canSimulateAi(): bool
     {
-        return $this->isSuperAdmin() || $this->role?->slug === Role::CRA_SUPERVISOR;
+        return $this->hasPermission('sms_ai.simulate');
     }
 
     public function hasPermission(string $permission): bool
