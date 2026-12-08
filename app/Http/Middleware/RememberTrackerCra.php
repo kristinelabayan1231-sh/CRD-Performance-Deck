@@ -28,7 +28,7 @@ class RememberTrackerCra
 
             if (ctype_digit((string) $picked)) {
                 $request->session()->put(self::SESSION_KEY, (int) $picked);
-            } elseif ($picked === null && ($craId = $this->defaultCra($request))) {
+            } elseif (! $request->query->has('cra') && ($craId = $this->defaultCra($request))) {
                 $request->merge(['cra' => (string) $craId]);
             }
         }

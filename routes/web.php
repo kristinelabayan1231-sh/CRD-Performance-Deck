@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\ActualIncomeController;
 use App\Http\Controllers\AgeBracketController;
+use App\Http\Controllers\AiPerformanceController;
 use App\Http\Controllers\ApiKeyController;
 use App\Http\Controllers\Auth\GoogleController;
 use App\Http\Controllers\BacklogTransferController;
@@ -235,6 +236,8 @@ Route::middleware(['auth', EnsureUserIsActive::class])->group(function () {
         Route::get('/no-response', [SmsFollowUpController::class, 'noResponse'])->name('no-response');
         Route::get('/reasons', [SmsReasonController::class, 'index'])->name('reasons.index');
         Route::get('/orders-confirmed', [OrdersConfirmedController::class, 'index'])->name('orders-confirmed.index');
+        // AI Performance: texts, replies, AI cost, orders from texts and the CVR check, per CRA and per day.
+        Route::get('/ai-performance', [AiPerformanceController::class, 'index'])->name('ai-performance.index');
         Route::patch('/replies/{smsReply}', [SmsReplyController::class, 'handle'])->name('replies.handle');
         Route::post('/replies/{smsReply}/call', [SmsReplyController::class, 'call'])->middleware('throttle:20,1')->name('replies.call');
         Route::get('/reorder-alerts', [SmsReplyController::class, 'alerts'])->middleware('throttle:30,1')->name('reorder-alerts');
