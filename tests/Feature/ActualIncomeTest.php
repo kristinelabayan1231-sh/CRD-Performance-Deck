@@ -63,8 +63,7 @@ class ActualIncomeTest extends TestCase
         Setting::where('key', DailyIncomeStatement::PRODUCT_COST_OVERRIDES_KEY)->delete();
         $cras = $this->fiveCras();
         $joanna = $cras[2];
-        $this->type($joanna, ['orders' => 510, 'gross' => 429688, 'cancelled' => 28186, 'transferred' => 1000, 'returns' => 35476, 'refunded' => 500,
-            'delivered' => 366026, 'product_cost' => 50827]);
+        $this->type($joanna, ['orders' => 510, 'gross' => 429688, 'cancelled' => 28186, 'returns' => 35476, 'delivered' => 366026, 'product_cost' => 50827]);
         $this->type($cras[0], ['orders' => 490, 'gross' => 400000, 'delivered' => 350000]);
         $this->type(null, ['tax' => 100000, 'advertising' => 967246.48, 'ads_vat' => 3266.94, 'product_research' => 500, 'communication' => 600, 'misc' => 7000]);
         // Another month's amounts are left out.
@@ -76,12 +75,11 @@ class ActualIncomeTest extends TestCase
 
         $card = array_map(fn ($value) => is_float($value) ? round($value, 2) : $value, $data['cras'][$joanna->id]);
         $this->assertSame([
-            'roas' => 2.22, 'actual_cost_per_message' => null, 'conversion' => null, 'orders' => 510.0, 'aov' => 842.53, 'unfulfilled' => 29186.0, 'returned_sales' => 35976.0, 'tax' => 20000.0,
+            'orders' => 510.0, 'conversion' => null, 'aov' => 842.53, 'unfulfilled' => 0.0, 'tax' => 20000.0,
             'gross_profit' => 295199.0, 'advertising' => 193449.3, 'ads_vat' => 653.39, 'shipping' => 38250.0, 'cod' => 7320.52, 'fulfillment' => 12750.0,
             'product_research' => 166.67, 'selling' => 252589.87, 'income_before_opex' => 42609.13, 'communication' => 120.0, 'misc' => 1400.0,
-        ], array_intersect_key($card, array_flip(['orders', 'conversion', 'aov', 'unfulfilled', 'returned_sales', 'tax', 'gross_profit', 'advertising',
-            'ads_vat', 'shipping', 'cod', 'fulfillment', 'product_research', 'selling', 'income_before_opex', 'communication', 'misc', 'roas',
-            'actual_cost_per_message'])));
+        ], array_intersect_key($card, array_flip(['orders', 'conversion', 'aov', 'unfulfilled', 'tax', 'gross_profit', 'advertising',
+            'ads_vat', 'shipping', 'cod', 'fulfillment', 'product_research', 'selling', 'income_before_opex', 'communication', 'misc'])));
         // Salaries to Government Benefits come from the 1M Monthly MNI.
         $mni = app(MonthlyMni::class)->for($cras, CarbonImmutable::parse('2026-11-01'), '1m')['cras'][$joanna->id];
         $this->assertSame([$mni['salaries'], $mni['thirteenth_month'], $mni['sil'], $mni['gov_benefits']],
@@ -185,8 +183,8 @@ class ActualIncomeTest extends TestCase
         $put($joanna->id, 'net_income', 1)->assertUnprocessable();
 
         $figures = ActualIncomeStatement::where('user_id', $joanna->id)->first()->figures;
-        $this->assertEquals([8500, 12000, 6500, 1000, 2300, 3200, 1200, 300],
-            [$figures['delivered'], $figures['gross'], $figures['gross_profit'], $figures['selling'],
+        $this->assertEquals([8500, 12000, 2000, 6500, 1000, 2300, 3200, 1200, 300],
+            [$figures['delivered'], $figures['gross'], $figures['unfulfilled'], $figures['gross_profit'], $figures['selling'],
                 $figures['operating'], $figures['net_income'], $figures['aov'], $figures['rent']]);
         $this->assertEquals(200, ActualIncomeStatement::where('user_id', $sharie->id)->first()->figures['gross']);
         $this->assertDatabaseCount('actual_income_inputs', 0);
@@ -212,8 +210,8 @@ class ActualIncomeTest extends TestCase
         $this->assertSame([$joanna->id, $sharie->id], $data['shown']->pluck('id')->sort()->values()->all());
         $this->assertSame([66046.0, 292860.75, 800.0], [$data['cras'][$joanna->id]['shipping'], $data['cras'][$joanna->id]['net_income'], $data['cras'][$joanna->id]['aov']]);
         $this->assertSame(758698.72, $data['department']['net_income']);
-        // The sheet's Cancelled is its whole Unfulfilled Sales; Income Before OPEX comes from its own totals.
-        $this->assertSame([41000.0, 350000.0], [$data['cras'][$joanna->id]['unfulfilled'], $data['cras'][$joanna->id]['income_before_opex']]);
+        // Income Before OPEX comes from the sheet's own totals.
+        $this->assertSame(350000.0, $data['cras'][$joanna->id]['income_before_opex']);
         // A sheet-only line shows only when a card has an amount on it.
         $this->assertNotContains('Packaging Costs', array_column($data['lines'], 0));
         $this->assertFalse($response->viewData('canEdit'));
@@ -235,7 +233,7 @@ class ActualIncomeTest extends TestCase
 
         $figures = $card();
         $this->assertSame([4.0, 2000.0, 200.0, 300.0, 1000.0, 500.0, 0.0],
-            array_map(fn (string $key) => (float) $figures[$key], ['orders', 'gross', 'cancelled', 'returns', 'delivered', 'fulfilled', 'transferred']));
+            array_map(fn (string $key) => (float) $figures[$key], ['orders', 'gross', 'cancelled', 'returns', 'delivered', 'fulfilled', 'unfulfilled']));
 
         // A typed amount replaces the orders' one; clearing it goes back.
         $this->putJson(route('actual-income.update'), ['month' => '2026-11', 'cra' => $regina->id, 'field' => 'delivered', 'value' => 900])->assertOk();
@@ -246,6 +244,56 @@ class ActualIncomeTest extends TestCase
         // Before September the cards are only what was typed.
         $this->assertFalse(ActualIncome::isFilled(CarbonImmutable::parse('2026-08-01')));
         $this->assertTrue(ActualIncome::isFilled(CarbonImmutable::parse('2026-09-01')));
+    }
+
+    public function test_vat_on_cod_fee_is_typed_on_every_card_and_shows_its_percent_of_cancelled_sales(): void
+    {
+        $joanna = $this->fiveCras()[2];
+        $this->type($joanna, ['gross' => 641993, 'cancelled' => 70641, 'vat_on_cod' => 1279.20]);
+        $this->type(null, ['vat_on_cod' => 5000]);
+        $supervisor = $this->user('Sup', Role::CRA_SUPERVISOR);
+
+        $response = $this->actingAs($supervisor)->get(route('actual-income.index', ['month' => '2026-11']));
+        $data = $response->viewData('data');
+        // The CRD card keeps its own amount, not the CRAs' added up; it counts in Total Selling Costs.
+        $this->assertSame([1279.20, 5000.0], [$data['cras'][$joanna->id]['vat_on_cod'], $data['department']['vat_on_cod']]);
+        $this->assertEqualsWithDelta(1279.20 + $data['cras'][$joanna->id]['cod'] + $data['cras'][$joanna->id]['shipping']
+            + $data['cras'][$joanna->id]['fulfillment'], $data['cras'][$joanna->id]['selling'], 0.01);
+        // Its % is of Cancelled Sales (1,279.20 ÷ 70,641), not Gross Sales.
+        $response->assertSee('1.81%');
+        $this->putJson(route('actual-income.update'), ['month' => '2026-11', 'cra' => null, 'field' => 'vat_on_cod', 'value' => 6000])->assertOk();
+    }
+
+    public function test_a_locked_month_keeps_its_figures_until_the_supervisor_unlocks_it(): void
+    {
+        $cras = $this->fiveCras();
+        $joanna = $cras[2];
+        $this->type($joanna, ['orders' => 510, 'gross' => 429688, 'delivered' => 366026]);
+        $this->type(null, ['tax' => 100000]);
+        $supervisor = $this->user('Sup', Role::CRA_SUPERVISOR);
+        $data = fn () => $this->actingAs($supervisor)->get(route('actual-income.index', ['month' => '2026-11']))->viewData('data');
+        $before = $data();
+
+        // Only the Supervisor (or Team Lead) locks.
+        $this->actingAs($joanna)->post(route('actual-income.lock'), ['month' => '2026-11'])->assertForbidden();
+        $this->actingAs($supervisor)->post(route('actual-income.lock'), ['month' => '2026-11'])->assertRedirect(route('actual-income.index', ['month' => '2026-11']));
+        $this->assertDatabaseHas('actual_income_locks', ['locked_by' => $supervisor->id]);
+
+        // Later changes don't move it, and it can't be edited.
+        ActualIncomeInput::where('user_id', $joanna->id)->where('field', 'gross')->update(['amount' => 1]);
+        $this->type($cras[0], ['orders' => 99]);
+        $locked = $data();
+        $this->assertSame([$before['cras'], $before['department']], [$locked['cras'], $locked['department']]);
+        $this->assertSame($before['shown']->pluck('id')->all(), $locked['shown']->pluck('id')->all());
+        $this->assertSame('Sup', $locked['locked']['by']);
+        $this->get(route('actual-income.index', ['month' => '2026-11', 'edit' => 1]))
+            ->assertViewHas('canEdit', false)->assertSee('Unlock')->assertDontSee('>Edit</a>', false)->assertDontSee('data-actual-income-input', false);
+        $this->putJson(route('actual-income.update'), ['month' => '2026-11', 'cra' => $joanna->id, 'field' => 'orders', 'value' => 1])->assertStatus(423);
+
+        // Unlocked, it's worked out again.
+        $this->delete(route('actual-income.unlock'), ['month' => '2026-11'])->assertRedirect();
+        $this->assertSame(1.0, $data()['cras'][$joanna->id]['gross']);
+        $this->assertNull($data()['locked']);
     }
 
     public function test_the_junior_ai_engineer_has_her_own_card_from_november_and_leaves_the_cras_shared_salaries(): void
