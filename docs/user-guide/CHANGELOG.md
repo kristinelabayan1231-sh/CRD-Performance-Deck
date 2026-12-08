@@ -7,6 +7,7 @@ never needs to re-read the whole PDF. Newest first.
 
 <!-- Add one line per user-facing change: `- YYYY-MM-DD · <Module> · <what changed> · shots: <screenshot names>` -->
 
+- 2026-12-08 · Conversion Breakdown · Leads for an exclusive CRA are now the Exclusive Lead Tracker calendar's leads for the day (new leads plus leftovers up to the day's quota), not the whole list with every carried-over lead, so SC conv % and Total conv % match the tracker · shots: conversion
 - 2026-12-08 · Exclusive Lead Tracker · CRAs open Settings → Buddy system for their own card: add a buddy account, make one their main buddy, remove one. They don't see other CRAs' buddies or the POS tag; managers still set everyone's · shots: none
 - 2026-12-08 · Actual Income · In edit mode the cards move while you type: totals, NET INCOME, Conversion/AOV and every % follow the box right away (on live months the CRD card and the CRAs' shared costs too); the amount still saves when you leave the box · shots: none
 - 2026-12-08 · Exclusive Lead Tracker · New AI Performance tab after Orders Confirmed: per CRA and per day, texts sent (restock, follow-ups, typed, AI answers), customers who replied and how, AI calls and cost, orders from texts and their sales, products ordered from texts, Not catered yet (replies after the shift still unanswered, follow-ups that didn't go out) and a check of orders against the CVR Tracker. Picking All CRAs on the tracker's texting tabs now really shows every CRA · shots: none
