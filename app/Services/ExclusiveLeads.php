@@ -1146,6 +1146,27 @@ class ExclusiveLeads
     }
 
     /**
+     * The tracker calendar's leads for each real day $from–$to (month()'s day_leads): the day's new leads plus leftovers
+     * up to its quota, so a growing pile of carried-over leads doesn't count in full every day.
+     *
+     * @return array<string, int> Y-m-d => leads
+     */
+    public function dayLeadsBetween(User $cra, CarbonImmutable $from, CarbonImmutable $to): array
+    {
+        [$first, $last] = [$from->toDateString(), $to->toDateString()];
+        $leads = [];
+        for ($month = $from->startOfMonth()->startOfDay(); $month->lessThanOrEqualTo($to); $month = $month->addMonth()) {
+            foreach ($this->month($cra, $month, withSales: false)['days'] as $day) {
+                if ($day['date'] >= $first && $day['date'] <= $last) {
+                    $leads[$day['date']] = $day['day_leads'];
+                }
+            }
+        }
+
+        return $leads;
+    }
+
+    /**
      * Every lead still theirs on the CRA's lists for real days $from–$to so far, each once. POS sales stay out, as in the month's goals.
      */
     public function leadsBetween(User $cra, CarbonImmutable $from, CarbonImmutable $to): Builder
@@ -1466,6 +1487,7 @@ class ExclusiveLeads
      * × working_days. Targets follow the limits set in Settings (ExclusiveLimits). A lead carried over counts on each day's list; unique_leads counts it once. Worked = processed
      * while on that day's list. $month and the days are real dates, when the CRA did the work; each day's list and quota
      * are its paired lead day's (WorkingDate), so November's days hold October's leads while the team is a month behind.
+     * Without $withSales the sales figures stay at zero (dayLeadsBetween() needs only the leads).
      *
      * @return array{
      *     targets: array{leads: int, repeat: int, repeat_percent: int, confirmed_orders: int, confirmed_orders_per_day: int, working_days: int, high_aov_min: int},
@@ -1475,7 +1497,7 @@ class ExclusiveLeads
      *     days: list<array{date: string, lead_date: string, quota: int, is_history: bool, listed: int, new: int, day_leads: int, worked: int, left: int, pos: int, mix: array<string, int>, repeat: int, retained: int, repeat_goal: int, confirmed: int, exclusive_orders: int, counts_normal: bool, confirmed_goal: int, outside_orders: int, is_day_off: bool, gross: float, aov: ?float}>
      * }
      */
-    public function month(User $cra, CarbonImmutable $month): array
+    public function month(User $cra, CarbonImmutable $month, bool $withSales = true): array
     {
         $start = $month->startOfMonth()->startOfDay();
         $end = $month->endOfMonth()->startOfDay();
@@ -1519,7 +1541,7 @@ class ExclusiveLeads
         $today = WorkingDate::realToday();
         $none = ['repeat' => 0, 'retained' => 0, 'orders' => 0, 'gross' => 0.0, 'outside' => 0, 'outside_gross' => 0.0,
             'orders_by_type' => ['repeat' => 0, 'retained' => 0], 'outside_by_type' => ['repeat' => 0, 'retained' => 0]];
-        $sales = $this->salesBetween($cra, $firstDay->max($start), $end->min($today));
+        $sales = $withSales ? $this->salesBetween($cra, $firstDay->max($start), $end->min($today)) : ['days' => [], 'total' => $none];
         // Confirmed orders count her normal orders too up to normal_orders_count_until (November 2026), exclusive only after.
         $normalUntil = (string) config('exclusive_leads.normal_orders_count_until');
         $monthConfirmed = 0;

@@ -23,7 +23,9 @@ use Illuminate\Support\Collection;
  * Engagements = the CRA's Pancake customer engagements (Chat → Analytics → Engagements).
  * Leads = Segmentation Tracker leads assigned to the CRA for the lead day worked that day (base 70; actual
  * count shown), leads added from their POS sales included as in the Segmentation Tracker. With a working date set,
- * that's the lead day the gap points to (Oct 7 → Sept 7).
+ * that's the lead day the gap points to (Oct 7 → Sept 7). An exclusive CRA's are the Exclusive Lead Tracker calendar's
+ * leads for the day instead (ExclusiveLeads::dayLeadsBetween()): new leads plus leftovers up to the day's quota, so the
+ * carried-over pile isn't counted again every day.
  * Gross uses Shecom's sales per order, which leaves out the child (TSD) row; Pancake's total plus its discount until it is synced.
  * BC conv % = Orders BC ÷ Engagements. SC conv % = Orders SC ÷ Leads.
  * Total conv % = (Orders BC + Orders SC) ÷ (Engagements + Leads). Gross sales = Gross BC + Gross SC.
@@ -31,6 +33,8 @@ use Illuminate\Support\Collection;
 class ConversionBreakdown
 {
     public const COUNTS = ['bc_orders', 'sc_orders', 'engagements', 'leads'];
+
+    public function __construct(private ExclusiveLeads $exclusive) {}
 
     /**
      * @param  Collection<int, User>  $cras
@@ -57,6 +61,19 @@ class ConversionBreakdown
             foreach ($perDay as $day => $n) {
                 $real = $toReal($day);
                 $leads[$cra][$real] = ($leads[$cra][$real] ?? 0) + $n;
+            }
+        }
+
+        // Exclusive CRAs: the tracker's leads on the days they were on it.
+        foreach ($cras as $cra) {
+            if ($cra->exclusiveStints() === []) {
+                continue;
+            }
+            $trackerLeads = $this->exclusive->dayLeadsBetween($cra, $from, $to);
+            for ($day = $from->startOfDay(); $day->lessThanOrEqualTo($to); $day = $day->addDay()) {
+                if ($cra->isExclusiveOn(WorkingDate::leadDayFor($day))) {
+                    $leads[$cra->id][$day->toDateString()] = $trackerLeads[$day->toDateString()] ?? 0;
+                }
             }
         }
 

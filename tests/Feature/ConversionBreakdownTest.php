@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\CvrOrderEntry;
+use App\Models\ExclusiveListLead;
 use App\Models\Lead;
 use App\Models\PancakeEngagement;
 use App\Models\PancakeOrder;
@@ -11,6 +12,7 @@ use App\Models\Role;
 use App\Models\User;
 use App\Services\ConversionBreakdown;
 use App\Services\CraPerformance;
+use App\Services\ExclusiveLeads;
 use App\Services\LeadGenerator;
 use App\Services\PancakeSync;
 use App\Services\PosLeads;
@@ -207,6 +209,34 @@ class ConversionBreakdownTest extends TestCase
         // No future months or days.
         $this->actingAs($this->owner)->get(route('dashboard', ['month' => '2026-11']))->assertSessionHasErrors('month');
         $this->actingAs($this->owner)->get(route('dashboard', ['from' => '2026-10-02']))->assertSessionHasErrors('from');
+    }
+
+    public function test_an_exclusive_cras_leads_are_the_trackers_day_not_the_whole_carried_over_pile(): void
+    {
+        config([
+            'exclusive_leads.quota_overrides' => [],
+            'exclusive_leads.build_from' => '2026-09-01',
+            'exclusive_leads.flat_month_from' => '2026-09-01',
+            'exclusive_leads.leftover_split_from' => '2027-01-01',
+            'exclusive_leads.daily_quota' => 4,
+            'exclusive_leads.month_target' => 1000,
+        ]);
+        $regina = $this->cra('Regina', 'CRD Regina');
+        $regina->update(['exclusive_from' => '2026-09-01']);
+        // Today's list: 2 new leads and 5 leftovers carried over from earlier days.
+        foreach ([...array_fill(0, 2, ExclusiveLeads::RANDOM), ...array_fill(0, 5, ExclusiveLeads::LEFTOVER)] as $source) {
+            $lead = $this->lead($regina);
+            $lead->update(['listed_on' => '2026-10-01']);
+            ExclusiveListLead::insert(['user_id' => $regina->id, 'list_date' => '2026-10-01', 'lead_id' => $lead->id, 'source' => $source]);
+        }
+
+        $today = CarbonImmutable::parse('2026-10-01');
+        $day = app(ConversionBreakdown::class)->days(collect([$regina->fresh()]), $today, $today)[$regina->id]['2026-10-01'];
+        $trackerDay = collect(app(ExclusiveLeads::class)->month($regina->fresh(), $today)['days'])->firstWhere('date', '2026-10-01');
+
+        // 2 new + 2 leftovers fill the day's 4, as the tracker's calendar shows; not all 7 on the list.
+        $this->assertSame(4, $trackerDay['day_leads']);
+        $this->assertSame(4, $day['leads']);
     }
 
     public function test_a_cras_gross_sales_open_the_orders_that_add_up_to_it(): void
