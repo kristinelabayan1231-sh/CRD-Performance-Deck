@@ -114,7 +114,7 @@ class SmsAiAgentTest extends TestCase
         return SmsAiFlow::latest('id')->firstOrFail();
     }
 
-    public function test_stop_opts_out_at_once_asks_why_and_only_an_ok_after_may_stock_pa_brings_texts_back(): void
+    public function test_stop_opts_out_at_once_asks_why_and_may_stock_pa_is_tagged_with_no_reply(): void
     {
         $this->text('09170000001');
 
@@ -123,15 +123,12 @@ class SmsAiAgentTest extends TestCase
         $this->assertSame(['Noted po, hindi na po namin kayo ite-text. Pwede po bang malaman bakit? 1) May stock pa po 2) Hindi na kailangan 3) Iba pa'], $this->textsSent());
 
         $this->reply('09170000001', '1');
-        $this->assertStringContainsString('Pwede po ba namin kayong i-remind pag paubos na? Reply OK.', $this->textsSent()[1]);
         $this->assertTrue(DoNotText::has('9170000001'));
         $this->assertSame('has_stock', SmsDeclineReason::sole()->category);
-
-        $this->reply('09170000001', 'Ok po');
-        $this->assertFalse(DoNotText::has('9170000001'));
-        $this->assertSame('2026-12-04', RestockReminder::where('kind', RestockReminder::FOLLOW_UP)->sole()->remind_on->toDateString());
-        // Two texts after the STOP at most; 1, 2, 3 and OK are read without Claude.
-        $this->assertCount(2, $this->textsSent());
+        $this->assertSame(SmsReply::HAS_STOCK, SmsReply::latest('id')->first()->kind);
+        // No reply to their answer, no follow-up; 1, 2 and 3 are read without Claude.
+        $this->assertCount(1, $this->textsSent());
+        $this->assertFalse(RestockReminder::where('kind', RestockReminder::FOLLOW_UP)->exists());
         $this->assertSame(0, SmsAiCall::count());
     }
 

@@ -37,12 +37,9 @@ class SmsAiOrderFlow
     {
         $category = $decision['category'];
 
-        // After STOP: why, then (still has stock) whether we may remind them; they stay opted out unless they say OK.
+        // After STOP: their answer to why is saved; they stay opted out.
         if ($state['stage'] === SmsAiFlow::STOP_ASKED) {
             return $this->stopAnswered($state, $decision, $ctx);
-        }
-        if ($state['stage'] === SmsAiFlow::REMIND_ASKED) {
-            return $this->remindAnswered($state, $decision, $ctx);
         }
 
         if (in_array($category, ['opt_out', 'wrong_number'], true)) {
@@ -275,16 +272,16 @@ class SmsAiOrderFlow
     }
 
     /**
-     * Their answer to why they stopped. Still has stock: tagged so and asked if we may remind them (one more text).
-     * Anything else: the reason is saved and they stay opted out, with no more texts.
+     * Their answer to why they stopped: the reason is saved (still has stock tagged as such) and they stay opted out,
+     * with no reply and no more texts.
      */
     private function stopAnswered(array $state, array $decision, array $ctx): array
     {
         $category = $decision['category'];
 
         if ($category === 'has_stock') {
-            return $this->result([...$state, 'stage' => SmsAiFlow::REMIND_ASKED], [$this->text('stop_has_stock', $ctx)], SmsReply::HAS_STOCK, true,
-                reason: ['id' => $state['reason_id'], 'category' => 'has_stock', 'text' => $ctx['body']], event: 'Stopped, still has stock: asked if we may remind them');
+            return $this->result([...$state, 'stage' => SmsAiFlow::DONE], [], SmsReply::HAS_STOCK, true,
+                reason: ['id' => $state['reason_id'], 'category' => 'has_stock', 'text' => $ctx['body']], event: 'Stopped, still has stock: stays opted out');
         }
 
         if ($category === 'opt_out') {
@@ -295,22 +292,6 @@ class SmsAiOrderFlow
 
         return $this->result([...$state, 'stage' => SmsAiFlow::DONE], [], SmsReply::NOT_INTERESTED, true,
             reason: ['id' => $state['reason_id'], 'category' => $reason, 'text' => $ctx['body']], event: 'Stays opted out: reason saved');
-    }
-
-    /**
-     * Their answer to "may we remind you?": OK takes them off the opt-out list with a follow-up stop_remind_days on;
-     * anything else leaves them opted out.
-     */
-    private function remindAnswered(array $state, array $decision, array $ctx): array
-    {
-        if (in_array($decision['category'], ['confirmed', 'ready_to_order', 'later', 'picked'], true)) {
-            $date = $ctx['today']->addDays((int) config('sms_ai.stop_remind_days'))->toDateString();
-
-            return $this->result([...$state, 'stage' => SmsAiFlow::DONE], [], SmsReply::HAS_STOCK, true, followUpOn: $date, optIn: true,
-                event: 'OK to be reminded: follow-up '.$this->day($date));
-        }
-
-        return $this->result([...$state, 'stage' => SmsAiFlow::DONE], [], SmsReply::HAS_STOCK, true, event: 'Stays opted out');
     }
 
     /**
@@ -498,13 +479,13 @@ class SmsAiOrderFlow
      * @param  array{id: ?int, category: string, text: string}|null  $reason
      */
     private function result(array $state, array $texts, string $kind, bool $handled, ?string $followUpOn = null, ?array $reason = null,
-        ?string $optOut = null, bool $confirmed = false, bool $takeover = false, string $event = '', bool $optIn = false): array
+        ?string $optOut = null, bool $confirmed = false, bool $takeover = false, string $event = ''): array
     {
         return [
             'state' => $state,
             'texts' => $texts,
             'effects' => ['kind' => $kind, 'handled' => $handled, 'follow_up_on' => $followUpOn, 'reason' => $reason, 'opt_out' => $optOut,
-                'confirmed' => $confirmed, 'takeover' => $takeover, 'event' => $event, 'opt_in' => $optIn],
+                'confirmed' => $confirmed, 'takeover' => $takeover, 'event' => $event],
         ];
     }
 }

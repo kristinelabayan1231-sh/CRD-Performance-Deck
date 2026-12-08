@@ -223,10 +223,6 @@ class SmsAiAgent
             $state['reason_id'] = $saved->id;
         }
 
-        // OK to be reminded after STOP: off the opt-out list before the follow-up is added.
-        if ($effects['opt_in'] ?? false) {
-            DoNotText::where('phone_key', $reply->phone_key)->delete();
-        }
         $this->followUps->apply($reply);
 
         if ($effects['opt_out'] && ! DoNotText::has($reply->phone_key)) {
@@ -352,7 +348,7 @@ class SmsAiAgent
     }
 
     /**
-     * A reply read without Claude: 1, 2 or 3 to the STOP question, OK to "may we remind you?". Null: Claude reads it.
+     * A reply read without Claude: 1, 2 or 3 to the STOP question. Null: Claude reads it.
      *
      * @param  array<string, mixed>  $state
      * @return array{category: string, summary: string, promo_number: ?int, same_as_last: bool, items: list<array{product: string, quantity: int}>, new_address: ?string, follow_up_on: ?string, reason_category: ?string}|null
@@ -362,7 +358,6 @@ class SmsAiAgent
         $answer = mb_strtolower(trim($body, " \t\n\r.!"));
         $category = match ($state['stage']) {
             SmsAiFlow::STOP_ASKED => ['1' => 'has_stock', '2' => 'not_interested', '3' => 'reason'][$answer] ?? null,
-            SmsAiFlow::REMIND_ASKED => in_array($answer, ['ok', 'okay', 'oo', 'opo', 'yes', 'sige', 'ok po', 'sige po', 'yes po', 'oo po'], true) ? 'confirmed' : null,
             default => null,
         };
 
@@ -499,7 +494,6 @@ class SmsAiAgent
                 ."\nAddress: ".trim(($state['form']['address'] ?? '').' '.($state['form']['location'] ?? '')),
             SmsAiFlow::REASON_ASKED => 'We asked why they will not order now.',
             SmsAiFlow::STOP_ASKED => 'They asked to stop the texts; we asked why: 1) still has stock (has_stock) 2) does not need it any more (not_interested) 3) other (reason).',
-            SmsAiFlow::REMIND_ASKED => 'They still have stock; we asked if we may remind them when it runs low (OK = confirmed).',
             SmsAiFlow::ASKED_UNCLEAR => 'We asked them once what they meant.',
             default => ($ctx['said_yes'] ?? false)
                 ? 'They already said yes to reordering: they are on Ready to order, get no more restock follow-ups, and their CRA will call to confirm the order.'

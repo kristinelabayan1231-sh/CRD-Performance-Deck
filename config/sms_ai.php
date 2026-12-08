@@ -50,9 +50,6 @@ return [
     // Days to the next follow-up when a customer says no (asked why), or still has stock, with no date of their own.
     'follow_up_days' => ['no' => 7, 'has_stock' => 14, 'later' => 7],
 
-    // After "may stock pa" to the STOP question and an OK to be reminded: their next follow-up, days on.
-    'stop_remind_days' => 14,
-
     // Every text the AI sends besides the promo message (SmsAiOrderFlow). {first_name} and {cra_name} as in templates;
     // {last_order}, {lines}, {total}, {name}, {address} and {date} where shown. Prices go out as P899 (GSM, 160 per SMS).
     'texts' => [
@@ -67,9 +64,8 @@ return [
         'later' => 'Sige po {first_name}, salamat! Ite-text ko po kayo ulit sa {date}. - {cra_name}',
         'already_ordered' => 'Salamat po {first_name}! - {cra_name}',
         'opt_out' => 'Sige po, hindi na po namin kayo ite-text. Salamat po!',
-        // STOP: they're opted out at once; one question why, then (only for "may stock pa") whether we may remind them later.
+        // STOP: they're opted out at once and asked why once; their answer gets no reply.
         'stop_ask' => 'Noted po, hindi na po namin kayo ite-text. Pwede po bang malaman bakit? 1) May stock pa po 2) Hindi na kailangan 3) Iba pa',
-        'stop_has_stock' => 'Salamat po! Pwede po ba namin kayong i-remind pag paubos na? Reply OK. Kung hindi, wala na po kayong matatanggap na text.',
         // "Yes" to a list of promos: which one, asked once.
         'which_promo' => 'Salamat po! Alin po ang gusto ninyo: {choices}? Reply {numbers} lang po.',
         // A YES with no order by the next day.
