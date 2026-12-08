@@ -7,6 +7,7 @@ use App\Models\ExclusiveLeadLimit;
 use App\Models\Lead;
 use App\Models\PancakeReservation;
 use App\Models\Product;
+use App\Models\Role;
 use App\Models\User;
 use App\Services\ExclusiveLeads;
 use App\Services\LeadFollowUps;
@@ -93,7 +94,9 @@ class ExclusiveLeadController extends Controller
             'cras' => $visibleCras,
             'canViewAll' => $canViewAll,
             'canManageSettings' => $canManageSettings,
-            'settingsCras' => $canManageSettings ? $this->settingsCras($exclusiveCras) : null,
+            'settingsCras' => $settingsCras = $canManageSettings ? $this->settingsCras($exclusiveCras) : null,
+            // Buddy system: managers see every CRA's; an active CRA handles only their own.
+            'buddyCras' => $settingsCras ?? ($user->is_active && $user->role?->slug === Role::CRA ? $this->settingsCras($exclusiveCras, $user) : null),
             'canSetLimits' => $canSetLimits,
             'limitsNow' => ExclusiveLimits::on($today),
             'limitChanges' => $canSetLimits
@@ -407,16 +410,17 @@ class ExclusiveLeadController extends Controller
 
     /**
      * Every active CRA with the tracker they work on now, any move planned and their earlier stints (Settings → Which
-     * tracker each CRA works on), and each one's POS tag and FSA accounts (set ahead of a move too).
+     * tracker each CRA works on), and each one's POS tag and FSA accounts (set ahead of a move too). With $only, just that CRA
+     * (a CRA's own buddy accounts).
      *
      * @param  Collection<int, User>  $exclusiveCras
      * @return array{all: Collection<int, array{cra: User, now: string, next: ?string, history: string}>, current: Collection<int, User>, fsa: Collection<int, Collection<int, ExclusiveFsaAccount>>, sellers: list<string>, today: CarbonImmutable}
      */
-    private function settingsCras(Collection $exclusiveCras): array
+    private function settingsCras(Collection $exclusiveCras, ?User $only = null): array
     {
         $today = Lead::today();
         $real = fn (string $leadDay) => WorkingDate::realDayFor(CarbonImmutable::parse($leadDay))->format('M j, Y');
-        $cras = LeadGenerator::cras()->sortBy(fn (User $cra) => mb_strtolower($cra->displayName()))->values();
+        $cras = $only !== null ? collect([$only]) : LeadGenerator::cras()->sortBy(fn (User $cra) => mb_strtolower($cra->displayName()))->values();
 
         return [
             'all' => $cras->map(function (User $cra) use ($today, $real) {

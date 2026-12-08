@@ -56,7 +56,9 @@
 
     // The CRA picker: every exclusive CRA on the tracker; on the texting pages only for those who see every CRA's texts.
     $pickerCras = $headerCra && ($tab === 'leads' && $onTracker || $viewAllTexts) ? app(\App\Services\ExclusiveLeads::class)->cras() : collect();
-    $canOpenSettings = $headerUser->can('exclusive_leads.manage') || $headerUser->can('exclusive_leads.limits') || $canSms;
+    // A CRA opens Settings for their own buddy accounts too.
+    $canOpenSettings = $headerUser->can('exclusive_leads.manage') || $headerUser->can('exclusive_leads.limits') || $canSms
+        || ($headerUser->is_active && $headerUser->role?->slug === \App\Models\Role::CRA && $headerUser->can('exclusive_leads.view'));
 @endphp
 <header class="mb-3 flex shrink-0 flex-col gap-3">
     <div class="flex items-center gap-3">

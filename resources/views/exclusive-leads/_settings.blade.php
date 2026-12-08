@@ -1,19 +1,19 @@
-{{-- Settings, in sections picked on the left: for managers Limits ($canSetLimits), Trackers and Buddy system
-     ($settingsCras); for everyone who texts for this CRA ($settingsTexts) Templates and Schedule, their own pages loaded in
-     a frame. A CRA sees only those two, for their own texts. --}}
+{{-- Settings, in sections picked on the left: for managers Limits ($canSetLimits), Trackers ($settingsCras) and every
+     CRA's Buddy system ($buddyCras); for a CRA their own buddy accounts; for everyone who texts for this CRA
+     ($settingsTexts) Templates and Schedule, their own pages loaded in a frame. --}}
 @php($button = 'flex h-9 cursor-pointer list-none items-center rounded-lg border border-line bg-white px-3 text-sm font-semibold hover:border-brand-400 hover:text-brand-600 [&::-webkit-details-marker]:hidden')
 <dialog id="exclusive-settings" aria-labelledby="exclusive-settings-title" class="m-auto w-[min(72rem,calc(100%-2rem))] rounded-2xl p-0 shadow-2xl backdrop:bg-ink/40">
     <div class="flex items-start justify-between gap-4 border-b border-line px-5 py-4">
         <div>
             <h2 id="exclusive-settings-title" class="text-base font-semibold">Settings · Exclusive Lead Tracker</h2>
-            <p class="text-sm text-muted">{{ $settingsCras ? 'Limits, trackers and buddies for managers. Each CRA\'s own texts and schedule.' : ($canSetLimits ? 'The leads and orders each exclusive CRA aims for, and the texts.' : 'Your texts and when they go out.') }}</p>
+            <p class="text-sm text-muted">{{ $settingsCras ? 'Limits, trackers and buddies for managers. Each CRA\'s own texts and schedule.' : ($canSetLimits ? 'The leads and orders each exclusive CRA aims for, and the texts.' : ($buddyCras ? 'Your buddy accounts, your texts and when they go out.' : 'Your texts and when they go out.')) }}</p>
         </div>
         <button type="button" data-dialog-close aria-label="Close" class="rounded-lg p-1.5 text-muted hover:bg-canvas hover:text-ink">
             <svg class="size-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" d="M6 6l12 12M18 6 6 18"/></svg>
         </button>
     </div>
 
-    @php($settingsSections = array_filter(['limits' => $canSetLimits ? 'Limits' : null, 'trackers' => $settingsCras ? 'Trackers' : null, 'buddies' => $settingsCras ? 'Buddy system' : null, 'templates' => $settingsTexts ? 'Templates' : null, 'schedule' => $settingsTexts ? 'Schedule' : null]))
+    @php($settingsSections = array_filter(['limits' => $canSetLimits ? 'Limits' : null, 'trackers' => $settingsCras ? 'Trackers' : null, 'buddies' => $buddyCras ? 'Buddy system' : null, 'templates' => $settingsTexts ? 'Templates' : null, 'schedule' => $settingsTexts ? 'Schedule' : null]))
     @php($firstSection = array_key_first($settingsSections))
     @php($textsQuery = array_filter(['cra' => $settingsTexts && ! $cra->is(auth()->user()) ? $cra->id : null, 'embed' => 1]))
     <div class="flex max-h-[80vh] min-h-[32rem] flex-col sm:flex-row">
@@ -78,14 +78,9 @@
             </div>
         @endif
 
+        @php($field = 'h-9 rounded-lg border border-line bg-white px-2.5 text-sm text-ink focus:border-brand-500 focus:ring-2 focus:ring-brand-200 focus:outline-none')
         @if ($settingsCras)
-            @php($field = 'h-9 rounded-lg border border-line bg-white px-2.5 text-sm text-ink focus:border-brand-500 focus:ring-2 focus:ring-brand-200 focus:outline-none')
             @php($minDay = $settingsCras['today']->toDateString())
-            <datalist id="fsa-sellers">
-                @foreach ($settingsCras['sellers'] as $seller)
-                    <option value="{{ $seller }}"></option>
-                @endforeach
-            </datalist>
 
             {{-- Which tracker each CRA works on: a move takes effect on the day picked; the days before stay as they were. --}}
             <section data-settings-panel="trackers" @if ($firstSection !== 'trackers') hidden @endif aria-labelledby="exclusive-moves-title">
@@ -146,17 +141,25 @@
                     </table>
                 </div>
             </section>
+        @endif
 
-            {{-- Each CRA's own POS tag and buddy accounts; set ahead of a move too. --}}
+        @if ($buddyCras)
+            <datalist id="fsa-sellers">
+                @foreach ($buddyCras['sellers'] as $seller)
+                    <option value="{{ $seller }}"></option>
+                @endforeach
+            </datalist>
+
+            {{-- Each CRA's own POS tag (managers only) and buddy accounts; set ahead of a move too. A CRA sees only their own card. --}}
             <section data-settings-panel="buddies" @if ($firstSection !== 'buddies') hidden @endif aria-labelledby="exclusive-cras-title" class="px-5 py-4">
-                <h3 id="exclusive-cras-title" class="text-sm font-semibold">POS tag and buddy system</h3>
+                <h3 id="exclusive-cras-title" class="text-sm font-semibold">{{ $settingsCras ? 'POS tag and buddy system' : 'Your buddy accounts' }}</h3>
                 <p class="text-xs text-muted">A customer goes to the CRA who handled the most of their orders, the latest one when tied; High AOV / VIP customers keep their CRA. New leads and customers no CRA has handled go by the buddy system: to the CRA whose buddy account sold their latest order. No random leads. Their POS tag goes on their leads' orders, and a supervisor tagging an open lead gives it to them.</p>
                 @error('seller_name') <p role="alert" class="mt-2 text-sm font-semibold text-coral-700">{{ $message }}</p> @enderror
                 @error('exclusive_tag_id') <p role="alert" class="mt-2 text-sm font-semibold text-coral-700">{{ $message }}</p> @enderror
                 <div class="mt-3 grid gap-3 md:grid-cols-2">
-                    @foreach ($settingsCras['all'] as $row)
+                    @foreach ($buddyCras['all'] as $row)
                         @php($member = $row['cra'])
-                        @php($fsaAccounts = $settingsCras['fsa'][$member->id] ?? collect())
+                        @php($fsaAccounts = $buddyCras['fsa'][$member->id] ?? collect())
                         <article class="grid gap-3 rounded-xl border border-line bg-white p-4">
                             <div class="flex items-center gap-2.5">
                                 <x-avatar :user="$member" class="size-9 text-xs" />
@@ -166,6 +169,7 @@
                                 </div>
                             </div>
 
+                            @if ($settingsCras)
                             <form method="POST" action="{{ route('settings.exclusive-leads.tag', $member) }}" class="grid gap-1.5">
                                 @csrf @method('PUT')
                                 <p class="text-xs font-semibold tracking-wide text-muted uppercase">POS tag for their leads</p>
@@ -178,6 +182,7 @@
                                 </div>
                                 <p class="text-xs text-muted">{{ $member->exclusive_tag_id ? 'Orders tagged before it was set never pull a lead.' : 'No tag yet: create it in Pancake POS, then enter its ID and name.' }}</p>
                             </form>
+                            @endif
 
                             <div class="grid gap-1.5">
                                 <p class="text-xs font-semibold tracking-wide text-muted uppercase">Buddy accounts ({{ $fsaAccounts->count() }})</p>
