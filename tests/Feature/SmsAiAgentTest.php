@@ -764,6 +764,37 @@ class SmsAiAgentTest extends TestCase
         $this->actingAs($admin)->get(route('sms-reminders.simulation.index'))->assertOk()->assertSee('New simulation');
     }
 
+    public function test_cra_team_leads_get_full_sms_and_ai_agent_access(): void
+    {
+        $teamLead = Role::create(['slug' => Role::CRA_TEAM_LEAD, 'name' => 'CRA Team Lead', 'permissions' => ['exclusive_leads.view', 'exclusive_leads.view_all']]);
+        $oliver = User::create(['email' => 'oliver@example.com', 'display_name' => 'Oliver', 'role_id' => $teamLead->id, 'is_active' => true]);
+        $shift = ['shifts' => [$this->anna->id => ['start' => '13:00', 'end' => '22:00', 'ai' => 1]]];
+
+        $this->actingAs($oliver)->get(route('sms-reminders.simulation.index'))->assertForbidden();
+        $this->actingAs($oliver)->put(route('settings.sms-reminders.shifts'), $shift)->assertForbidden();
+
+        (require database_path('migrations/2026_12_08_191656_add_sms_ai_permissions_to_roles.php'))->up();
+        $oliver->refresh()->load('role');
+
+        $this->actingAs($oliver)->get(route('sms-reminders.simulation.index'))->assertOk()->assertSee('New simulation');
+        $this->actingAs($oliver)->get(route('settings.sms-reminders.index'))->assertOk()->assertSee('AI follow-up agent')->assertSee('CRA shifts');
+        $this->actingAs($oliver)->put(route('settings.sms-reminders.shifts'), $shift)->assertSessionHasNoErrors();
+        $this->assertTrue($this->anna->fresh()->sms_ai_enabled);
+        $this->assertSame(['exclusive_leads.view', 'exclusive_leads.view_all'], array_slice($teamLead->fresh()->permissions, 0, 2));
+    }
+
+    public function test_sms_reminders_settings_without_the_ai_permission_hide_and_refuse_the_ai_agent(): void
+    {
+        $role = Role::create(['slug' => 'sms-only', 'name' => 'SMS only', 'permissions' => ['sms_reminders.view', 'sms_reminders.manage']]);
+        $user = User::create(['email' => 'sms@example.com', 'role_id' => $role->id, 'is_active' => true]);
+
+        $this->actingAs($user)->get(route('settings.sms-reminders.index'))->assertOk()->assertSee('Restock texts')
+            ->assertDontSee('AI follow-up agent')->assertDontSee('CRA shifts');
+        $this->actingAs($user)->put(route('settings.sms-reminders.shifts'), ['shifts' => [$this->anna->id => ['start' => '13:00', 'end' => '22:00', 'ai' => 1]]])->assertForbidden();
+        $this->actingAs($user)->put(route('settings.sms-reminders.ai'), ['exclusive' => 1, 'segmentation' => 0, 'monthly_limit_usd' => 4])->assertForbidden();
+        $this->assertSame('06:00', $this->anna->fresh()->shift_start);
+    }
+
     public function test_a_simulated_chat_runs_the_order_flow_and_sends_nothing(): void
     {
         $admin = User::create(['email' => 'admin@example.com', 'role_id' => Role::superAdmin()->id, 'is_active' => true]);

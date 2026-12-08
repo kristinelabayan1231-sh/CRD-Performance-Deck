@@ -87,9 +87,13 @@ $modules = [
         'call_recordings.manage' => 'Connect the Google Drive that keeps the recordings and create each CRA phone\'s upload token',
     ],
     'SMS Reminders' => [
-        'sms_reminders.view' => 'View own customers due a restock text, leave customers out, send them now, set own automatic sending schedule (days, send time, windows), and keep own SMS templates and name in texts',
-        'sms_reminders.view_all' => 'View and send every CRA\'s restock texts and replies, and see or edit any CRA\'s templates',
-        'sms_reminders.manage' => 'Settings → SMS Reminders (on/off, default schedule, each CRA\'s schedule, daily cap, test text)',
+        'sms_reminders.view' => 'View own customers due a text, leave customers out, send them now, set own sending schedule, keep own SMS templates, promos and name in texts, and work own Conversations, Opted out, Ready to order, Orders Confirmed and AI Performance',
+        'sms_reminders.view_all' => 'View and work every CRA\'s texts, replies, Conversations, Ready to order, Orders Confirmed and AI Performance, and see or edit any CRA\'s templates and promos',
+        'sms_reminders.manage' => 'Settings → SMS Reminders: restock texts on/off, default schedule, each CRA\'s phone and schedule, daily cap, test text',
+    ],
+    'AI Agent' => [
+        'sms_ai.manage' => 'Settings → SMS Reminders → AI follow-up agent (trackers, what it answers on its own, monthly spend limit) and CRA shifts (turn the AI on or off per CRA, set shift times)',
+        'sms_ai.simulate' => 'Conversations → Simulation: test a made-up chat with the AI agent (no real text is sent)',
     ],
     'On Duty' => [
         'on_duty.view' => 'See who is on duty and off today (the list behind the sidebar\'s "CRA on duty") and every CRA\'s schedule (CRA Schedule)',

@@ -211,7 +211,7 @@ Route::middleware(['auth', EnsureUserIsActive::class])->group(function () {
             Route::post('/call', [SmsConversationController::class, 'call'])->middleware('throttle:20,1')->name('call');
             Route::post('/ai-takeover', [SmsAiController::class, 'takeover'])->name('ai-takeover');
         });
-        // Conversations → Simulation: a made-up chat with the AI follow-up agent (super admin only, checked in the controller).
+        // Conversations → Simulation: a made-up chat with the AI follow-up agent (sms_ai.simulate, checked in the controller).
         Route::prefix('simulation')->name('simulation.')->group(function () {
             Route::get('/', [SmsAiSimulationController::class, 'index'])->name('index');
             Route::post('/', [SmsAiSimulationController::class, 'start'])->name('start');
@@ -462,8 +462,8 @@ Route::middleware(['auth', EnsureUserIsActive::class])->group(function () {
             Route::post('/test', [SmsReminderSettingController::class, 'test'])->middleware('throttle:10,1')->name('test');
             Route::patch('/phones/{user}', [SmsReminderSettingController::class, 'ready'])->name('ready');
             Route::put('/schedules/{user}', [SmsReminderSettingController::class, 'schedule'])->name('schedule');
-            Route::put('/ai', [SmsAiController::class, 'settings'])->name('ai');
-            Route::put('/shifts', [SmsAiController::class, 'shifts'])->name('shifts');
+            Route::put('/ai', [SmsAiController::class, 'settings'])->middleware('can:sms_ai.manage')->name('ai');
+            Route::put('/shifts', [SmsAiController::class, 'shifts'])->middleware('can:sms_ai.manage')->name('shifts');
         });
 
         Route::prefix('product-qty')->name('product-qty.')->middleware('can:product_qty.manage')->group(function () {

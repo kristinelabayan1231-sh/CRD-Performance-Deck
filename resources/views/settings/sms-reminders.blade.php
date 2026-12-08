@@ -8,6 +8,7 @@
         <div role="status" class="mb-4 rounded-lg border border-teal/50 bg-teal/10 px-4 py-3 text-sm text-teal-700">{{ session('status') }}</div>
     @endif
 
+    @can('sms_ai.manage')
     {{-- The AI follow-up agent: which trackers it works on, what it answers on its own, the monthly spend limit --}}
     <form method="POST" action="{{ route('settings.sms-reminders.ai') }}" class="mb-4 space-y-4 rounded-xl bg-white p-4 shadow-sm">
         @csrf @method('PUT')
@@ -87,6 +88,7 @@
             <span class="text-xs text-muted">A CRA with no shift set uses {{ \App\Support\SmsAiSettings::timeLabel($defaultShift[0]) }} – {{ \App\Support\SmsAiSettings::timeLabel($defaultShift[1]) }}.</span>
         </div>
     </form>
+    @endcan
 
     <form method="POST" action="{{ route('settings.sms-reminders.update') }}" class="mb-4 space-y-4 rounded-xl bg-white p-4 shadow-sm">
         @csrf @method('PUT')

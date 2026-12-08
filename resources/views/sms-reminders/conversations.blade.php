@@ -39,12 +39,12 @@
                 {{-- On the Exclusive Lead Tracker the lists and the CRA are in its header --}}
                 @unless ($exclusiveHeaderCra)
                 <div class="grid gap-2 border-b border-line p-3">
-                    <nav @class(['grid gap-1.5', 'grid-cols-3' => ! auth()->user()->isSuperAdmin(), 'grid-cols-2' => auth()->user()->isSuperAdmin()]) aria-label="Lists">
+                    <nav @class(['grid gap-1.5', 'grid-cols-3' => ! auth()->user()->canSimulateAi(), 'grid-cols-2' => auth()->user()->canSimulateAi()]) aria-label="Lists">
                         @foreach (['replies' => ['Replies', 'sms-reminders.conversations.index', $counts['reply']], 'follow-ups' => ['Follow-ups', 'sms-reminders.follow-ups.index', $counts['follow_ups']], 'no-response' => ['No response', 'sms-reminders.no-response', $counts['no_response']]] as $key => [$name, $route, $count])
                             <a href="{{ route($route, array_filter(['cra' => request('cra')])) }}" @if ($box === $key) aria-current="page" @endif
                                @class(['grid h-9 place-items-center rounded-lg border px-1 text-xs font-semibold tabular-nums', 'border-brand-500 bg-brand-50 text-brand-700' => $box === $key, 'border-line text-muted hover:border-brand-400 hover:text-brand-600' => $box !== $key])>{{ $name }} · {{ number_format($count) }}</a>
                         @endforeach
-                        @if (auth()->user()->isSuperAdmin())
+                        @if (auth()->user()->canSimulateAi())
                             <a href="{{ route('sms-reminders.simulation.index') }}" class="grid h-9 place-items-center rounded-lg border border-line px-1 text-xs font-semibold text-muted hover:border-brand-400 hover:text-brand-600">Simulation</a>
                         @endif
                     </nav>
