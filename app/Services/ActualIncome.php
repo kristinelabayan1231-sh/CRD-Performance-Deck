@@ -23,8 +23,10 @@ use Illuminate\Support\Facades\Cache;
  * ₱25. Salaries, 13th Month Allowance, SIL and Government Benefits = the CRA's 1M Monthly MNI figures for the month (as the
  * Daily I.S.).
  *
- * CRD card: Tax Allocation, Advertising Cost, Ads VAT, AI Expense, Product Samples, Product Research and Communication
- * Allowance to HMO Expense are typed in; every other line adds up the CRA cards.
+ * CRD card: Tax Allocation, Advertising Cost, Ads VAT, AI Expense, VAT on COD Fee (its own, not the CRAs' added up), Product
+ * Samples, Product Research and Communication Allowance to HMO Expense are typed in; every other line adds up the CRA cards.
+ *
+ * Every money line shows its % of the card's Gross Sales, except VAT on COD Fee: % of its Cancelled Sales (PERCENT_OF).
  *
  * Gross Profit = Delivered − Tax Allocation − Product Cost. Total Selling Costs = Advertising Cost to Product Research.
  * Income Before OPEX = Gross Profit − Total Selling Costs. Total Operating Costs = Salaries to HMO Expense.
@@ -81,7 +83,7 @@ class ActualIncome
         ['AI Expense', 'ai_expense', 'money', 'input', 'share'],
         ['Shipping Fee', 'shipping', 'money', 'sum', 'formula'],
         ['COD Fee', 'cod', 'money', 'sum', 'formula'],
-        ['VAT on COD Fee', 'vat_on_cod', 'money', 'sum', 'input'],
+        ['VAT on COD Fee', 'vat_on_cod', 'money', 'input', 'input'],
         ['Fulfillment Fee', 'fulfillment', 'money', 'sum', 'formula'],
         ['Product Samples', 'product_samples', 'money', 'input', 'share'],
         ['Product Research', 'product_research', 'money', 'input', 'research'],
@@ -112,6 +114,9 @@ class ActualIncome
         ['Total Operating Costs', 'operating', 'total', 'formula', 'formula'],
         ['NET INCOME', 'net_income', 'net', 'formula', 'formula'],
     ];
+
+    /** Lines whose % is of another line than Gross Sales: key => that line's key. */
+    public const PERCENT_OF = ['vat_on_cod' => 'cancelled'];
 
     /** Lines only some of the sheet's months have, each shown after a line of LINES: that line's key => [label, key]. */
     public const SHEET_ONLY_LINES = [

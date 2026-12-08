@@ -86,6 +86,7 @@
                 {{ $data['staff']->map(fn ($row) => $row->position)->implode(', ') }}: own card, Salaries from CRD - MC (not shared into the CRAs' salaries here), other lines typed in; not on the Daily I.S. or CRA Gross Sales & IBSC.
             @endif
             On a CRA card: Unfulfilled Sales = Gross − Cancelled − Fulfilled − Returns/Returning − Delivered; Conversion Rate = Orders ÷ Leads; AOV = Gross Sales ÷ Orders;
+            VAT on COD Fee is typed on every card (the CRD's own too) and its % is of Cancelled Sales.
             Shipping Fee = Orders × ₱75, COD Fee = Delivered × 2%, Fulfillment Fee = Orders × ₱25; Product Research = the CRD's ÷ 3;
             Salaries, 13th Month, SIL and Government Benefits are the CRA's 1M Monthly MNI figures.
             Gross Profit = Delivered − Tax Allocation − Product Cost. Income Before OPEX = Gross Profit − Total Selling Costs. NET INCOME = Income Before OPEX − Total Operating Costs.

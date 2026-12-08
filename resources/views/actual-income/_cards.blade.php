@@ -1,7 +1,8 @@
 {{--
     The CRD card and a card per CRA, laid out like the CRD sheet. Re-drawn after each amount is saved
-    (X-Actual-Income-Cards). Money lines show their % of the card's Gross Sales.
+    (X-Actual-Income-Cards). Money lines show their % of the card's Gross Sales (VAT on COD Fee: of Cancelled Sales, ActualIncome::PERCENT_OF).
 --}}
+@use('App\Services\ActualIncome')
 @php
     $cards = collect([['title' => 'Customer Retention Department', 'sub' => 'All CRAs', 'cra' => null, 'staff' => null, 'figures' => $data['department'], 'typed' => $data['typed']['department'], 'filled' => [], 'department' => true]])
         ->concat($cras->map(fn ($cra) => ['title' => $cra->displayName(), 'sub' => 'CRA', 'cra' => $cra->id, 'staff' => null, 'figures' => $data['cras'][$cra->id], 'typed' => $data['typed']['cras'][$cra->id] ?? [], 'filled' => $data['fromOrders'][$cra->id] ?? [], 'department' => false]))
@@ -46,6 +47,7 @@
                                 default => number_format($value, 2),
                             };
                             $isKpi = in_array($key, ['target_leads', 'orders', 'conversion', 'aov'], true);
+                            $base = $f[ActualIncome::PERCENT_OF[$key] ?? 'gross'];
                             // A sheet month's lines are typed over as they are; a typed month's boxes hold what was typed.
                             $typable = $canEdit && ($data['fromSheet'] ? in_array($key, $sheetInputs, true) : $source === 'input');
                             $boxValue = $data['fromSheet'] ? ($value ? number_format($value, 2) : '') : (isset($card['typed'][$key]) ? number_format($card['typed'][$key], 2) : '');
@@ -72,8 +74,8 @@
                                 <td class="py-0.5 pr-1.5 text-right"><span class="block px-1.5 py-0.5">{{ $shown }}</span></td>
                             @endif
                             <td class="py-0.5 pr-3 text-right text-xs">
-                                @if (! $isKpi && $f['gross'] > 0)
-                                    {{ number_format($value / $f['gross'] * 100, 2) }}%
+                                @if (! $isKpi && $base > 0)
+                                    {{ number_format($value / $base * 100, 2) }}%
                                 @endif
                             </td>
                         </tr>

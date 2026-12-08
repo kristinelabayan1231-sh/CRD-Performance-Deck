@@ -246,6 +246,24 @@ class ActualIncomeTest extends TestCase
         $this->assertTrue(ActualIncome::isFilled(CarbonImmutable::parse('2026-09-01')));
     }
 
+    public function test_vat_on_cod_fee_is_typed_on_every_card_and_shows_its_percent_of_cancelled_sales(): void
+    {
+        $joanna = $this->fiveCras()[2];
+        $this->type($joanna, ['gross' => 641993, 'cancelled' => 70641, 'vat_on_cod' => 1279.20]);
+        $this->type(null, ['vat_on_cod' => 5000]);
+        $supervisor = $this->user('Sup', Role::CRA_SUPERVISOR);
+
+        $response = $this->actingAs($supervisor)->get(route('actual-income.index', ['month' => '2026-11']));
+        $data = $response->viewData('data');
+        // The CRD card keeps its own amount, not the CRAs' added up; it counts in Total Selling Costs.
+        $this->assertSame([1279.20, 5000.0], [$data['cras'][$joanna->id]['vat_on_cod'], $data['department']['vat_on_cod']]);
+        $this->assertEqualsWithDelta(1279.20 + $data['cras'][$joanna->id]['cod'] + $data['cras'][$joanna->id]['shipping']
+            + $data['cras'][$joanna->id]['fulfillment'], $data['cras'][$joanna->id]['selling'], 0.01);
+        // Its % is of Cancelled Sales (1,279.20 ÷ 70,641), not Gross Sales.
+        $response->assertSee('1.81%');
+        $this->putJson(route('actual-income.update'), ['month' => '2026-11', 'cra' => null, 'field' => 'vat_on_cod', 'value' => 6000])->assertOk();
+    }
+
     public function test_a_locked_month_keeps_its_figures_until_the_supervisor_unlocks_it(): void
     {
         $cras = $this->fiveCras();
