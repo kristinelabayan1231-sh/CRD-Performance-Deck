@@ -108,6 +108,16 @@ class CvrTracker
     }
 
     /**
+     * The Pancake order ids on the CRA's CVR Tracker from $from to $to (the # of Orders of each day added up).
+     *
+     * @return Collection<int, string>
+     */
+    public function orderIdsBetween(User $cra, CarbonImmutable $from, CarbonImmutable $to): Collection
+    {
+        return $this->ordersQuery($cra, $from, to: $to)->pluck('pancake_order_id')->map(fn ($id) => (string) $id);
+    }
+
+    /**
      * PC Report: each CRA's CVR Tracker orders on $day per page of $pages (PageOrders::pageMatcher()): how many and their
      * amount, and whether some of them have no page yet (saved before pages were).
      *
@@ -147,23 +157,24 @@ class CvrTracker
 
     /**
      * The CRA's tagged orders on $day: their own, under their Pancake account or its aliases (unless counted for another
-     * CRA), and others' counted for them.
+     * CRA), and others' counted for them. With $to, every day from $day to $to.
      */
-    private function ordersQuery(User $cra, CarbonImmutable $day, bool $counted = true): Builder
+    private function ordersQuery(User $cra, CarbonImmutable $day, bool $counted = true, ?CarbonImmutable $to = null): Builder
     {
         $sellers = PancakeAccounts::keysOf($cra);
         $claimed = CvrOrderEntry::whereNotNull('user_id')->select('pancake_order_id');
 
-        return $this->tagged($day, $counted)->where(fn (Builder $q) => $q
+        return $this->tagged($day, $counted, $to)->where(fn (Builder $q) => $q
             ->when($sellers, fn (Builder $q) => $q->whereIn('seller_name', $sellers)->whereNotIn('pancake_order_id', (clone $claimed)->where('user_id', '!=', $cra->id)))
             ->orWhereIn('pancake_order_id', (clone $claimed)->where('user_id', $cra->id)));
     }
 
-    private function tagged(CarbonImmutable $day, bool $counted = true): Builder
+    private function tagged(CarbonImmutable $day, bool $counted = true, ?CarbonImmutable $to = null): Builder
     {
         return PancakeOrder::crdSales()->when($counted, fn (Builder $q) => $q->counted())
             ->whereIn('conversion_type', [PancakeOrder::BROADCAST, PancakeOrder::SEGMENTATION])
-            ->whereDate('ordered_on', $day);
+            ->when($to, fn (Builder $q) => $q->where('ordered_on', '>=', $day->toDateString())->where('ordered_on', '<', $to->addDay()->toDateString()),
+                fn (Builder $q) => $q->whereDate('ordered_on', $day));
     }
 
     /**

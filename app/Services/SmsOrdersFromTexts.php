@@ -37,11 +37,12 @@ class SmsOrdersFromTexts
 
     /**
      * The orders from our texts made between $from and $to (Manila days), for $craId (null = every CRA), newest first
-     * unless $oldestFirst.
+     * unless $oldestFirst. With $withProducts each row also lists its products as the sales modules split them
+     * (CraProductSales::split(): an add-on TSD processed left out).
      *
-     * @return Collection<int, array{order_id: string, phone_key: string, name: string, number: string, source: string, cra: ?string, texted_at: CarbonImmutable, text_label: string, replied_at: ?CarbonImmutable, reply: ?string, ordered_at: CarbonImmutable, items: string, tsd: bool, amount: float, canceled: bool, status: ?string, made_here: bool}>
+     * @return Collection<int, array{order_id: string, phone_key: string, name: string, number: string, source: string, cra_id: int, cra: ?string, texted_at: CarbonImmutable, text_label: string, replied_at: ?CarbonImmutable, reply: ?string, ordered_at: CarbonImmutable, items: string, tsd: bool, amount: float, canceled: bool, status: ?string, made_here: bool, products?: Collection<int, array{name: string, qty: int, sales: float}>}>
      */
-    public function between(?int $craId, CarbonImmutable $from, CarbonImmutable $to, bool $oldestFirst = false): Collection
+    public function between(?int $craId, CarbonImmutable $from, CarbonImmutable $to, bool $oldestFirst = false, bool $withProducts = false): Collection
     {
         $tz = config('segmentation.timezone');
         $fromUtc = $from->timezone($tz)->startOfDay()->utc();
@@ -61,7 +62,7 @@ class SmsOrdersFromTexts
         foreach ($texts->keys()->chunk(self::CHUNK) as $keys) {
             $orders = $orders->concat(PancakeOrder::whereIn('phone_key', $keys->all())->whereBetween('ordered_at', [$fromUtc, $toUtc])
                 ->where(fn ($q) => $q->whereNull('status')->orWhere('status', '!=', 7))
-                ->get(['pancake_order_id', 'phone_key', 'customer_name', 'phone_number', 'ordered_at', 'status', 'status_name', 'items', 'tsd_upsell', 'shecom_sales', 'items_total', 'total_price', 'total_discount', 'seller_name', 'tags']));
+                ->get(['pancake_order_id', 'phone_key', 'customer_name', 'phone_number', 'ordered_at', 'status', 'status_name', 'items', 'tsd_upsell', 'shecom_sales', 'shecom_tsd_sales', 'ordered_on', 'items_total', 'total_price', 'total_discount', 'seller_name', 'tags']));
             $replies = $replies->concat(SmsReply::whereIn('phone_key', $keys->all())->whereBetween('received_at', [$fromUtc->subDays(self::DAYS), $toUtc])
                 ->get(['phone_key', 'body', 'kind', 'received_at']));
         }
@@ -75,7 +76,8 @@ class SmsOrdersFromTexts
         $marked = RestockReminder::whereIn('phone_key', $orders->pluck('phone_key')->unique()->values()->all())->whereNotNull('reordered_at')
             ->selectRaw('phone_key, max(reordered_at) as marked_at')->groupBy('phone_key')->pluck('marked_at', 'phone_key');
 
-        $rows = $orders->map(function (PancakeOrder $order) use ($texts, $replies, $drafts, $confirmed, $cras, $madeBy, $marked, $tz) {
+        $split = $withProducts ? app(CraProductSales::class) : null;
+        $rows = $orders->map(function (PancakeOrder $order) use ($texts, $replies, $drafts, $confirmed, $cras, $madeBy, $marked, $tz, $split) {
             $at = CarbonImmutable::parse($order->ordered_at);
             $text = $texts[$order->phone_key]->filter(fn (RestockReminder $sent) => $sent->sent_at->lte($at) && $sent->sent_at->gte($at->subDays(self::DAYS)))
                 ->sortByDesc('sent_at')->first();
@@ -102,6 +104,7 @@ class SmsOrdersFromTexts
                 'name' => (string) ($order->customer_name ?: $text->customer_name),
                 'number' => (string) ($order->phone_number ?: $text->phone_number),
                 'source' => $source,
+                'cra_id' => (int) $text->user_id,
                 'cra' => $cras[$text->user_id]?->displayName(),
                 'texted_at' => CarbonImmutable::parse($text->sent_at)->timezone($tz),
                 'text_label' => $text->isFollowUp() ? 'Follow-up '.max(1, (int) $text->follow_up_number) : 'Restock text',
@@ -114,6 +117,7 @@ class SmsOrdersFromTexts
                 'canceled' => $order->status === PancakeOrder::CANCELED,
                 'status' => $order->status_name,
                 'made_here' => $draft !== null,
+                ...($split ? ['products' => $split->split($order)->map(fn (array $item) => ['name' => $item['name'], 'qty' => $item['qty'], 'sales' => $item['sales']])] : []),
             ];
         })->filter()->values();
 

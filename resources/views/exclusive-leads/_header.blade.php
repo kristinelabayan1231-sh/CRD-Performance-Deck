@@ -1,6 +1,6 @@
 {{-- The Exclusive Lead Tracker's header, the same on every one of its screens: the title (Settings and My schedule on
-     the right), the tabs under it (Leads and goals · Conversations · Opted out · Ready to order), then the open tab's sub-tabs with the
-     CRA picker. Pass $headerCra (the exclusive CRA shown), $tab ('leads' | 'conversations' | 'optedout' | 'ready' | 'confirmed' | 'none') and $sub ('day' | 'month' |
+     the right), the tabs under it (Leads and goals · Conversations · Opted out · Ready to order · Orders Confirmed · AI Performance), then the open tab's sub-tabs with the
+     CRA picker. Pass $headerCra (the exclusive CRA shown), $tab ('leads' | 'conversations' | 'optedout' | 'ready' | 'confirmed' | 'ai' | 'none') and $sub ('day' | 'month' |
      'texts' | 'replies' | 'followups' | 'noresponse' | 'reasons' | 'simulation' | 'stop' | 'asked' | null); on the tracker page also $goalView and $readOnly, on
      Conversations $counts (reply, follow_ups, no_response), on Opted out $optedOutCounts (all, stop, asked). --}}
 @php
@@ -27,6 +27,7 @@
         $tabs[] = ['Ready to order', route('sms-reminders.ready.index', $craQuery), $tab === 'ready', $readyCount, 'M6 6h15l-1.5 9h-12zM6 6 5 3H2'];
         // Orders from our texts this month (kept 10 minutes).
         $tabs[] = ['Orders Confirmed', route('sms-reminders.orders-confirmed.index', $craQuery), $tab === 'confirmed', app(\App\Services\SmsOrdersFromTexts::class)->monthCount(! $viewAllTexts ? $headerUser->id : $headerCra?->id), 'M5 12l4 4L19 6'];
+        $tabs[] = ['AI Performance', route('sms-reminders.ai-performance.index', $craQuery), $tab === 'ai', null, 'M12 3v3M12 18v3M3 12h3M18 12h3M6 6l2 2M16 16l2 2M6 18l2-2M16 8l2-2M9 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0'];
     }
 
     // [label, href (null = a Day / Month switch on the tracker page), active, count]
@@ -79,7 +80,7 @@
     </div>
 
     {{-- The tabs, right under the title --}}
-    <nav class="flex self-start rounded-full border border-line bg-white p-1" aria-label="Tracker sections">
+    <nav class="flex flex-wrap self-start rounded-full border border-line bg-white p-1" aria-label="Tracker sections">
         @foreach ($tabs as [$label, $href, $active, $badge, $icon])
             <a href="{{ $href }}" @if ($active) aria-current="page" @endif
                @class(['flex h-9 items-center gap-2 rounded-full px-4 text-sm font-semibold whitespace-nowrap transition-colors',
