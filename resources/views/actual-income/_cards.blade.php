@@ -1,6 +1,6 @@
 {{--
     The CRD card and a card per CRA, laid out like the CRD sheet. Re-drawn after each amount is saved
-    (X-Actual-Income-Cards). Money lines show their % of the card's Gross Sales (VAT on COD Fee: of Cancelled Sales, ActualIncome::PERCENT_OF).
+    (X-Actual-Income-Cards); the data-* attributes let actual-income.js move the totals while a box is typed in. Money lines show their % of the card's Gross Sales (VAT on COD Fee: of Cancelled Sales, ActualIncome::PERCENT_OF).
 --}}
 @use('App\Services\ActualIncome')
 @php
@@ -11,12 +11,15 @@
     $box = 'h-7 w-full rounded-md border border-line bg-white px-1.5 text-right text-[0.8125rem] font-semibold tabular-nums placeholder:font-normal placeholder:text-muted/60 focus:border-brand-400 focus:bg-white focus:ring-2 focus:ring-brand-200 focus:outline-none';
 @endphp
 
-<div class="x-scrollbar flex snap-x items-start gap-3 overflow-x-auto pb-2" tabindex="0" aria-label="CRD and CRA cards, scroll sideways">
+<div class="x-scrollbar flex snap-x items-start gap-3 overflow-x-auto pb-2" tabindex="0" aria-label="CRD and CRA cards, scroll sideways"
+     data-from-sheet="{{ $data['fromSheet'] ? 1 : 0 }}" data-cra-count="{{ max($cras->count(), 1) }}" data-research-split="{{ ActualIncome::PRODUCT_RESEARCH_SPLIT }}"
+     data-shipping-per-order="{{ ActualIncome::SHIPPING_PER_ORDER }}" data-fulfillment-per-order="{{ ActualIncome::FULFILLMENT_PER_ORDER }}" data-cod-rate="{{ ActualIncome::COD_RATE }}">
     @foreach ($cards as $card)
         @php
             $f = $card['figures'];
         @endphp
-        <article class="w-[350px] shrink-0 snap-start overflow-hidden rounded-2xl border border-line bg-white shadow-sm" aria-label="{{ $card['title'] }}">
+        <article class="w-[350px] shrink-0 snap-start overflow-hidden rounded-2xl border border-line bg-white shadow-sm" aria-label="{{ $card['title'] }}"
+                 data-actual-income-card="{{ $card['department'] ? 'department' : ($card['staff'] ? 'staff' : 'cra') }}">
             <header @class([
                 'flex min-h-10 items-center justify-between gap-2 border-b px-3 py-2 text-[0.8125rem] font-bold whitespace-nowrap',
                 'border-brand-700 bg-gradient-to-r from-brand-600 to-brand-700 text-white' => $card['department'],
@@ -54,7 +57,7 @@
                             // A line filled from the CRA's orders shows that amount until one is typed (empty goes back to it).
                             $fromOrders = $card['filled'][$key] ?? null;
                         @endphp
-                        <tr @class([
+                        <tr data-line="{{ $key }}" data-kind="{{ $kind }}" data-value="{{ $value }}" data-crd-source="{{ $crdSource }}" data-cra-source="{{ $craSource }}" @class([
                             'font-semibold text-ink' => $isKpi || $key === 'gross',
                             'text-[#5f5b6b]' => $kind === 'money' && ! $isKpi && $key !== 'gross',
                             'border-y-[1.5px] border-ink font-bold' => $kind === 'subtotal',
@@ -71,9 +74,9 @@
                                            aria-label="{{ $label }} for {{ $card['title'] }}" class="{{ $box }}">
                                 </td>
                             @else
-                                <td class="py-0.5 pr-1.5 text-right"><span class="block px-1.5 py-0.5">{{ $shown }}</span></td>
+                                <td class="py-0.5 pr-1.5 text-right"><span class="block px-1.5 py-0.5" data-shown>{{ $shown }}</span></td>
                             @endif
-                            <td class="py-0.5 pr-3 text-right text-xs">
+                            <td class="py-0.5 pr-3 text-right text-xs" @unless ($isKpi) data-percent-of="{{ ActualIncome::PERCENT_OF[$key] ?? 'gross' }}" @endunless>
                                 @if (! $isKpi && $base > 0)
                                     {{ number_format($value / $base * 100, 2) }}%
                                 @endif
