@@ -7,6 +7,7 @@ never needs to re-read the whole PDF. Newest first.
 
 <!-- Add one line per user-facing change: `- YYYY-MM-DD · <Module> · <what changed> · shots: <screenshot names>` -->
 
+- 2026-12-08 · SMS Reminders · Follow-ups due always get a place in the queue: when list texts fill it, the oldest list texts go back to ticked (to send by hand or on a later run). For the AI agent, queued texts older than the last 2 days go back to ticked, since the AI never sends them · shots: none
 - 2026-12-07 · Actual Income · Cards follow the CRD sheet's fields: ROAS, Standard/Actual Cost Per Message, Number of Leads; Unfulfilled (Cancelled, Transferred), Returned (Returned/Refunded Shipments) and Delivered (Collected/Uncollected/Frozen Remittances) breakdowns with their % of the line above; AI Expense, VAT on COD Fee, Product Samples, Income Before OPEX and Gross Sales again under Gross Profit. New lines are typed in by the supervisor for now; Packaging Costs only shows on sheet months that have it · shots: none
 - 2026-12-07 · Presentation Board · CRA cards compare with the CRA's first full month, not a month she started partway through (Lhea from Aug, not her 3-day Jul; Rose-An from Sep); a part month is tagged "part month" in the card and in CRAs by month, side by side, and the month after it shows no % change against it. A change over tenfold reads as a multiple (e.g. ▲ 15.1×) · shots: none
 - 2026-12-07 · Presentation Board · CRA cards: the month comparison's labels wrap so the Change column stays inside each card instead of spilling over the next one · shots: none

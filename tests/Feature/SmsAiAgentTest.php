@@ -433,6 +433,35 @@ class SmsAiAgentTest extends TestCase
         $this->assertSame(RestockReminder::PENDING, $old->fresh()->status);
     }
 
+    public function test_follow_ups_due_make_room_in_a_queue_full_of_list_texts(): void
+    {
+        $this->anna->forceFill(['sms_schedule' => ['daily_limit' => 2]])->save();
+        $carried = $this->text('09170000001', RestockReminder::QUEUED, '2026-11-19');
+        $today = $this->text('09170000002', RestockReminder::QUEUED);
+        $followUp = $this->text('09170000003', RestockReminder::PENDING);
+        $followUp->update(['kind' => RestockReminder::FOLLOW_UP, 'follow_up_number' => 1]);
+
+        $this->artisan('reminders:send');
+
+        // The follow-up goes out; yesterday's list text goes back to ticked for it, today's stays queued.
+        $this->assertNotNull($followUp->fresh()->handed_at);
+        $this->assertSame(RestockReminder::PENDING, $carried->fresh()->status);
+        $this->assertSame(RestockReminder::QUEUED, $today->fresh()->status);
+    }
+
+    public function test_queued_texts_older_than_the_ai_sends_go_back_to_ticked_and_free_the_queue(): void
+    {
+        $this->anna->forceFill(['sms_schedule' => ['daily_limit' => 1]])->save();
+        $old = $this->text('09170000001', RestockReminder::QUEUED, '2026-11-15');
+        $today = $this->text('09170000002', RestockReminder::PENDING);
+
+        $this->artisan('reminders:send');
+
+        $this->assertSame(RestockReminder::PENDING, $old->fresh()->status);
+        $this->assertNull($old->fresh()->queued_at);
+        $this->assertNotNull($today->fresh()->handed_at);
+    }
+
     public function test_the_ai_keeps_sending_through_the_shift_up_to_the_phones_daily_limit(): void
     {
         $this->anna->forceFill(['sms_schedule' => ['daily_limit' => 2]])->save();
