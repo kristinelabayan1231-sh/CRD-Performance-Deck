@@ -3,12 +3,14 @@
 namespace App\Http\Controllers;
 
 use App\Models\ActualIncomeInput;
+use App\Models\ActualIncomeLock;
 use App\Models\ActualIncomeStatement;
 use App\Services\ActualIncome;
 use App\Services\LeadGenerator;
 use App\Support\WorkingDate;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
 
@@ -16,6 +18,7 @@ use Illuminate\View\View;
  * Actual Income: the month's overall CRD card, each CRA's card and the staff cards (config actual_income.staff). Every month opens read-only; anyone with
  * actual_income.manage (CRA Supervisor, Team Lead) clicks Edit (?edit=1) to type the amounts, which save as they change.
  * A month taken from the CRD Sales Report sheet is shown as it is, and in edit mode its lines can be typed over.
+ * A locked month shows the copy of its cards saved when it was locked and can't be edited until it's unlocked.
  */
 class ActualIncomeController extends Controller
 {
@@ -36,7 +39,7 @@ class ActualIncomeController extends Controller
             'cras' => $data['shown'],
             'data' => $data,
             'canManage' => $canManage,
-            'canEdit' => $canManage && $request->boolean('edit'),
+            'canEdit' => $canManage && $request->boolean('edit') && $data['locked'] === null,
             'sheetInputs' => ActualIncome::sheetInputs(),
         ]);
     }
@@ -55,6 +58,7 @@ class ActualIncomeController extends Controller
             'value' => ['present', 'nullable', 'numeric', 'min:0', 'max:1000000000'],
         ]);
         $month = CarbonImmutable::parse($data['month'].'-01');
+        abort_if(ActualIncome::isLocked($month), 423, 'This month is locked. Unlock it to change an amount.');
 
         if (ActualIncomeStatement::whereDate('month', $month)->exists()) {
             return $this->updateSheetLine($data);
@@ -83,6 +87,35 @@ class ActualIncomeController extends Controller
         }
 
         return response()->json(['ok' => true]);
+    }
+
+    /**
+     * Lock a month: save a copy of its cards as they are now, shown from then on so nothing on it moves.
+     */
+    public function lock(Request $request, ActualIncome $income): RedirectResponse
+    {
+        $month = CarbonImmutable::parse($request->validate(['month' => ['required', 'date_format:Y-m']])['month'].'-01');
+
+        if (! ActualIncome::isLocked($month)) {
+            ActualIncomeLock::create([
+                'month' => $month->toDateString(),
+                'cards' => ActualIncome::snapshot($income->month(LeadGenerator::crasOfMonth($month), $month)),
+                'locked_by' => $request->user()->id,
+            ]);
+        }
+
+        return redirect()->route('actual-income.index', ['month' => $month->format('Y-m')])->with('status', $month->format('F Y').' is locked.');
+    }
+
+    /**
+     * Unlock a month: its cards are worked out live again.
+     */
+    public function unlock(Request $request): RedirectResponse
+    {
+        $month = CarbonImmutable::parse($request->validate(['month' => ['required', 'date_format:Y-m']])['month'].'-01');
+        ActualIncomeLock::whereDate('month', $month)->delete();
+
+        return redirect()->route('actual-income.index', ['month' => $month->format('Y-m')])->with('status', $month->format('F Y').' is unlocked.');
     }
 
     /**
