@@ -38,21 +38,26 @@ class SmsConversationController extends Controller
         $user = $request->user();
         $filters = $request->validate([
             'cra' => ['nullable', 'integer'],
-            'show' => ['nullable', Rule::in(['reply', 'reorder', 'ai', 'all'])],
+            'show' => ['nullable', Rule::in(['grouped', 'reply', 'reorder', 'ai', 'all'])],
+            'group' => ['nullable', Rule::in(array_keys(SmsConversations::GROUPS))],
             'q' => ['nullable', 'string', 'max:100'],
             'phone' => ['nullable', 'string', 'max:20'],
             'all' => ['nullable', 'boolean'],
         ]);
         $craId = $user->can('sms_reminders.view_all') ? ($filters['cra'] ?? null) : $user->id;
-        $show = $filters['show'] ?? 'reply';
+        // Everyone who replied, in groups (Needs an answer first); "All" lists everyone texted too.
+        $show = $filters['show'] ?? 'grouped';
+        $group = $show === 'grouped' ? ($filters['group'] ?? null) : null;
 
-        $threads = $conversations->threads($craId, $show, $filters['q'] ?? null, max(1, $request->integer('page', 1)));
+        $threads = $conversations->threads($craId, $show, $filters['q'] ?? null, max(1, $request->integer('page', 1)), $group);
 
         return view('sms-reminders.conversations', [
             ...$conversations->page($user, $craId, $filters['phone'] ?? $threads->first()['phone_key'] ?? null, (bool) ($filters['all'] ?? false)),
             'box' => 'replies',
             'threads' => $threads,
             'show' => $show,
+            'group' => $group,
+            'groupCounts' => $show === 'grouped' ? $conversations->groupCounts($craId) : [],
         ]);
     }
 

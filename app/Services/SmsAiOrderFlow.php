@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\RestockReminder;
 use App\Models\SmsAiFlow;
 use App\Models\SmsReply;
 use Carbon\CarbonImmutable;
@@ -36,6 +37,11 @@ class SmsAiOrderFlow
     public function step(array $state, array $decision, array $ctx): array
     {
         $category = $decision['category'];
+
+        // After STOP: their answer to why is saved. Still has stock goes back on the follow-ups; the rest stay opted out.
+        if ($state['stage'] === SmsAiFlow::STOP_ASKED) {
+            return $this->stopAnswered($state, $decision, $ctx);
+        }
 
         if (in_array($category, ['opt_out', 'wrong_number'], true)) {
             return $this->optOut($state, $category, $ctx);
@@ -113,6 +119,21 @@ class SmsAiOrderFlow
 
         if (in_array($category, ['later', 'has_stock', 'already_ordered'], true)) {
             return $this->notNow(self::blank(), $decision, $ctx);
+        }
+
+        // A plain "yes" to a list of promos: with one promo that's their pick; with more, which one is asked once.
+        $plainYes = $category === 'ready_to_order' && ! $decision['promo_number'] && ! $decision['same_as_last'] && $decision['items'] === [];
+        if ($state['stage'] === SmsAiFlow::OFFERED && $plainYes) {
+            if (count($state['offered']) === 1) {
+                $decision = [...$decision, 'promo_number' => 1];
+            } elseif ($state['note'] !== SmsAiFlow::ASKED_PICK) {
+                $numbers = collect($state['offered'])->pluck('number');
+
+                return $this->result([...$state, 'note' => SmsAiFlow::ASKED_PICK], [$this->text('which_promo', $ctx, [
+                    '{choices}' => collect($state['offered'])->map(fn (array $promo) => $promo['number'].') '.$promo['name'].' P'.number_format((int) $promo['price']))->join(' o '),
+                    '{numbers}' => $numbers->slice(0, -1)->join(', ').' o '.$numbers->last(),
+                ])], SmsReply::YES, true, event: 'Said yes to the promos: asked which one');
+            }
         }
 
         if (in_array($category, ['picked', 'confirmed', 'ready_to_order'], true)) {
@@ -216,17 +237,73 @@ class SmsAiOrderFlow
                 reason: $reason, event: 'Says they ordered: follow-ups stopped');
         }
 
+        // Still has stock: no reply; their follow-ups stay on day 3, 7 and 14 unless they named a day.
+        if ($category === 'has_stock') {
+            $named = $decision['follow_up_on'] && CarbonImmutable::parse($decision['follow_up_on'])->isAfter($ctx['today']) ? $decision['follow_up_on'] : null;
+
+            return $this->result([...$state, 'stage' => SmsAiFlow::DONE], [], SmsReply::HAS_STOCK, true, followUpOn: $named, reason: $reason,
+                event: $named ? 'Still has stock: next follow-up '.$this->day($named) : 'Still has stock: follow-ups stay on schedule');
+        }
+
         $date = $this->followUpOn($decision, $ctx, $category);
 
         return $this->result([...$state, 'stage' => SmsAiFlow::DONE], [$this->text('later', $ctx, ['{date}' => $this->day($date)])],
-            $category === 'has_stock' ? SmsReply::HAS_STOCK : SmsReply::LATER, true, followUpOn: $date, reason: $reason, event: 'Next follow-up '.$this->day($date));
+            SmsReply::LATER, true, followUpOn: $date, reason: $reason, event: 'Next follow-up '.$this->day($date));
     }
 
+    /**
+     * Opted out at once. Asking to stop gets one question why (stopAsked); a wrong number only the apology.
+     */
     private function optOut(array $state, string $category, array $ctx): array
     {
-        return $this->result([...$state, 'stage' => SmsAiFlow::DONE], [$this->text($category, $ctx)], $category === 'opt_out' ? SmsReply::STOP : SmsReply::WRONG_NUMBER, true,
-            reason: ['id' => $state['reason_id'], 'category' => $category === 'opt_out' ? 'opted_out' : 'wrong_number', 'text' => $ctx['body']],
-            optOut: $category, event: $category === 'opt_out' ? 'Opted out' : 'Wrong number');
+        if ($category === 'opt_out') {
+            return self::stopAsked([...$state, 'stage' => null], $ctx['first_name'], $ctx['cra_name'], $ctx['body'], $state['reason_id']);
+        }
+
+        return $this->result([...$state, 'stage' => SmsAiFlow::DONE], [$this->text($category, $ctx)], SmsReply::WRONG_NUMBER, true,
+            reason: ['id' => $state['reason_id'], 'category' => 'wrong_number', 'text' => $ctx['body']], optOut: $category, event: 'Wrong number');
+    }
+
+    /**
+     * STOP: opted out now, the follow-ups stopped; one text asking why (1 may stock pa, 2 hindi na kailangan, 3 iba pa),
+     * no promo.
+     *
+     * @param  array<string, mixed>  $state
+     * @return array{state: array<string, mixed>, texts: list<string>, effects: array<string, mixed>}
+     */
+    public static function stopAsked(array $state, string $firstName, string $craName, string $body, ?int $reasonId = null): array
+    {
+        $flow = new self;
+        $ctx = ['first_name' => $firstName, 'cra_name' => $craName];
+
+        return $flow->result([...self::blank(), ...$state, 'stage' => SmsAiFlow::STOP_ASKED], [$flow->text('stop_ask', $ctx)], SmsReply::STOP, true,
+            reason: ['id' => $reasonId, 'category' => 'opted_out', 'text' => $body], optOut: 'opt_out', event: 'Opted out: asked why');
+    }
+
+    /**
+     * Their answer to why they stopped, with no reply. Still has stock: off the opt-out list and back on the follow-ups
+     * (the 1st one first_follow_up_days on, then day 7 and 14). Anything else: the reason is saved and they stay opted
+     * out with no more texts.
+     */
+    private function stopAnswered(array $state, array $decision, array $ctx): array
+    {
+        $category = $decision['category'];
+
+        if ($category === 'has_stock') {
+            $date = $ctx['today']->addDays(RestockReminder::followUpGap(1))->toDateString();
+
+            return $this->result([...$state, 'stage' => SmsAiFlow::DONE], [], SmsReply::HAS_STOCK, true, followUpOn: $date, optIn: true,
+                reason: ['id' => $state['reason_id'], 'category' => 'has_stock', 'text' => $ctx['body']], event: 'Stopped, still has stock: follow-ups again from '.$this->day($date));
+        }
+
+        if ($category === 'opt_out') {
+            return $this->result([...$state, 'stage' => SmsAiFlow::DONE], [], SmsReply::STOP, true, event: 'Stays opted out');
+        }
+
+        $reason = in_array($category, ['not_interested', 'reason', 'later', 'already_ordered'], true) ? $this->reasonCategory($decision) : 'opted_out';
+
+        return $this->result([...$state, 'stage' => SmsAiFlow::DONE], [], SmsReply::NOT_INTERESTED, true,
+            reason: ['id' => $state['reason_id'], 'category' => $reason, 'text' => $ctx['body']], event: 'Stays opted out: reason saved');
     }
 
     /**
@@ -414,13 +491,13 @@ class SmsAiOrderFlow
      * @param  array{id: ?int, category: string, text: string}|null  $reason
      */
     private function result(array $state, array $texts, string $kind, bool $handled, ?string $followUpOn = null, ?array $reason = null,
-        ?string $optOut = null, bool $confirmed = false, bool $takeover = false, string $event = ''): array
+        ?string $optOut = null, bool $confirmed = false, bool $takeover = false, string $event = '', bool $optIn = false): array
     {
         return [
             'state' => $state,
             'texts' => $texts,
             'effects' => ['kind' => $kind, 'handled' => $handled, 'follow_up_on' => $followUpOn, 'reason' => $reason, 'opt_out' => $optOut,
-                'confirmed' => $confirmed, 'takeover' => $takeover, 'event' => $event],
+                'confirmed' => $confirmed, 'takeover' => $takeover, 'event' => $event, 'opt_in' => $optIn],
         ];
     }
 }

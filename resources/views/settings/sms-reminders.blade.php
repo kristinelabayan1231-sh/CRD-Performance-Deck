@@ -13,7 +13,7 @@
         @csrf @method('PUT')
         <div>
             <h2 class="text-base font-semibold">AI follow-up agent</h2>
-            <p class="text-sm text-muted">For each CRA turned on (CRA shifts, below), the AI sends her product follow-ups and answers replies during her shift, signed with her name in texts, takes orders by text and sorts each customer. Where it's on, it replaces Send automatically and the sending windows for that tracker. On now for: {{ $ai['cras']->isEmpty() ? 'no CRA yet' : $ai['cras']->join(', ') }}.</p>
+            <p class="text-sm text-muted">For each CRA turned on (CRA shifts, below), the AI sends her follow-ups and answers replies every day from {{ \App\Support\SmsAiSettings::timeLabel(\App\Support\SmsAiSettings::hours()['from']) }} to {{ \App\Support\SmsAiSettings::timeLabel(\App\Support\SmsAiSettings::hours()['until']) }}, signed with her name in texts, takes orders by text and sorts each customer. Where it's on, it replaces Send automatically and the sending windows for that tracker. On now for: {{ $ai['cras']->isEmpty() ? 'no CRA yet' : $ai['cras']->join(', ') }}.</p>
             @unless ($ai['hasKey'])
                 <p class="mt-2 text-sm font-semibold">No Claude API key yet: set ANTHROPIC_API_KEY on the server. Until then the agent stays off and replies go by the rules.</p>
             @endunless
@@ -47,12 +47,12 @@
         </div>
     </form>
 
-    {{-- CRA shifts: the AI agent texts and answers only inside each CRA's shift; days off come from CRA Schedule --}}
+    {{-- CRA shifts: which CRAs the AI agent works for, and when each one's Ready to order calls are due --}}
     <form method="POST" action="{{ route('settings.sms-reminders.shifts') }}" id="cra-shifts" class="mb-4 space-y-3 rounded-xl bg-white p-4 shadow-sm">
         @csrf @method('PUT')
         <div>
             <h2 class="text-base font-semibold">CRA shifts</h2>
-            <p class="text-sm text-muted">The AI agent works only inside each CRA's shift: follow-ups go out and replies are answered between these times. Replies that come in earlier wait for her shift. Days off and leave still come from CRA Schedule.</p>
+            <p class="text-sm text-muted">The AI agent works every day from {{ \App\Support\SmsAiSettings::timeLabel(\App\Support\SmsAiSettings::hours()['from']) }} to {{ \App\Support\SmsAiSettings::timeLabel(\App\Support\SmsAiSettings::hours()['until']) }} for each CRA ticked here, whatever her shift. The shift sets when her Ready to order calls are due: a YES should be called within {{ intdiv((int) config('sms_ai.call_within_minutes'), 60) }} hours of it, counted in her shift, or it turns red.</p>
         </div>
         @error('shifts')
             <p role="alert" class="rounded-lg border border-coral/60 bg-coral/10 px-3 py-2 text-sm text-coral-700">{{ $message }}</p>

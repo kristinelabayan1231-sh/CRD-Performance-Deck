@@ -11,7 +11,8 @@ use Carbon\CarbonImmutable;
 /**
  * The AI follow-up agent's switches. Website-wide (Settings → SMS Reminders): which trackers it works on (Exclusive on,
  * Segmentation off by default), the monthly spend limit and what it may answer on its own. Each CRA's own: her switch
- * and shift (Settings → SMS Reminders → CRA shifts). Follow-ups go out and replies are answered only during her shift.
+ * and shift (Settings → SMS Reminders → CRA shifts). Follow-ups go out and replies are answered every day within
+ * sms_ai.hours (6 AM–10 PM), whatever her shift; her shift only times her Ready to order calls.
  */
 class SmsAiSettings
 {
@@ -113,26 +114,52 @@ class SmsAiSettings
     }
 
     /**
-     * Her shift as the window follow-ups go out in today, or null when it isn't on now (outside it, or her day off).
+     * The AI agent's hours (sms_ai.hours, every day): the window it sends texts and answers replies in, or null outside
+     * it. Her shift and days off don't limit it, so no conversation waits for her.
      *
      * @return array{from: string, until: string}|null
      */
     public static function sendingWindow(User $cra, CarbonImmutable $now): ?array
     {
-        $shift = self::shiftOf($cra);
+        $hours = self::hours();
         $time = $now->format('H:i');
 
-        if ($time < $shift['from'] || $time >= $shift['until'] || DutyGoals::isDayOff($cra, $now->startOfDay())) {
-            return null;
-        }
-
-        return $shift;
+        return $time < $hours['from'] || $time >= $hours['until'] ? null : $hours;
     }
 
-    /** Whether the AI answers her customers' replies now: during her shift, not on her day off. */
+    /**
+     * @return array{from: string, until: string}
+     */
+    public static function hours(): array
+    {
+        [$from, $until] = config('sms_ai.hours');
+
+        return ['from' => $from, 'until' => $until];
+    }
+
+    /** Whether the AI answers her customers' replies now: within its hours, every day. */
     public static function answersNow(User $cra, ?CarbonImmutable $now = null): bool
     {
         return self::sendingWindow($cra, $now ?? SmsSettings::now()) !== null;
+    }
+
+    /**
+     * When a YES that came in at $at is due for her call: call_within_minutes into her shift (from the shift start when
+     * it came in before it, the next day's when after it). Days off aren't skipped.
+     */
+    public static function callDueAt(User $cra, CarbonImmutable $at): CarbonImmutable
+    {
+        $shift = self::shiftOf($cra);
+        $local = $at->timezone(config('segmentation.timezone'));
+        $start = $local->setTimeFromTimeString($shift['from']);
+        $end = $local->setTimeFromTimeString($shift['until']);
+        $from = match (true) {
+            $local->lt($start) => $start,
+            $local->gte($end) => $start->addDay(),
+            default => $local,
+        };
+
+        return $from->addMinutes((int) config('sms_ai.call_within_minutes'));
     }
 
     public static function timeLabel(string $time): string

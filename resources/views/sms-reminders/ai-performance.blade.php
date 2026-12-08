@@ -60,6 +60,33 @@
             <div class="flex flex-col gap-1 rounded-xl border border-line bg-white p-3.5 shadow-sm"><p class="text-xs">CVR check</p><p class="text-2xl font-extrabold tabular-nums">{{ number_format($cvrTotals['total']) }} / {{ number_format($cvrTotals['tracker']) }}</p><p class="text-xs text-muted">our total vs CVR Tracker · {{ $cvrTotals['total'] === $cvrTotals['tracker'] ? 'matches' : abs($cvrTotals['total'] - $cvrTotals['tracker']).' off' }}</p></div>
         </section>
 
+        {{-- Texted vs held back: what the texts really bring in (SmsHoldout) --}}
+        @if ($holdout = $report['holdout'])
+            <section aria-labelledby="holdout-title" class="flex flex-col gap-3 rounded-xl border border-line bg-white px-4 py-3.5 shadow-sm">
+                <div class="flex flex-wrap items-baseline justify-between gap-2">
+                    <h2 id="holdout-title" class="text-sm font-semibold">Do the texts bring in orders? Texted vs held back</h2>
+                    <p class="text-xs text-muted">{{ $holdout['percent'] }}% of customers get no list text from {{ \Carbon\CarbonImmutable::parse($holdout['from'])->format('M j') }} to {{ \Carbon\CarbonImmutable::parse($holdout['until'])->format('M j') }}. Orders within {{ \App\Services\SmsOrdersFromTexts::DAYS }} days of their list day, any Pancake order.</p>
+                </div>
+                <div class="grid gap-2.5 sm:grid-cols-3">
+                    @foreach (['texted' => 'Texted', 'held' => 'Held back (no text)'] as $sideKey => $sideLabel)
+                        <div class="flex flex-col gap-1 rounded-lg border border-line p-3">
+                            <p class="text-xs">{{ $sideLabel }}</p>
+                            <p class="text-2xl font-extrabold tabular-nums">{{ number_format($holdout[$sideKey]['rate'], 2) }}%</p>
+                            <p class="text-xs text-muted tabular-nums">{{ number_format($holdout[$sideKey]['ordered']) }} of {{ number_format($holdout[$sideKey]['customers']) }} customers ordered</p>
+                        </div>
+                    @endforeach
+                    <div class="flex flex-col gap-1 rounded-lg bg-brand-500 p-3 text-ink">
+                        <p class="text-xs font-semibold">What the texts add</p>
+                        <p class="text-2xl font-extrabold tabular-nums">{{ $holdout['lift'] >= 0 ? '+' : '' }}{{ number_format($holdout['lift'], 2) }} pts</p>
+                        <p class="text-xs">{{ $holdout['held']['customers'] < 300 ? 'Still a small group: read it as a first sign.' : 'Texted minus held back.' }}</p>
+                    </div>
+                </div>
+                @if ($holdout['counting'] > 0)
+                    <p class="text-xs text-muted tabular-nums">{{ number_format($holdout['counting']) }} more customers are still within their {{ \App\Services\SmsOrdersFromTexts::DAYS }} days and count once those are over.</p>
+                @endif
+            </section>
+        @endif
+
         {{-- By CRA --}}
         <section aria-labelledby="by-cra" class="overflow-hidden rounded-xl border border-line bg-white shadow-sm">
             <header class="flex flex-wrap items-baseline gap-2 px-4 py-3.5">

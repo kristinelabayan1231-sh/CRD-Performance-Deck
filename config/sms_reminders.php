@@ -58,6 +58,23 @@ return [
         '{product}' => 'Product(s) running out',
         '{run_out_date}' => 'Out-of-stock date on the tracker list, e.g. 27 Oct',
         '{cra_name}' => 'Your name in texts (set it above)',
+        '{promos}' => 'The promos you tick, numbered (first-time buyer texts and follow-ups)',
+    ],
+
+    // Days from the text before to each automatic follow-up (1st, 2nd, 3rd): day 3, day 7 and day 14 after the first text.
+    'follow_up_gaps' => [1 => 3, 2 => 4, 3 => 7],
+
+    // A customer whose product ran out this many days before their text is lapsed: they get the first text with promos
+    // and only lapsed_follow_ups automatic follow-ups.
+    'lapsed_days' => 30,
+    'lapsed_follow_ups' => 1,
+
+    // Held back to measure what the texts bring in: this percent of customers (the same customers every day) get no list
+    // text between these days (Manila); AI Performance compares their orders with the texted customers'.
+    'holdout' => [
+        'percent' => (int) env('SMS_HOLDOUT_PERCENT', 10),
+        'from' => env('SMS_HOLDOUT_FROM', '2026-12-09'),
+        'until' => env('SMS_HOLDOUT_UNTIL', '2026-12-30'),
     ],
 
     // The promo message the AI follow-up agent sends when a customer says yes (a CRA's own text replaces it on SMS
@@ -71,6 +88,9 @@ return [
     // tracker lists run about a month behind, and leftovers even more): no date, no "malapit na maubos". Settings → SMS
     // Reminders can change it.
     'overdue_body' => 'Hi {first_name}! Kumusta po ang {product} mo? Matagal-tagal na po mula nung huli niyong order, baka ubos na po. Gusto niyo po bang mag-restock? Reply YES para ma-reserve, o tatawagan ka ni {cra_name}.',
+
+    // A new "first text with promos" template starts from this (first-time buyers and lapsed customers).
+    'first_time_body' => "Hi {first_name}! Paubos na po ba ang {product} ninyo? Promo po ngayon:\n{promos}\nReply ng number para ma-order. - {cra_name}",
 
     // A follow-up's text when the CRA has no follow-up template that fits.
     'follow_up_body' => 'Hi {first_name}, kumusta po ang {product} mo? Kung paubos na, pwede po namin i-reserve ang next order mo. Reply YES o tatawagan ka ni {cra_name}.',

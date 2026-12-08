@@ -79,7 +79,8 @@ class ImportMissedSmsRepliesTest extends TestCase
         $this->assertSame(['9170000001', '9170000003'], $replies->pluck('phone_key')->all());
         $this->assertSame([SmsReply::HAS_STOCK, SmsReply::STOP], $replies->pluck('kind')->all());
         $this->assertSame('2026-11-25 11:00', $replies[0]->received_at->setTimezone('Asia/Manila')->format('Y-m-d H:i'));
-        $this->assertSame('2026-12-09', $replies[0]->follow_up_on->toDateString());
+        // Still has stock with no day of their own: the follow-ups stay on schedule.
+        $this->assertNull($replies[0]->follow_up_on);
         $this->assertTrue(DoNotText::has('9170000003'));
         Http::assertNothingSent();
     }

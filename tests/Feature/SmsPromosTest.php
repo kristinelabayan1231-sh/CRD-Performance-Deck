@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Product;
 use App\Models\Role;
 use App\Models\SmsPromo;
+use App\Models\SmsTemplate;
 use App\Models\User;
 use App\Services\SmsPromos;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -40,6 +41,21 @@ class SmsPromosTest extends TestCase
     private function promo(User $cra, string $name, int $price, bool $inEffect = true, ?Product $product = null): SmsPromo
     {
         return SmsPromo::create(['user_id' => $cra->id, 'product_id' => ($product ?? $this->clearSight)->id, 'name' => $name, 'price' => $price, 'quantity' => 3, 'is_active' => $inEffect]);
+    }
+
+    public function test_a_first_text_keeps_only_her_own_ticked_promos_for_its_product(): void
+    {
+        $mine = $this->promo($this->anna, '2 bottles + 1 free', 899);
+        $theirs = $this->promo($this->mika, 'Mika promo', 799);
+
+        $this->actingAs($this->anna)->post(route('sms-reminders.templates.store'), [
+            'name' => 'First-time Clear Sight', 'purpose' => SmsTemplate::FIRST_TIME, 'product_id' => $this->clearSight->id,
+            'body' => 'Hi {first_name}! Promo po: {promos}', 'is_active' => '1', 'promo_ids' => [$mine->id, $theirs->id],
+        ])->assertRedirect();
+
+        $template = SmsTemplate::sole();
+        $this->assertSame([SmsTemplate::FIRST_TIME, [$mine->id]], [$template->purpose, $template->promo_ids]);
+        $this->get(route('sms-reminders.templates.index'))->assertOk()->assertSee('First text for first-time buyers')->assertSee('2 bottles + 1 free');
     }
 
     public function test_a_cra_adds_a_promo_to_her_own_list_even_when_another_cra_is_named(): void

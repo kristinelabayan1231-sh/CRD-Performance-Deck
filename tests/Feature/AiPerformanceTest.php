@@ -9,6 +9,7 @@ use App\Models\SmsAiCall;
 use App\Models\SmsMessage;
 use App\Models\SmsReply;
 use App\Models\User;
+use App\Support\SmsHoldout;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Collection;
@@ -73,6 +74,24 @@ class AiPerformanceTest extends TestCase
     private function report(User $viewer, array $query = []): array
     {
         return $this->actingAs($viewer)->get(route('sms-reminders.ai-performance.index', $query))->assertOk()->viewData('report');
+    }
+
+    public function test_texted_customers_are_compared_with_the_held_back_ones_once_their_7_days_are_over(): void
+    {
+        $this->text('09170000001', 'Texted A', '2026-11-25 10:00');
+        $this->text('09170000002', 'Texted B', '2026-11-25 10:00');
+        $held = $this->text('09170000003', 'Held', '2026-11-25 10:00', status: RestockReminder::SKIPPED);
+        $held->update(['error' => SmsHoldout::REASON]);
+        $this->text('09170000004', 'Still counting', '2026-12-03 10:00');
+        $this->ordered('09170000001', '2026-11-28 09:00', 899);
+        $this->ordered('09170000003', '2026-12-10 09:00', 899);
+
+        $holdout = $this->report($this->anna, ['from' => '2026-11-20', 'to' => '2026-12-05'])['holdout'];
+
+        $this->assertSame([2, 1, 50.0], array_values($holdout['texted']));
+        $this->assertSame([1, 0, 0.0], array_values($holdout['held']));
+        $this->assertSame([50.0, 1], [$holdout['lift'], $holdout['counting']]);
+        $this->get(route('sms-reminders.ai-performance.index', ['from' => '2026-11-20', 'to' => '2026-12-05']))->assertSee('Texted vs held back');
     }
 
     public function test_a_cra_sees_her_texts_replies_ai_cost_and_orders_from_texts(): void

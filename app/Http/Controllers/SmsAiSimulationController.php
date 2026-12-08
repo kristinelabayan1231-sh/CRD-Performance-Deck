@@ -4,10 +4,12 @@ namespace App\Http\Controllers;
 
 use App\Models\Product;
 use App\Models\RestockReminder;
+use App\Models\SmsAiFlow;
 use App\Models\SmsTemplate;
 use App\Services\LeadGenerator;
 use App\Services\RestockReminders;
 use App\Services\SmsAiAgent;
+use App\Services\SmsAiOrderFlow;
 use App\Support\SmsSettings;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -60,7 +62,10 @@ class SmsAiSimulationController extends Controller
         $runOut = SmsSettings::now()->addDays(3);
         $text = new RestockReminder(['customer_name' => $data['customer_name'], 'product_id' => $product->id, 'products' => $product->name,
             'covers' => [['product_id' => $product->id, 'name' => $product->name, 'run_out_on' => $runOut->toDateString()]], 'run_out_on' => $runOut->toDateString()]);
-        $body = filled($data['sms_template_id'] ?? null) ? SmsTemplate::findOrFail($data['sms_template_id'])->body : $data['body'];
+        $template = filled($data['sms_template_id'] ?? null) ? SmsTemplate::findOrFail($data['sms_template_id']) : null;
+        $body = $template?->body ?? $data['body'];
+        // A template with {promos}: its promos go out numbered, and the customer's pick continues from there, as live.
+        $promos = $template ? $reminders->promosFor($template, $text) : collect();
 
         $request->session()->put(self::KEY, [
             'cra_id' => $cra->id,
@@ -70,7 +75,9 @@ class SmsAiSimulationController extends Controller
             'customer_name' => $data['customer_name'],
             'first_name' => $text->firstName(),
             'ordered' => false,
-            'lines' => [['from' => 'CRA', 'body' => $reminders->fill($body, $text, $cra), 'at' => SmsSettings::now()->format('M j, g:i A'), 'meta' => 'Follow-up template']],
+            'lines' => [['from' => 'CRA', 'body' => $reminders->fill($body, $text, $cra, promos: $promos), 'at' => SmsSettings::now()->format('M j, g:i A'), 'meta' => 'Follow-up template']],
+            'state' => $promos->isEmpty() ? null : [...SmsAiOrderFlow::blank(), 'stage' => SmsAiFlow::OFFERED, 'offered' => $promos->values()
+                ->map(fn ($promo, int $index) => ['number' => $index + 1, 'promo_id' => $promo->id, 'name' => $promo->name, 'price' => $promo->price, 'quantity' => $promo->quantity])->all()],
         ]);
 
         return redirect()->route('sms-reminders.simulation.index');

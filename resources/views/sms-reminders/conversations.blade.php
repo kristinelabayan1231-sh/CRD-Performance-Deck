@@ -3,7 +3,10 @@
 
     $control = 'h-9 rounded-lg border border-line bg-white px-2.5 text-sm focus:border-brand-500 focus:ring-2 focus:ring-brand-200 focus:outline-none';
     $tz = config('segmentation.timezone');
-    $query = fn (array $extra) => array_filter([...request()->only(['cra', 'show', 'q']), ...$extra], fn ($value) => $value !== null && $value !== '');
+    $query = fn (array $extra) => array_filter([...request()->only(['cra', 'show', 'group', 'q']), ...$extra], fn ($value) => $value !== null && $value !== '');
+    $replyGroups = \App\Services\SmsConversations::GROUPS;
+    $group ??= null;
+    $groupCounts ??= [];
 @endphp
 
 <x-dynamic-component :component="request()->boolean('embed') ? 'layouts.bare' : 'layouts.app'" title="SMS Conversations">
@@ -77,18 +80,39 @@
                     @endcan
                     @endif
                     <input type="hidden" name="show" value="{{ $show }}">
-                    <div class="flex flex-wrap gap-1.5">
-                        @foreach (['reply' => 'Needs reply · '.$counts['reply'], 'reorder' => 'Wants to reorder · '.$counts['reorder'], 'ai' => 'AI handling · '.$counts['ai'], 'all' => 'All'] as $value => $name)
-                            <a href="{{ route('sms-reminders.conversations.index', $query(['show' => $value, 'phone' => null, 'page' => null])) }}"
-                               @class(['rounded-lg border px-2.5 py-1 text-xs font-semibold tabular-nums', 'border-brand-500 bg-brand-50 text-brand-700' => $show === $value, 'border-line text-muted hover:border-brand-400 hover:text-brand-600' => $show !== $value])>{{ $name }}</a>
+                    @if ($group)<input type="hidden" name="group" value="{{ $group }}">@endif
+                    {{-- Everyone who replied, grouped (Needs an answer first); a group alone; or everyone texted --}}
+                    <div class="flex flex-wrap gap-1.5" aria-label="Groups">
+                        <a href="{{ route('sms-reminders.conversations.index', $query(['show' => null, 'group' => null, 'phone' => null, 'page' => null])) }}"
+                           @class(['rounded-lg border px-2.5 py-1 text-xs font-semibold', 'border-brand-500 bg-brand-50 text-brand-700' => $show === 'grouped' && ! $group, 'border-line text-muted hover:border-brand-400 hover:text-brand-600' => ! ($show === 'grouped' && ! $group)])>Replies</a>
+                        @foreach ($replyGroups as $value => [$name])
+                            @continue($show === 'grouped' && ($groupCounts[$value] ?? 0) === 0 && $group !== $value)
+                            <a href="{{ route('sms-reminders.conversations.index', $query(['show' => null, 'group' => $value, 'phone' => null, 'page' => null])) }}"
+                               @class(['rounded-lg border px-2.5 py-1 text-xs font-semibold tabular-nums',
+                                   'border-brand-500 bg-brand-50 text-brand-700' => $group === $value,
+                                   'border-coral/60 bg-coral/10 text-coral-700' => $value === 'needs' && $group !== $value,
+                                   'border-line text-muted hover:border-brand-400 hover:text-brand-600' => $value !== 'needs' && $group !== $value])>{{ \Illuminate\Support\Str::before($name, ' ·') }}@if ($show === 'grouped') · {{ $groupCounts[$value] ?? 0 }}@endif</a>
                         @endforeach
+                        <a href="{{ route('sms-reminders.conversations.index', $query(['show' => 'all', 'group' => null, 'phone' => null, 'page' => null])) }}"
+                           @class(['rounded-lg border px-2.5 py-1 text-xs font-semibold', 'border-brand-500 bg-brand-50 text-brand-700' => $show === 'all', 'border-line text-muted hover:border-brand-400 hover:text-brand-600' => $show !== 'all'])>All texted</a>
                     </div>
+                    @if ($show === 'grouped')
+                        <p class="text-[0.6875rem] text-muted">Needs an answer first, longest wait at the top. Each customer is in one group.</p>
+                    @endif
                 </form>
                 @if ($threads->isEmpty())
-                    <p class="px-4 py-10 text-center text-sm text-muted">{{ match ($show) { 'reply' => 'No replies waiting for an answer.', 'reorder' => 'Nobody is waiting for a reorder call.', 'ai' => 'The AI isn\'t in the middle of any chat.', default => 'No texts in the last '.\App\Services\SmsConversations::DAYS.' days.' } }}</p>
+                    <p class="px-4 py-10 text-center text-sm text-muted">{{ match ($show) { 'grouped' => $group ? 'Nobody in this group.' : 'No replies in the last '.\App\Services\SmsConversations::DAYS.' days.', 'reply' => 'No replies waiting for an answer.', 'reorder' => 'Nobody is waiting for a reorder call.', 'ai' => 'The AI isn\'t in the middle of any chat.', default => 'No texts in the last '.\App\Services\SmsConversations::DAYS.' days.' } }}</p>
                 @else
                     <ul class="max-h-[36rem] divide-y divide-line overflow-y-auto">
                         @foreach ($threads as $row)
+                            {{-- A group's header where it starts --}}
+                            @if ($row['group'] && ($loop->first || $row['group'] !== $threads[$loop->index - 1]['group']))
+                                <li @class(['sticky top-0 z-10 flex items-center justify-between gap-2 px-4 py-2 text-[0.6875rem] font-bold tracking-wide uppercase',
+                                    'bg-coral/10 text-coral-700' => $row['group'] === 'needs', 'bg-canvas text-ink' => $row['group'] !== 'needs'])>
+                                    <span class="flex items-center gap-2"><span aria-hidden="true" class="size-2 rounded-full {{ $replyGroups[$row['group']][1] }}"></span>{{ $replyGroups[$row['group']][0] }}@if ($row['group'] === 'needs') · longest wait first @endif</span>
+                                    <span class="tabular-nums">{{ $groupCounts[$row['group']] ?? '' }}</span>
+                                </li>
+                            @endif
                             <li>
                                 <a href="{{ route('sms-reminders.conversations.index', $query(['phone' => $row['phone_key'], 'page' => $threads->currentPage() > 1 ? $threads->currentPage() : null])) }}"
                                    @if ($row['phone_key'] === $phone) aria-current="true" @endif
@@ -100,7 +124,11 @@
                                             @endif
                                             <span class="truncate">{{ $row['name'] ?: $row['number'] }}</span>
                                         </span>
-                                        <span class="shrink-0 text-xs text-muted">{{ $row['last_at']->timezone($tz)->isToday() ? $row['last_at']->timezone($tz)->format('g:i A') : $row['last_at']->timezone($tz)->format('M j') }}</span>
+                                        @if ($row['waiting_since'])
+                                            <span class="shrink-0 text-xs font-bold text-coral-700">waiting {{ $row['waiting_since']->diffForHumans(now(), \Carbon\CarbonInterface::DIFF_ABSOLUTE, true) }}</span>
+                                        @else
+                                            <span class="shrink-0 text-xs text-muted">{{ $row['last_at']->timezone($tz)->isToday() ? $row['last_at']->timezone($tz)->format('g:i A') : $row['last_at']->timezone($tz)->format('M j') }}</span>
+                                        @endif
                                     </span>
                                     <span class="truncate text-xs text-muted">{{ $row['last_text'] }}</span>
                                     <span class="flex flex-wrap gap-1">

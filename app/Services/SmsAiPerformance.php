@@ -2,11 +2,14 @@
 
 namespace App\Services;
 
+use App\Models\PancakeOrder;
 use App\Models\RestockReminder;
 use App\Models\SmsAiCall;
 use App\Models\SmsMessage;
 use App\Models\SmsReply;
 use App\Models\User;
+use App\Support\SmsAiSettings;
+use App\Support\SmsHoldout;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
 
@@ -15,7 +18,7 @@ use Illuminate\Support\Collection;
  * CRA and each day of a range. Texts sent = restock texts + follow-ups (sent) + texts typed by the CRA + the AI's answers.
  * Replies count customers (one per kind). Orders from texts are the Orders Confirmed orders (SmsOrdersFromTexts), canceled
  * ones counted but out of the sales. AI cost = the CRA's non-simulated Claude calls. Not catered = replies that came in
- * outside the CRA's shift and still wait for an answer, plus follow-ups due on an earlier day that never went out.
+ * outside the AI's hours (her shift when the AI is off for her) and still wait for an answer, plus follow-ups due on an earlier day that never went out.
  * The CVR check sets each CRA's CVR Tracker orders against the orders from texts: those not on the tracker are the gap.
  */
 class SmsAiPerformance
@@ -94,7 +97,58 @@ class SmsAiPerformance
             'pendingCount' => $pending->count(),
             'products' => $this->products($live),
             'cvr' => $this->cvrCheck($cras, $live, $from, $to),
+            'holdout' => $this->holdout($cras, $from, $to),
         ];
+    }
+
+    /**
+     * Texted vs held back (SmsHoldout): of the customers whose list text was due in the range, how many of each ordered
+     * within SmsOrdersFromTexts::DAYS days (any Pancake order, canceled and deleted left out). Only customers whose days
+     * are over count; the rest are still counting. The difference is what the texts bring in. Null when nobody was held
+     * back in the range.
+     *
+     * @param  Collection<int, User>  $cras
+     * @return array{texted: array{customers: int, ordered: int, rate: float}, held: array{customers: int, ordered: int, rate: float}, lift: float, counting: int, percent: int, from: string, until: string}|null
+     */
+    private function holdout(Collection $cras, CarbonImmutable $from, CarbonImmutable $to): ?array
+    {
+        $tz = config('segmentation.timezone');
+        $days = SmsOrdersFromTexts::DAYS;
+        $settledBy = CarbonImmutable::now($tz)->subDays($days)->toDateString();
+        $lists = RestockReminder::where('kind', RestockReminder::REMINDER)->whereIn('user_id', $cras->pluck('id')->all())
+            ->whereBetween('remind_on', [$from->toDateString(), $to->toDateString()])
+            ->where(fn ($query) => $query->where('status', RestockReminder::SENT)->orWhere(fn ($q) => $q->where('status', RestockReminder::SKIPPED)->where('error', SmsHoldout::REASON)))
+            ->orderBy('remind_on')->toBase()->get(['phone_key', 'status', 'remind_on', 'sent_at'])
+            ->map(fn ($text) => ['phone' => (string) $text->phone_key, 'held' => $text->status === RestockReminder::SKIPPED,
+                'day' => $text->sent_at ? CarbonImmutable::parse($text->sent_at, 'UTC')->timezone($tz)->toDateString() : substr((string) $text->remind_on, 0, 10)])
+            ->unique('phone')->values();
+
+        if ($lists->where('held', true)->isEmpty()) {
+            return null;
+        }
+
+        $settled = $lists->filter(fn (array $row) => $row['day'] <= $settledBy);
+        $orderDays = [];
+        foreach ($settled->pluck('phone')->chunk(1000) as $chunk) {
+            PancakeOrder::counted()->whereIn('phone_key', $chunk->all())->where('ordered_on', '>=', $from->toDateString())
+                ->where(fn ($query) => $query->whereNull('status')->orWhere('status', '!=', PancakeOrder::CANCELED))
+                ->toBase()->get(['phone_key', 'ordered_on'])
+                ->each(function ($order) use (&$orderDays) {
+                    $orderDays[(string) $order->phone_key][] = substr((string) $order->ordered_on, 0, 10);
+                });
+        }
+        $ordered = fn (array $row) => collect($orderDays[$row['phone']] ?? [])
+            ->contains(fn (string $on) => $on >= $row['day'] && $on <= CarbonImmutable::parse($row['day'])->addDays($days)->toDateString());
+        $side = function (Collection $rows) use ($ordered) {
+            $count = $rows->filter($ordered)->count();
+
+            return ['customers' => $rows->count(), 'ordered' => $count, 'rate' => $rows->isEmpty() ? 0.0 : round(100 * $count / $rows->count(), 2)];
+        };
+        $texted = $side($settled->where('held', false));
+        $held = $side($settled->where('held', true));
+
+        return ['texted' => $texted, 'held' => $held, 'lift' => round($texted['rate'] - $held['rate'], 2), 'counting' => $lists->count() - $settled->count(),
+            'percent' => (int) config('sms_reminders.holdout.percent'), 'from' => (string) config('sms_reminders.holdout.from'), 'until' => (string) config('sms_reminders.holdout.until')];
     }
 
     /**
@@ -145,7 +199,7 @@ class SmsAiPerformance
 
                 return ['kind' => 'reply', 'cra_id' => $cra->id, 'cra' => $cra->displayName(), 'name' => (string) $reply->reminder?->customer_name, 'phone' => (string) $reply->phone_number,
                     'what' => '"'.str((string) $reply->body)->limit(60).'" · '.$at->format('M j, g:i A'),
-                    'why' => 'After the shift ('.self::shiftLabel($cra).')', 'at' => $at, 'due' => null, 'next' => self::nextShift($cra, $at)];
+                    'why' => self::shiftLabel($cra), 'at' => $at, 'due' => null, 'next' => self::nextShift($cra, $at)];
             });
 
         $today = $now->toDateString();
@@ -210,48 +264,68 @@ class SmsAiPerformance
     }
 
     /**
-     * Whether $at (Manila) falls outside the CRA's shift. A CRA without a shift has no "outside".
+     * The hours a CRA's replies are answered in: the AI agent's (6 AM–10 PM) while it's on for her, else her shift; null
+     * when she has neither (no "outside").
+     *
+     * @return array{from: string, until: string}|null
+     */
+    private static function windowOf(?User $cra): ?array
+    {
+        if ($cra?->sms_ai_enabled) {
+            return SmsAiSettings::hours();
+        }
+
+        return $cra?->shift_start && $cra->shift_end ? ['from' => $cra->shift_start, 'until' => $cra->shift_end] : null;
+    }
+
+    /**
+     * Whether $at (Manila) falls outside the hours the CRA's replies are answered in (windowOf).
      */
     public static function outsideShift(?User $cra, CarbonImmutable $at): bool
     {
-        if (! $cra?->shift_start || ! $cra->shift_end) {
+        $window = self::windowOf($cra);
+        if (! $window) {
             return false;
         }
         $time = $at->format('H:i');
 
-        return $time < $cra->shift_start || $time >= $cra->shift_end;
+        return $time < $window['from'] || $time >= $window['until'];
     }
 
     private static function shiftOver(User $cra, CarbonImmutable $now): bool
     {
-        return ! $cra->shift_end || $now->format('H:i') >= $cra->shift_end;
+        $window = self::windowOf($cra);
+
+        return ! $window || $now->format('H:i') >= $window['until'];
     }
 
     /**
-     * "1:00 PM – 10:00 PM".
+     * "After the AI's hours (6:00 AM – 10:00 PM)" or "After the shift (1:00 PM – 10:00 PM)".
      */
     private static function shiftLabel(User $cra): string
     {
+        $window = self::windowOf($cra);
         $time = fn (string $at) => CarbonImmutable::createFromFormat('H:i', $at)->format('g:i A');
 
-        return $time($cra->shift_start).' – '.$time($cra->shift_end);
+        return ($cra->sms_ai_enabled ? "After the AI's hours" : 'After the shift').' ('.$time($window['from']).' – '.$time($window['until']).')';
     }
 
     /**
-     * When it gets answered or sent, and by whom: "Now · AI" while the CRA's shift is on, else when it next starts
-     * ("Dec 8, 1:00 PM · AI").
+     * When it gets answered or sent, and by whom: "Now · AI" while its hours are on, else when they next start
+     * ("Dec 8, 6:00 AM · AI").
      */
     private static function nextShift(User $cra, CarbonImmutable $at, ?string $who = null): string
     {
         $who ??= $cra->sms_ai_enabled ? 'AI' : 'CRA';
         $now = CarbonImmutable::now($at->timezone);
-        if (! $cra->shift_start) {
+        $window = self::windowOf($cra);
+        if (! $window) {
             return 'Next shift · '.$who;
         }
         if (! self::outsideShift($cra, $now)) {
             return 'Now · '.$who;
         }
-        [$hour, $minute] = array_map('intval', explode(':', $cra->shift_start));
+        [$hour, $minute] = array_map('intval', explode(':', $window['from']));
         $start = $now->setTime($hour, $minute);
 
         return ($start->lte($now) ? $start->addDay() : $start)->format('M j, g:i A').' · '.$who;
