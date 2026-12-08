@@ -34,14 +34,14 @@
             @if ($data['fromSheet'])
                 <span class="font-semibold">From the CRD Sales Report sheet:</span> {{ $month->format('F Y') }} shows the sheet's Actual Income as it is, every line.
                 @if ($canEdit)
-                    Type over a line in its box; it saves when you leave the box, and that card's AOV, Unfulfilled Sales, Gross Profit, totals and NET INCOME move with it.
+                    Type over a line in its box; it saves when you leave the box, and that card's AOV, Gross Profit, totals and NET INCOME move with it.
                 @elseif ($canManage)
                     Click Edit to correct a line.
                 @endif
             @else
             <span class="font-semibold">How it works:</span>
             @if (\App\Services\ActualIncome::isFilled($month))
-                each CRA card's Orders, Gross, Cancelled, Fulfilled (on the way), Returns/Returning, Delivered and Product Cost come from the CRA's orders by their status now, as the Daily I.S. counts them;
+                each CRA card's Orders, Gross, Cancelled, Fulfilled (on the way), Returned Shipments, Delivered and Product Cost come from the CRA's orders by their status now, as the Daily I.S. counts them;
                 @if ($canEdit)
                     type in a box to replace one (empty goes back to the orders), and type the other amounts; each saves when you leave the box. Click Done when finished.
                 @elseif ($canManage)
@@ -59,10 +59,12 @@
             @if ($data['staff']->isNotEmpty())
                 {{ $data['staff']->map(fn ($row) => $row->position)->implode(', ') }}: own card, Salaries from CRD - MC (not shared into the CRAs' salaries here), other lines typed in; not on the Daily I.S. or CRA Gross Sales & IBSC.
             @endif
-            On a CRA card: Unfulfilled Sales = Gross − Cancelled − Fulfilled − Returns/Returning − Delivered; Conversion Rate = Orders ÷ Target Leads; AOV = Gross Sales ÷ Orders;
+            Transferred Sales, Refunded Shipments, the remittances, Standard Cost Per Message and VAT on COD Fee are typed in for now.
+            On a CRA card: Unfulfilled Sales = Cancelled + Transferred; Returned Sales = Returned + Refunded Shipments; Conversion Rate = Orders ÷ Leads; AOV = Gross Sales ÷ Orders;
+            ROAS = Gross Sales ÷ Advertising Cost; Actual Cost Per Message = Advertising Cost ÷ Leads;
             Shipping Fee = Orders × ₱75, COD Fee = Delivered × 2%, Fulfillment Fee = Orders × ₱25; Product Research = the CRD's ÷ 3;
             Salaries, 13th Month, SIL and Government Benefits are the CRA's 1M Monthly MNI figures.
-            Gross Profit = Delivered − Tax Allocation − Product Cost. NET INCOME = Gross Profit − Total Selling Costs − Total Operating Costs.
+            Gross Profit = Delivered − Tax Allocation − Product Cost. Income Before OPEX = Gross Profit − Total Selling Costs. NET INCOME = Income Before OPEX − Total Operating Costs.
             @endif
         </div>
         </details>

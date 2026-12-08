@@ -63,7 +63,8 @@ class ActualIncomeTest extends TestCase
         Setting::where('key', DailyIncomeStatement::PRODUCT_COST_OVERRIDES_KEY)->delete();
         $cras = $this->fiveCras();
         $joanna = $cras[2];
-        $this->type($joanna, ['orders' => 510, 'gross' => 429688, 'cancelled' => 28186, 'returns' => 35476, 'delivered' => 366026, 'product_cost' => 50827]);
+        $this->type($joanna, ['orders' => 510, 'gross' => 429688, 'cancelled' => 28186, 'transferred' => 1000, 'returns' => 35476, 'refunded' => 500,
+            'delivered' => 366026, 'product_cost' => 50827]);
         $this->type($cras[0], ['orders' => 490, 'gross' => 400000, 'delivered' => 350000]);
         $this->type(null, ['tax' => 100000, 'advertising' => 967246.48, 'ads_vat' => 3266.94, 'product_research' => 500, 'communication' => 600, 'misc' => 7000]);
         // Another month's amounts are left out.
@@ -75,11 +76,12 @@ class ActualIncomeTest extends TestCase
 
         $card = array_map(fn ($value) => is_float($value) ? round($value, 2) : $value, $data['cras'][$joanna->id]);
         $this->assertSame([
-            'orders' => 510.0, 'conversion' => null, 'aov' => 842.53, 'unfulfilled' => 0.0, 'tax' => 20000.0, 'gross_profit' => 295199.0,
-            'advertising' => 193449.3, 'ads_vat' => 653.39, 'shipping' => 38250.0, 'cod' => 7320.52, 'fulfillment' => 12750.0,
-            'product_research' => 166.67, 'selling' => 252589.87, 'communication' => 120.0, 'misc' => 1400.0,
-        ], array_intersect_key($card, array_flip(['orders', 'conversion', 'aov', 'unfulfilled', 'tax', 'gross_profit', 'advertising', 'ads_vat',
-            'shipping', 'cod', 'fulfillment', 'product_research', 'selling', 'communication', 'misc'])));
+            'roas' => 2.22, 'actual_cost_per_message' => null, 'conversion' => null, 'orders' => 510.0, 'aov' => 842.53, 'unfulfilled' => 29186.0, 'returned_sales' => 35976.0, 'tax' => 20000.0,
+            'gross_profit' => 295199.0, 'advertising' => 193449.3, 'ads_vat' => 653.39, 'shipping' => 38250.0, 'cod' => 7320.52, 'fulfillment' => 12750.0,
+            'product_research' => 166.67, 'selling' => 252589.87, 'income_before_opex' => 42609.13, 'communication' => 120.0, 'misc' => 1400.0,
+        ], array_intersect_key($card, array_flip(['orders', 'conversion', 'aov', 'unfulfilled', 'returned_sales', 'tax', 'gross_profit', 'advertising',
+            'ads_vat', 'shipping', 'cod', 'fulfillment', 'product_research', 'selling', 'income_before_opex', 'communication', 'misc', 'roas',
+            'actual_cost_per_message'])));
         // Salaries to Government Benefits come from the 1M Monthly MNI.
         $mni = app(MonthlyMni::class)->for($cras, CarbonImmutable::parse('2026-11-01'), '1m')['cras'][$joanna->id];
         $this->assertSame([$mni['salaries'], $mni['thirteenth_month'], $mni['sil'], $mni['gov_benefits']],
@@ -183,8 +185,8 @@ class ActualIncomeTest extends TestCase
         $put($joanna->id, 'net_income', 1)->assertUnprocessable();
 
         $figures = ActualIncomeStatement::where('user_id', $joanna->id)->first()->figures;
-        $this->assertEquals([8500, 12000, 2000, 6500, 1000, 2300, 3200, 1200, 300],
-            [$figures['delivered'], $figures['gross'], $figures['unfulfilled'], $figures['gross_profit'], $figures['selling'],
+        $this->assertEquals([8500, 12000, 6500, 1000, 2300, 3200, 1200, 300],
+            [$figures['delivered'], $figures['gross'], $figures['gross_profit'], $figures['selling'],
                 $figures['operating'], $figures['net_income'], $figures['aov'], $figures['rent']]);
         $this->assertEquals(200, ActualIncomeStatement::where('user_id', $sharie->id)->first()->figures['gross']);
         $this->assertDatabaseCount('actual_income_inputs', 0);
@@ -198,7 +200,8 @@ class ActualIncomeTest extends TestCase
         // January 2026 as in the sheet: its Shipping Fee and NET INCOME aren't what the formulas would give.
         ActualIncomeStatement::create(['month' => '2026-01-01', 'user_id' => null, 'figures' => ['gross' => 1952486, 'shipping' => 175132, 'net_income' => 758698.72]]);
         ActualIncomeStatement::create(['month' => '2026-01-01', 'user_id' => $joanna->id, 'figures' => [
-            'orders' => 926, 'aov' => 800, 'gross' => 733282, 'shipping' => 66046, 'vat_on_cod' => 1072.09, 'ai_expense' => 0, 'net_income' => 292860.75,
+            'orders' => 926, 'aov' => 800, 'gross' => 733282, 'cancelled' => 41000, 'shipping' => 66046, 'vat_on_cod' => 1072.09, 'packaging' => 0,
+            'gross_profit' => 500000, 'selling' => 150000, 'net_income' => 292860.75,
         ]]);
         ActualIncomeStatement::create(['month' => '2026-01-01', 'user_id' => $sharie->id, 'figures' => ['gross' => 100, 'net_income' => -5]]);
         $supervisor = $this->user('Sup', Role::CRA_SUPERVISOR);
@@ -209,10 +212,10 @@ class ActualIncomeTest extends TestCase
         $this->assertSame([$joanna->id, $sharie->id], $data['shown']->pluck('id')->sort()->values()->all());
         $this->assertSame([66046.0, 292860.75, 800.0], [$data['cras'][$joanna->id]['shipping'], $data['cras'][$joanna->id]['net_income'], $data['cras'][$joanna->id]['aov']]);
         $this->assertSame(758698.72, $data['department']['net_income']);
-        // A sheet-only line shows when a card has an amount on it.
-        $labels = array_column($data['lines'], 0);
-        $this->assertContains('VAT on COD Fee', $labels);
-        $this->assertNotContains('AI Expense', $labels);
+        // The sheet's Cancelled is its whole Unfulfilled Sales; Income Before OPEX comes from its own totals.
+        $this->assertSame([41000.0, 350000.0], [$data['cras'][$joanna->id]['unfulfilled'], $data['cras'][$joanna->id]['income_before_opex']]);
+        // A sheet-only line shows only when a card has an amount on it.
+        $this->assertNotContains('Packaging Costs', array_column($data['lines'], 0));
         $this->assertFalse($response->viewData('canEdit'));
     }
 
@@ -232,7 +235,7 @@ class ActualIncomeTest extends TestCase
 
         $figures = $card();
         $this->assertSame([4.0, 2000.0, 200.0, 300.0, 1000.0, 500.0, 0.0],
-            array_map(fn (string $key) => (float) $figures[$key], ['orders', 'gross', 'cancelled', 'returns', 'delivered', 'fulfilled', 'unfulfilled']));
+            array_map(fn (string $key) => (float) $figures[$key], ['orders', 'gross', 'cancelled', 'returns', 'delivered', 'fulfilled', 'transferred']));
 
         // A typed amount replaces the orders' one; clearing it goes back.
         $this->putJson(route('actual-income.update'), ['month' => '2026-11', 'cra' => $regina->id, 'field' => 'delivered', 'value' => 900])->assertOk();
