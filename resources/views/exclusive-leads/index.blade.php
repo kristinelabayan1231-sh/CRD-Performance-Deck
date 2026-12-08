@@ -329,7 +329,7 @@
 
     {{-- Settings: managers' sections, and the CRA's own Templates and Schedule for whoever texts for them --}}
     @php($settingsTexts = $cra && ! $readOnly && auth()->user()->can('sms_reminders.view') && ($cra->is(auth()->user()) || auth()->user()->can('sms_reminders.view_all')))
-    @if ($cra && ($canManageSettings || $canSetLimits || $settingsTexts))
+    @if ($cra && ($canManageSettings || $canSetLimits || $buddyCras || $settingsTexts))
         @include('exclusive-leads._settings')
         <script>
             document.querySelectorAll('[data-dialog-close]').forEach((button) => button.addEventListener('click', () => button.closest('dialog').close()));

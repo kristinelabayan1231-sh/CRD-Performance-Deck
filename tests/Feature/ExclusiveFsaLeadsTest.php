@@ -285,7 +285,10 @@ class ExclusiveFsaLeadsTest extends TestCase
         $account = ExclusiveFsaAccount::firstOrFail();
 
         $this->post(route('settings.exclusive-leads.fsa-accounts.store', $this->joanna), ['seller_name' => self::FSA])->assertRedirect(route('login'));
-        $this->actingAs($this->joanna)->delete(route('settings.exclusive-leads.fsa-accounts.destroy', $account))->assertForbidden();
+        // Another CRA can't touch Joanna's buddies.
+        $this->actingAs($this->regina)->delete(route('settings.exclusive-leads.fsa-accounts.destroy', $account))->assertForbidden();
+        $this->put(route('settings.exclusive-leads.fsa-accounts.main', $account))->assertForbidden();
+        $this->post(route('settings.exclusive-leads.fsa-accounts.store', $this->joanna), ['seller_name' => self::FSA])->assertForbidden();
 
         $this->assertDatabaseHas('exclusive_fsa_accounts', ['id' => $account->id]);
     }
@@ -303,7 +306,7 @@ class ExclusiveFsaLeadsTest extends TestCase
         $second = ExclusiveFsaAccount::create(['user_id' => $this->joanna->id, 'seller_name' => self::OTHER_FSA]);
         $reginas = ExclusiveFsaAccount::create(['user_id' => $this->regina->id, 'seller_name' => 'ALDEN DIMAYUGA2', 'is_main' => true]);
 
-        $this->actingAs($this->joanna)->put(route('settings.exclusive-leads.fsa-accounts.main', $first))->assertForbidden();
+        $this->actingAs($this->regina)->put(route('settings.exclusive-leads.fsa-accounts.main', $first))->assertForbidden();
         $this->actingAs($this->supervisor)->put(route('settings.exclusive-leads.fsa-accounts.main', $first))->assertRedirect()->assertSessionHas('status');
         $this->put(route('settings.exclusive-leads.fsa-accounts.main', $second))->assertRedirect();
 
@@ -311,5 +314,33 @@ class ExclusiveFsaLeadsTest extends TestCase
         $this->assertTrue($second->fresh()->is_main);
         $this->assertTrue($reginas->fresh()->is_main);
         $this->get(route('exclusive-leads.index'))->assertSeeInOrder([self::OTHER_FSA, 'Main', self::FSA]);
+    }
+
+    public function test_a_cra_adds_makes_main_and_removes_her_own_buddy_accounts(): void
+    {
+        $this->soldBy(self::OTHER_FSA, $this->lead('2026-11-06'), '2026-06-01');
+        $this->actingAs($this->joanna);
+
+        $this->post(route('settings.exclusive-leads.fsa-accounts.store', $this->joanna), ['seller_name' => self::OTHER_FSA])->assertRedirect()->assertSessionHas('status');
+        $added = ExclusiveFsaAccount::where('seller_name', self::OTHER_FSA)->firstOrFail();
+        $this->assertSame([$this->joanna->id, $this->joanna->id], [$added->user_id, $added->set_by]);
+
+        $this->put(route('settings.exclusive-leads.fsa-accounts.main', $added))->assertRedirect();
+        $this->assertTrue($added->fresh()->is_main);
+
+        $this->delete(route('settings.exclusive-leads.fsa-accounts.destroy', $added))->assertRedirect();
+        $this->assertDatabaseMissing('exclusive_fsa_accounts', ['id' => $added->id]);
+    }
+
+    public function test_a_cra_sees_only_her_own_buddy_accounts_without_the_pos_tag(): void
+    {
+        ExclusiveFsaAccount::create(['user_id' => $this->regina->id, 'seller_name' => 'ALDEN DIMAYUGA2']);
+
+        $this->actingAs($this->joanna)->get(route('exclusive-leads.index'))
+            ->assertOk()
+            ->assertSee('Your buddy accounts')
+            ->assertSeeInOrder(['Buddy accounts (1)', self::FSA, 'Add'])
+            ->assertDontSee('ALDEN DIMAYUGA2')
+            ->assertDontSee('Save tag');
     }
 }

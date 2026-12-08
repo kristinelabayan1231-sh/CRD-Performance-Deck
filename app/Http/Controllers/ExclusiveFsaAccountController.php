@@ -15,7 +15,8 @@ use Illuminate\Validation\Rule;
 /**
  * Exclusive Lead Tracker → Settings → Buddy system: the FSA Pancake accounts whose customers belong to an exclusive CRA
  * while no CRA has sold to them (ExclusiveFsaCustomers), one of them the CRA's main buddy. A change applies from the next
- * list build; leads already handed out stay.
+ * list build; leads already handed out stay. Managers (exclusive_leads.manage) set any CRA's; a CRA adds, removes and picks
+ * the main one of their own.
  */
 class ExclusiveFsaAccountController extends Controller
 {
@@ -24,6 +25,7 @@ class ExclusiveFsaAccountController extends Controller
 
     public function store(Request $request, User $user): RedirectResponse
     {
+        $this->authorizeFor($request->user(), $user->id);
         // Set ahead of a move too: the accounts count from the CRA's first day on the Exclusive Lead Tracker.
         abort_unless(LeadGenerator::cras()->contains('id', $user->id), 422, 'Only active CRAs can have FSA accounts.');
 
@@ -48,8 +50,10 @@ class ExclusiveFsaAccountController extends Controller
     /**
      * Make the account its CRA's main buddy (the CRA's other accounts stop being main).
      */
-    public function main(ExclusiveFsaAccount $account): RedirectResponse
+    public function main(Request $request, ExclusiveFsaAccount $account): RedirectResponse
     {
+        $this->authorizeFor($request->user(), $account->user_id);
+
         DB::transaction(function () use ($account) {
             ExclusiveFsaAccount::where('user_id', $account->user_id)->where('id', '!=', $account->id)->update(['is_main' => false]);
             $account->update(['is_main' => true]);
@@ -58,11 +62,21 @@ class ExclusiveFsaAccountController extends Controller
         return back()->with('status', "{$account->seller_name} is now {$account->user->displayName()}'s main buddy.");
     }
 
-    public function destroy(ExclusiveFsaAccount $account): RedirectResponse
+    public function destroy(Request $request, ExclusiveFsaAccount $account): RedirectResponse
     {
+        $this->authorizeFor($request->user(), $account->user_id);
+
         $account->delete();
 
         return back()->with('status', "{$account->seller_name} is no longer a buddy: its customers no longer go to {$account->user->displayName()}. Leads already on their list stay.");
+    }
+
+    /**
+     * Managers may change any CRA's buddy accounts; everyone else only their own.
+     */
+    private function authorizeFor(User $actor, int $craId): void
+    {
+        abort_unless($actor->can('exclusive_leads.manage') || $actor->id === $craId, 403);
     }
 
     /**
