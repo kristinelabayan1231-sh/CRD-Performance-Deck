@@ -54,9 +54,10 @@ class SendRestockSms extends Command
             $reminders->queueFor($cra, SmsSettings::dailyLimitFor($cra));
         }
 
-        // The AI agent sends as many as its pacing allows during the shift, up to the phone's daily limit.
+        // The AI agent sends as many as its pacing allows during the shift, up to the phone's daily limit. Queued texts older
+        // than it sends go back to ticked so they don't hold the queue.
         foreach (User::whereIn('id', $aiCras)->get() as $cra) {
-            $reminders->queueFor($cra, SmsSettings::dailyLimitFor($cra));
+            $reminders->queueFor($cra, SmsSettings::dailyLimitFor($cra), sendsFrom: self::aiOldestDay());
         }
 
         // Handed to the phone but never confirmed as sent: the macro isn't set up to confirm, or the SMS failed on the phone.

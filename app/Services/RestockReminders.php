@@ -573,20 +573,40 @@ class RestockReminders
      * carried over.
      * Older ones stay ticked on the list for her to send by hand.
      *
+     * Follow-ups due always get a place: when list texts fill the queue, the lowest of them (oldest day, last queued) go
+     * back to ticked to make room. $sendsFrom (the AI agent's oldest day) puts queued texts from before it back to ticked
+     * too, since its phone never sends them and they would only hold the queue.
+     *
      * @return int texts queued
      */
-    public function queueFor(User $cra, int $limit, ?int $most = null): int
+    public function queueFor(User $cra, int $limit, ?int $most = null, ?string $sendsFrom = null): int
     {
         $today = WorkingDate::realToday();
-        $waiting = RestockReminder::where('user_id', $cra->id)->where('status', RestockReminder::QUEUED)->whereNull('handed_at')->count();
-        $room = min($most ?? PHP_INT_MAX, $limit - SmsSettings::sentToday($cra->id) - $waiting);
+        $waiting = fn () => RestockReminder::where('user_id', $cra->id)->where('status', RestockReminder::QUEUED)->whereNull('handed_at');
+        $toQueue = fn () => RestockReminder::toSendOn($today)->where('user_id', $cra->id)->where('status', RestockReminder::PENDING)
+            ->whereDate('remind_on', '>=', $today->subDays((int) config('sms_reminders.carry_days'))->toDateString());
+        $unqueue = fn (array $ids) => RestockReminder::whereIn('id', $ids)->where('status', RestockReminder::QUEUED)->whereNull('handed_at')
+            ->update(['status' => RestockReminder::PENDING, 'queued_at' => null]);
+
+        if ($sendsFrom !== null) {
+            $unqueue($waiting()->whereDate('remind_on', '<', $sendsFrom)->pluck('id')->all());
+        }
+
+        $left = $limit - SmsSettings::sentToday($cra->id);
+        $followUpsDue = min($most ?? PHP_INT_MAX, $toQueue()->where('kind', RestockReminder::FOLLOW_UP)->count(),
+            max(0, $left - $waiting()->where('kind', RestockReminder::FOLLOW_UP)->count()));
+        $short = $followUpsDue - max(0, $left - $waiting()->count());
+        if ($short > 0) {
+            $unqueue($waiting()->where('kind', RestockReminder::REMINDER)->orderBy('remind_on')->orderByDesc('queued_at')->orderByDesc('id')
+                ->limit($short)->pluck('id')->all());
+        }
+
+        $room = min($most ?? PHP_INT_MAX, $left - $waiting()->count());
         if ($room <= 0) {
             return 0;
         }
 
-        $ids = RestockReminder::toSendOn($today)->where('user_id', $cra->id)->where('status', RestockReminder::PENDING)
-            ->whereDate('remind_on', '>=', $today->subDays((int) config('sms_reminders.carry_days'))->toDateString())
-            ->orderBy('kind')->orderByDesc('remind_on')->orderBy('customer_name')->orderBy('id')->limit($room)->pluck('id');
+        $ids = $toQueue()->orderBy('kind')->orderByDesc('remind_on')->orderBy('customer_name')->orderBy('id')->limit($room)->pluck('id');
 
         return $ids->isEmpty() ? 0 : RestockReminder::whereIn('id', $ids->all())->where('status', RestockReminder::PENDING)
             ->update(['status' => RestockReminder::QUEUED, 'queued_at' => now()]);
