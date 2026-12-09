@@ -97,7 +97,7 @@
                            @class(['rounded-lg border px-2.5 py-1 text-xs font-semibold', 'border-brand-500 bg-brand-50 text-brand-700' => $show === 'all', 'border-line text-muted hover:border-brand-400 hover:text-brand-600' => $show !== 'all'])>All texted</a>
                     </div>
                     @if ($show === 'grouped')
-                        <p class="text-[0.6875rem] text-muted">Needs an answer first, longest wait at the top. Each customer is in one group.</p>
+                        <p class="text-[0.6875rem] text-muted">Latest first. The dot shows each customer's group.</p>
                     @endif
                 </form>
                 @if ($threads->isEmpty())
@@ -105,21 +105,15 @@
                 @else
                     <ul class="max-h-[36rem] divide-y divide-line overflow-y-auto">
                         @foreach ($threads as $row)
-                            {{-- A group's header where it starts --}}
-                            @if ($row['group'] && ($loop->first || $row['group'] !== $threads[$loop->index - 1]['group']))
-                                <li @class(['sticky top-0 z-10 flex items-center justify-between gap-2 px-4 py-2 text-[0.6875rem] font-bold tracking-wide uppercase',
-                                    'bg-coral/10 text-coral-700' => $row['group'] === 'needs', 'bg-canvas text-ink' => $row['group'] !== 'needs'])>
-                                    <span class="flex items-center gap-2"><span aria-hidden="true" class="size-2 rounded-full {{ $replyGroups[$row['group']][1] }}"></span>{{ $replyGroups[$row['group']][0] }}@if ($row['group'] === 'needs') · longest wait first @endif</span>
-                                    <span class="tabular-nums">{{ $groupCounts[$row['group']] ?? '' }}</span>
-                                </li>
-                            @endif
                             <li>
                                 <a href="{{ route('sms-reminders.conversations.index', $query(['phone' => $row['phone_key'], 'page' => $threads->currentPage() > 1 ? $threads->currentPage() : null])) }}"
                                    @if ($row['phone_key'] === $phone) aria-current="true" @endif
                                    @class(['grid gap-1 px-4 py-3 hover:bg-brand-50/60', 'bg-brand-50' => $row['phone_key'] === $phone])>
                                     <span class="flex items-center justify-between gap-2">
                                         <span class="flex min-w-0 items-center gap-2 font-semibold">
-                                            @if ($row['open'])
+                                            @if ($row['group'])
+                                                <span title="{{ $replyGroups[$row['group']][0] }}" aria-label="{{ $replyGroups[$row['group']][0] }}" class="size-2 shrink-0 rounded-full {{ $replyGroups[$row['group']][1] }}"></span>
+                                            @elseif ($row['open'])
                                                 <span aria-label="Needs reply" class="size-2 shrink-0 rounded-full bg-brand-600"></span>
                                             @endif
                                             <span class="truncate">{{ $row['name'] ?: $row['number'] }}</span>

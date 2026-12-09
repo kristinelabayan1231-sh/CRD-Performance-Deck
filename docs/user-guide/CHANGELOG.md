@@ -6,6 +6,8 @@ never needs to re-read the whole PDF. Newest first.
 ## Pending (in the app, not yet in the guide)
 
 <!-- Add one line per user-facing change: `- YYYY-MM-DD · <Module> · <what changed> · shots: <screenshot names>` -->
+- 2026-12-09 · SMS Conversations · Replies list sorted by latest activity (newest first, incl. texts the CRA typed), no group headers; a colored dot shows each customer's group · shots: sms-conversations
+- 2026-12-09 · SMS Conversations · Texting a customer from the site no longer takes a YES off Ready to order; after sending, the list goes back to page 1 · shots: sms-conversations, ready-to-order
 
 - 2026-12-09 · User Access + SMS Reminders · New "AI Agent" permissions in the role editor (AI agent settings + CRA shifts; Simulation). CRA Team Leads get full SMS Reminders and AI agent access; Settings → SMS Reminders shows the AI agent and CRA shifts only to roles with the AI permission · shots: none
 - 2026-12-08 · SMS Reminders · The AI agent sends texts and answers replies every day 6 AM–10 PM, whatever the CRA's shift; replies after 10 PM are answered first at 6 AM. The shift now only sets when Ready to order calls are due · shots: none

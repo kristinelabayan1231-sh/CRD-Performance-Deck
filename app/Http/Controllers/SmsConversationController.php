@@ -19,6 +19,7 @@ use App\Services\SmsReplyFollowUps;
 use App\Services\SmsSender;
 use App\Support\SmsAiSettings;
 use App\Support\SmsSettings;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -113,14 +114,20 @@ class SmsConversationController extends Controller
             'body' => trim($data['message']),
             'sent_at' => now(),
         ]);
-        $this->answerReplies($phoneKey, $request->user());
+        // A YES stays open: texting them doesn't take them off Ready to order, only an order or Mark answered does.
+        $this->answerReplies($phoneKey, $request->user(), keepYes: true);
 
         // Typing to the customer takes the chat over from the AI follow-up agent.
         if (SmsAiSettings::worksFor($cra)) {
             SmsAiTakeover::firstOrCreate(['phone_key' => $phoneKey], ['user_id' => $request->user()->id]);
         }
 
-        return back();
+        // Back to the first page: the customer just texted is now at the top of the list.
+        $previous = url()->previous();
+        parse_str((string) parse_url($previous, PHP_URL_QUERY), $query);
+        unset($query['page']);
+
+        return redirect(strtok($previous, '?').($query ? '?'.http_build_query($query) : ''));
     }
 
     /**
@@ -225,9 +232,10 @@ class SmsConversationController extends Controller
         return $dialer->dial($request->user(), $latest->phone_number, $lead?->id, $latest->customer_name ?: 'the customer');
     }
 
-    private function answerReplies(string $phoneKey, User $by): void
+    private function answerReplies(string $phoneKey, User $by, bool $keepYes = false): void
     {
         SmsReply::where('phone_key', $phoneKey)->whereNull('handled_at')->where('kind', '!=', SmsReply::STOP)
+            ->when($keepYes, fn (Builder $query) => $query->where('kind', '!=', SmsReply::YES))
             ->update(['handled_at' => now(), 'handled_by' => $by->id]);
     }
 
