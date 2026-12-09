@@ -6,6 +6,7 @@ use App\Models\User;
 use App\Support\OnDuty;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 
 /**
  * Report Summary per CRA for a day, week or month to date, as in the CRD sheet.
@@ -19,6 +20,9 @@ use Illuminate\Support\Collection;
  */
 class ReportSummary
 {
+    /** How long a finished day's Quick view figures are kept. */
+    public const QUICK_CACHE_MINUTES = 10;
+
     public function __construct(private ConversionBreakdown $breakdown, private DailyIncomeStatement $statement) {}
 
     /**
@@ -53,6 +57,65 @@ class ReportSummary
             'on_duty' => $onDuty,
             'average_sales' => $onDuty ? $total['bc_gross'] / $onDuty : null,
             'average_ibsc' => $onDuty ? $total['net_income'] / $onDuty : null,
+        ];
+    }
+
+    /**
+     * The team's figures for each of $dates, kept raw so days can be added up (Quick view). A day before today is
+     * cached for a few minutes; today never is.
+     *
+     * @param  Collection<int, User>  $cras
+     * @param  iterable<CarbonImmutable>  $dates
+     * @return array<string, array{gross: float, orders: int, net: float, card_gross: float, card_orders: int, engagements: int}> Y-m-d => raw figures
+     */
+    public function quickDays(Collection $cras, iterable $dates, CarbonImmutable $today): array
+    {
+        $craKey = md5($cras->pluck('id')->sort()->implode(','));
+        $days = [];
+
+        foreach ($dates as $date) {
+            $compute = function () use ($cras, $date): array {
+                $total = $this->for($cras, $date, $date)['total'];
+
+                return [
+                    'gross' => (float) $total['gross'],
+                    'orders' => (int) ($total['bc_orders'] + $total['sc_orders']),
+                    'net' => (float) $total['net_income'],
+                    'card_gross' => (float) $total['is_gross'],
+                    'card_orders' => (int) $total['is_orders'],
+                    'engagements' => (int) $total['is_engagements'],
+                ];
+            };
+            $days[$date->toDateString()] = $date->lessThan($today)
+                ? Cache::remember('report_summary.quick_day.'.$date->toDateString().'.'.$craKey, now()->addMinutes(self::QUICK_CACHE_MINUTES), $compute)
+                : $compute();
+        }
+
+        return $days;
+    }
+
+    /**
+     * Gross, AOV, # of orders, NET and Conversion over some of quickDays()' days, worked out as the table works them:
+     * AOV = the Daily I.S. card's Gross Sales ÷ its orders, Conversion = those orders ÷ Engagement.
+     *
+     * @param  iterable<array{gross: float, orders: int, net: float, card_gross: float, card_orders: int, engagements: int}>  $days
+     * @return array{gross: float, aov: float|null, orders: int, net: float, conv: float|null}
+     */
+    public static function quickFigures(iterable $days): array
+    {
+        $sum = ['gross' => 0.0, 'orders' => 0, 'net' => 0.0, 'card_gross' => 0.0, 'card_orders' => 0, 'engagements' => 0];
+        foreach ($days as $day) {
+            foreach ($sum as $key => $value) {
+                $sum[$key] = $value + $day[$key];
+            }
+        }
+
+        return [
+            'gross' => $sum['gross'],
+            'aov' => $sum['card_orders'] ? $sum['card_gross'] / $sum['card_orders'] : null,
+            'orders' => $sum['orders'],
+            'net' => $sum['net'],
+            'conv' => $sum['engagements'] ? $sum['card_orders'] / $sum['engagements'] : null,
         ];
     }
 

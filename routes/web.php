@@ -281,6 +281,7 @@ Route::middleware(['auth', EnsureUserIsActive::class])->group(function () {
     Route::get('/presentation-board', PresentationBoardController::class)->middleware('can:presentation_board.view')->name('presentation-board.index');
     Route::get('/presentation-board/customers', PresentationBoardCustomersController::class)->middleware('can:presentation_board.view')->name('presentation-board.customers');
     Route::get('/report-summary', [ReportSummaryController::class, 'index'])->middleware('can:report_summary.view')->name('report-summary.index');
+    Route::get('/report-summary/quick-view', [ReportSummaryController::class, 'quickView'])->middleware('can:report_summary.view')->name('report-summary.quick-view');
     Route::prefix('running-sales')->name('running-sales.')->middleware('can:running_sales.view')->group(function () {
         Route::get('/', [RunningSalesController::class, 'index'])->name('index');
         Route::post('/refresh', [RunningSalesController::class, 'refresh'])->middleware(['can:running_sales.refresh', 'throttle:6,1'])->name('refresh');

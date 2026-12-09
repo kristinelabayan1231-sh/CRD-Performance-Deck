@@ -70,6 +70,7 @@
             <div id="rs-shot-period" class="rounded-b-2xl bg-white">
                 @include('report-summary._table', ['report' => $periodReport, 'perCra' => false])
             </div>
+            @include('report-summary._quick-view', ['qvMode' => 'weekly', 'qvA' => $quickWeekA, 'qvB' => $quickWeekB, 'qvWeeks' => $quickWeeks])
         </x-panel>
 
         <div class="flex items-center gap-3 text-[0.6875rem] font-semibold tracking-widest text-muted uppercase" aria-hidden="true">
@@ -131,6 +132,7 @@
                     @include('report-summary._table', ['report' => $dayReport, 'perCra' => true])
                 </div>
             @endif
+            @include('report-summary._quick-view', ['qvMode' => 'daily', 'qvA' => $day->toDateString(), 'qvB' => $day->subDay()->toDateString()])
         </x-panel>
 
         <noscript><button type="submit" form="report-filters" class="h-9 rounded-lg bg-brand-600 px-4 text-sm font-semibold text-white">Apply</button></noscript>

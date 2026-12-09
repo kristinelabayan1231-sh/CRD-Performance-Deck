@@ -31,7 +31,12 @@ export function initReportSummaryShot() {
                 box.style.overflow = 'visible';
             });
             sheet.append(title, copy);
-            document.body.append(sheet);
+            // Inside <main>, so the page's module styles (the names' initials badges are "main .av") still apply.
+            // Its load-in animations would start the copy faded out, so they are switched off.
+            [sheet, ...sheet.querySelectorAll('*')].forEach((element) => {
+                element.style.animation = 'none';
+            });
+            (area.closest('main') ?? document.body).append(sheet);
 
             button.disabled = true;
             label.textContent = 'Saving…';

@@ -16,6 +16,7 @@ import { initPoster } from './poster';
 import { initPresentationBoard } from './presentation-board';
 import { initProductPerformance } from './product-performance';
 import { initProductTargetMarket } from './product-target-market';
+import { initReportSummaryQuickView } from './report-summary-quick-view';
 import { initReportSummaryShot } from './report-summary-shot';
 import { initResultsFlip } from './results-flip';
 import { initSchedulePeek } from './schedule-peek';
@@ -42,6 +43,7 @@ document.addEventListener('DOMContentLoaded', () => {
     initPresentationBoard();
     initDailyIsShot();
     initReportSummaryShot();
+    initReportSummaryQuickView();
     initResultsFlip();
     initLive();
     initCustomers();
