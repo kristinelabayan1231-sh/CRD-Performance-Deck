@@ -74,8 +74,8 @@ class SmsConversations
     ];
 
     /**
-     * Each customer who replied in the last DAYS days (or still waits for an answer), in their group: needs an answer
-     * (a reply no one answered yet, not a YES, the AI not on it), said yes (Ready to order), the AI in the middle of it,
+     * Each customer who replied in the last DAYS days (or still waits for an answer), in their group: said yes (Ready to
+     * order), needs an answer (a reply no one answered yet, not a YES, the AI not on it, no order since), the AI in the middle of it,
      * still has stock or later, not interested (or opted out, or not interested on the call after a YES), else
      * answered. Latest reply first, whatever the group, so a customer the CRA just answered stays at the top.
      *
@@ -87,6 +87,10 @@ class SmsConversations
         $since = now()->subDays(self::DAYS);
         $waiting = $forCra(SmsReply::needsAnswer())->where('kind', '!=', SmsReply::YES)
             ->selectRaw('phone_key, min(received_at) as first_at')->groupBy('phone_key')->pluck('first_at', 'phone_key');
+        // An order made after their unanswered replies (in Pancake, without Mark reordered) answers them.
+        $orderedAt = PancakeOrder::counted()->whereIn('phone_key', $waiting->keys())->selectRaw('phone_key, max(ordered_at) as at')
+            ->groupBy('phone_key')->pluck('at', 'phone_key');
+        $waiting = $waiting->reject(fn ($firstAt, $key) => isset($orderedAt[$key]) && (string) $orderedAt[$key] >= (string) $firstAt);
         $latest = $forCra(SmsReply::whereNotNull('restock_reminder_id')->where('received_at', '>=', $since))->orderBy('received_at')->orderBy('id')
             ->get(['phone_key', 'kind', 'received_at'])->keyBy('phone_key');
         $yes = $this->readyToOrder($forCra);
@@ -99,8 +103,9 @@ class SmsConversations
                 $reply = $latest[$key] ?? null;
                 $at = (string) ($reply?->received_at ?? $yes[$key] ?? $waiting[$key] ?? '');
                 $group = match (true) {
-                    isset($waiting[$key]) && ! isset($ai[$key]) => 'needs',
+                    // Ready to order wins: an "ok"/"thanks" after a YES or the AI's confirmation keeps them there.
                     isset($yes[$key]) => 'yes',
+                    isset($waiting[$key]) && ! isset($ai[$key]) => 'needs',
                     isset($ai[$key]) => 'ai',
                     isset($notOnCall[$key]) && (string) $notOnCall[$key] >= (string) $reply?->received_at => 'not_interested',
                     in_array($reply?->kind, [SmsReply::HAS_STOCK, SmsReply::LATER], true) => 'stock',

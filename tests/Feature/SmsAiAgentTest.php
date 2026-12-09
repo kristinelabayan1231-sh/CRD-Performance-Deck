@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\DoNotText;
 use App\Models\OrderDraft;
+use App\Models\PancakeOrder;
 use App\Models\Product;
 use App\Models\RestockReminder;
 use App\Models\Role;
@@ -257,6 +258,23 @@ class SmsAiAgentTest extends TestCase
         $this->actingAs($this->anna)->get(route('sms-reminders.conversations.index'))->assertOk()
             ->assertSeeInOrder(['Carla Diaz', 'Ben Cruz', 'Ana Reyes', 'waiting 3h']);
         $this->get(route('sms-reminders.conversations.index', ['group' => 'stock']))->assertOk()->assertSee('Ben Cruz')->assertDontSee('Ana Reyes');
+    }
+
+    public function test_a_thanks_after_a_yes_stays_on_ready_to_order_and_an_order_answers_their_replies(): void
+    {
+        foreach ([['09170000001', 'Ana Reyes', 'Noted', SmsReply::YES], ['09170000001', 'Ana Reyes', 'Welcome', SmsReply::OTHER],
+            ['09170000002', 'Ben Cruz', 'magkano po?', SmsReply::OTHER]] as $i => [$phone, $name, $body, $kind]) {
+            $text = RestockReminder::firstWhere('phone_key', substr($phone, -10)) ?? $this->text($phone);
+            $text->update(['customer_name' => $name]);
+            SmsReply::create(['user_id' => $this->anna->id, 'restock_reminder_id' => $text->id, 'phone_key' => substr($phone, -10), 'phone_number' => $phone,
+                'body' => $body, 'kind' => $kind, 'received_at' => now()->subHours(3 - $i)]);
+        }
+        // Ben's order was made straight in Pancake, after his question, without Mark reordered.
+        PancakeOrder::create(['pancake_order_id' => 'P-1', 'ordered_on' => now()->toDateString(), 'ordered_at' => now()->subMinutes(10),
+            'customer_name' => 'Ben Cruz', 'phone_number' => '09170000002', 'phone_key' => '9170000002', 'status' => 0, 'total_price' => 999]);
+
+        $this->actingAs($this->anna)->get(route('sms-reminders.conversations.index', ['group' => 'yes']))->assertOk()->assertSee('Ana Reyes');
+        $this->get(route('sms-reminders.conversations.index', ['group' => 'needs']))->assertOk()->assertDontSee('Ana Reyes')->assertDontSee('Ben Cruz');
     }
 
     public function test_a_yes_gets_her_promos_a_pick_gets_the_confirmation_and_their_yes_saves_a_draft_for_her_call(): void
