@@ -77,7 +77,7 @@ class SmsConversations
      * Each customer who replied in the last DAYS days (or still waits for an answer), in their group: needs an answer
      * (a reply no one answered yet, not a YES, the AI not on it), said yes (Ready to order), the AI in the middle of it,
      * still has stock or later, not interested (or opted out, or not interested on the call after a YES), else
-     * answered. Needs an answer is sorted by the longest wait; the rest by their latest reply.
+     * answered. Latest reply first, whatever the group, so a customer the CRA just answered stays at the top.
      *
      * @param  callable(Builder, string=): Builder  $forCra
      * @return Collection<string, array{group: string, at: string, waiting_since: ?string}> phone key => group, in list order
@@ -93,8 +93,6 @@ class SmsConversations
         $ai = $forCra(self::aiHandling())->pluck('phone_key')->flip();
         $notOnCall = $forCra(SmsDeclineReason::where('source', SmsDeclineReason::CALL)->where('created_at', '>=', $since))
             ->selectRaw('phone_key, max(created_at) as at')->groupBy('phone_key')->pluck('at', 'phone_key');
-
-        $order = array_flip(array_keys(self::GROUPS));
 
         return collect($latest->keys())->concat($waiting->keys())->concat($yes->keys())->map(fn ($key) => (string) $key)->unique()
             ->mapWithKeys(function (string $key) use ($waiting, $latest, $yes, $ai, $notOnCall) {
@@ -112,14 +110,7 @@ class SmsConversations
 
                 return [$key => ['group' => $group, 'at' => $at, 'waiting_since' => $group === 'needs' ? (string) $waiting[$key] : null]];
             })
-            ->sort(function (array $a, array $b) use ($order) {
-                if ($a['group'] !== $b['group']) {
-                    return $order[$a['group']] <=> $order[$b['group']];
-                }
-
-                // The longest wait first; elsewhere the latest reply first.
-                return $a['group'] === 'needs' ? strcmp($a['waiting_since'], $b['waiting_since']) : strcmp($b['at'], $a['at']);
-            });
+            ->sort(fn (array $a, array $b) => strcmp($b['at'], $a['at']));
     }
 
     /**
@@ -150,7 +141,7 @@ class SmsConversations
         $open = $forCra(SmsReply::needsAnswer());
         $grouped = $show === 'grouped' ? $this->groupsOf($forCra)->when($group, fn (Collection $rows) => $rows->where('group', $group)) : null;
         $last = match ($show) {
-            'grouped' => $grouped->map(fn (array $row) => $row['at']),
+            'grouped' => $this->withLastActivity($grouped, $this->lastActivity($forCra, $replies)),
             'reply' => (clone $open)->selectRaw('phone_key, max(received_at) as last_at')->groupBy('phone_key')->pluck('last_at', 'phone_key'),
             'reorder' => $forCra(SmsReply::wantsToReorder())->selectRaw('phone_key, max(received_at) as last_at')->groupBy('phone_key')->pluck('last_at', 'phone_key'),
             'ai' => $forCra(self::aiHandling())->selectRaw('phone_key, max(updated_at) as last_at')->groupBy('phone_key')->pluck('last_at', 'phone_key'),
@@ -168,8 +159,8 @@ class SmsConversations
             $last = $last->filter(fn ($at, $key) => isset($matching[$key]));
         }
 
-        // Grouped: already in list order (groupsOf).
-        $keys = ($grouped ? $last : $last->sortDesc())->keys()->map(fn ($key) => (string) $key);
+        // Latest activity first in every list, so a customer never drops down the list once the CRA answers them.
+        $keys = $last->sortDesc()->keys()->map(fn ($key) => (string) $key);
         $pageKeys = $keys->forPage($page, self::PER_PAGE)->values()->all();
         $openCounts = (clone $open)->whereIn('phone_key', $pageKeys)->selectRaw('phone_key, count(*) as n')->groupBy('phone_key')->pluck('n', 'phone_key');
         $latestReminder = RestockReminder::whereIn('phone_key', $pageKeys)->orderByDesc('remind_on')->get(['phone_key', 'customer_name', 'phone_number', 'products', 'user_id'])->unique('phone_key')->keyBy('phone_key');
@@ -312,6 +303,18 @@ class SmsConversations
 
         return $yes->filter(fn ($at, $key) => ! isset($ordered[$key])
             || substr((string) $ordered[$key], 0, 10) < CarbonImmutable::parse($at)->timezone($tz)->toDateString());
+    }
+
+    /**
+     * Each grouped customer's latest time: their latest reply, or a later text sent or typed to them.
+     *
+     * @param  Collection<string, array{group: string, at: string, waiting_since: ?string}>  $grouped
+     * @param  Collection<string, string>  $activity
+     * @return Collection<string, string> phone key => latest time
+     */
+    private function withLastActivity(Collection $grouped, Collection $activity): Collection
+    {
+        return $grouped->map(fn (array $row, string $key) => max($row['at'], (string) ($activity[$key] ?? '')));
     }
 
     /**

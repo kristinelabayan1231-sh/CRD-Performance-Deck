@@ -240,18 +240,22 @@ class SmsAiAgentTest extends TestCase
         $this->assertTrue(SmsMessage::sole()->is_ai);
     }
 
-    public function test_replies_are_grouped_with_the_longest_wait_for_an_answer_first(): void
+    public function test_replies_are_listed_latest_first_and_a_customer_the_cra_just_answered_stays_on_top(): void
     {
+        $texts = [];
         foreach ([['09170000001', 'Ana Reyes', 'magkano po?', SmsReply::OTHER, 3, null], ['09170000002', 'Ben Cruz', 'meron pa po', SmsReply::HAS_STOCK, 1, now()],
-            ['09170000003', 'Carla Diaz', 'ano po ito?', SmsReply::OTHER, 5, null]] as [$phone, $name, $body, $kind, $hoursAgo, $handled]) {
-            $text = $this->text($phone);
-            $text->update(['customer_name' => $name]);
+            ['09170000003', 'Carla Diaz', 'gusto ko umorder', SmsReply::OTHER, 5, now()]] as [$phone, $name, $body, $kind, $hoursAgo, $handled]) {
+            $texts[$name] = $text = $this->text($phone);
+            $text->update(['customer_name' => $name, 'sent_at' => now()->subHours(6)]);
             SmsReply::create(['user_id' => $this->anna->id, 'restock_reminder_id' => $text->id, 'phone_key' => substr($phone, -10), 'phone_number' => $phone,
                 'body' => $body, 'kind' => $kind, 'received_at' => now()->subHours($hoursAgo), 'handled_at' => $handled]);
         }
+        // Carla replied first, but Anna answered her a moment ago: she is the latest, not last in "Answered".
+        SmsMessage::create(['restock_reminder_id' => $texts['Carla Diaz']->id, 'phone_user_id' => $this->anna->id, 'sent_by' => $this->anna->id,
+            'phone_number' => '09170000003', 'body' => 'Saan po location mo?', 'sent_at' => now()->subMinutes(5)]);
 
         $this->actingAs($this->anna)->get(route('sms-reminders.conversations.index'))->assertOk()
-            ->assertSeeInOrder(['Needs an answer', 'Carla Diaz', 'waiting 5h', 'Ana Reyes', 'Still has stock', 'Ben Cruz']);
+            ->assertSeeInOrder(['Carla Diaz', 'Ben Cruz', 'Ana Reyes', 'waiting 3h']);
         $this->get(route('sms-reminders.conversations.index', ['group' => 'stock']))->assertOk()->assertSee('Ben Cruz')->assertDontSee('Ana Reyes');
     }
 
