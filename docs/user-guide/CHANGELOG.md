@@ -6,6 +6,8 @@ never needs to re-read the whole PDF. Newest first.
 ## Pending (in the app, not yet in the guide)
 
 <!-- Add one line per user-facing change: `- YYYY-MM-DD · <Module> · <what changed> · shots: <screenshot names>` -->
+- 2026-12-09 · Report Summary · Quick view under the weekly and the daily table (collapsible, Hide / Show): Gross, AOV, # of orders, NET and Conversion for two picked weeks (Week vs Compare with, weeks of the month picked above; opens on this week vs last week, in Week 1 last month's Week 4) or two picked days (opens on today vs yesterday), ▲/▼ changes, a trend line per figure, and a chart (weekly: the two weeks day by day; daily: 14 days). A shorter week is set beside the same days of the other · shots: report-summary
+- 2026-12-09 · Report Summary · Screenshot PNG shows each name's initials as a gold circle instead of letters stuck to the name (e.g. "JAJuly Ann") · shots: none
 - 2026-12-09 · SMS Conversations · Replies list sorted by latest activity (newest first, incl. texts the CRA typed), no group headers; a colored dot shows each customer's group · shots: sms-conversations
 - 2026-12-09 · SMS AI agent · Order confirmation is now a FINAL ORDER REQUEST (name, address, landmark, contact number, order, Total Bill: Php promo price (FREE SHIPPING) or "Personal order assistant will call you to confirm total bill", delivery days by province: NCR/Luzon 2-3, Visayas 3-5, Mindanao 7-10); AI drafts on Ready to order are free shipping · shots: ready-to-order
 - 2026-12-09 · SMS AI agent · A customer who goes quiet after the promos or the order confirmation gets 2 AI follow-ups (2 hours later, then next morning) instead of the confirmation again; quiet after both → Ready to order at 9 PM. The confirmation no longer goes out twice · shots: none
