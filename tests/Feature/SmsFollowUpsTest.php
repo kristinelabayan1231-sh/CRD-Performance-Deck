@@ -172,12 +172,19 @@ class SmsFollowUpsTest extends TestCase
         $this->actingAs($this->mika)->get(route('sms-reminders.conversations.index', ['phone' => $phoneKey]))->assertOk()->assertDontSee('May stocks pa po');
 
         // Replying sends from Anna's phone, isn't counted in the daily limit and answers the reply.
-        $this->actingAs($this->anna)->post(route('sms-reminders.conversations.text', $phoneKey), ['message' => 'Sige po, text lang kayo pag paubos na.'])->assertSessionHasNoErrors();
+        // A YES stays on Ready to order when the CRA texts them; only an order or Mark answered takes it off.
+        $yes = SmsReply::create(['user_id' => $this->anna->id, 'restock_reminder_id' => $text->id, 'phone_key' => $phoneKey, 'phone_number' => '09170000001',
+            'body' => 'Yes po', 'kind' => SmsReply::YES, 'received_at' => now()]);
+        // From page 2 of the list it goes back to page 1, where the customer just texted now sits on top.
+        $this->actingAs($this->anna)->from(route('sms-reminders.conversations.index', ['phone' => $phoneKey, 'page' => 2]))
+            ->post(route('sms-reminders.conversations.text', $phoneKey), ['message' => 'Sige po, text lang kayo pag paubos na.'])
+            ->assertSessionHasNoErrors()->assertRedirect(route('sms-reminders.conversations.index', ['phone' => $phoneKey]));
         Http::assertSent(fn (Request $request) => str_contains($request->url(), 'device-1/sms') && $request['message'] === 'Sige po, text lang kayo pag paubos na.');
         $this->assertSame(1, SmsMessage::count());
         // Only the reminder sent this morning counts toward the daily limit, not the typed reply.
         $this->assertSame(1, SmsSettings::sentToday($this->anna->id));
         $this->assertNotNull(SmsReply::first()->handled_at);
+        $this->assertNull($yes->fresh()->handled_at);
         $this->actingAs($this->mika)->post(route('sms-reminders.conversations.text', $phoneKey), ['message' => 'Hi'])->assertForbidden();
 
         // The CRA's own reason replaces the reply's.
