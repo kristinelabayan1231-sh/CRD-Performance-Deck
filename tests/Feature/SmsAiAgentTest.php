@@ -161,6 +161,23 @@ class SmsAiAgentTest extends TestCase
         $this->assertStringContainsString('5x CanPro Guyabano (3 box + 2 free) - P1,399', $this->textsSent()[2]);
     }
 
+    public function test_a_reply_to_the_promos_the_ai_cant_read_is_asked_which_promo_before_going_to_the_cra(): void
+    {
+        $this->text('09170000001');
+        $this->promos();
+        $this->lastOrder();
+        $this->brain->says('ready_to_order', [], 'unclear', [], 'unclear', []);
+
+        $this->reply('09170000001', 'Yes po');
+        $this->reply('09170000001', 'Yes po');
+        $this->assertSame('Salamat po! Alin po ang gusto ninyo: 1) 2 box + 1 free P899 o 2) 3 box + 2 free P1,399? Reply 1 o 2 lang po.', $this->textsSent()[1]);
+        $this->assertSame(SmsAiFlow::OFFERED, $this->flow()->stage);
+
+        // Still unclear after being asked: now the CRA takes it.
+        $this->reply('09170000001', 'hmm');
+        $this->assertSame(SmsAiFlow::HANDED_OVER, $this->flow()->stage);
+    }
+
     public function test_a_first_time_buyer_gets_her_first_text_with_the_ticked_promos_and_their_number_starts_the_order(): void
     {
         $this->promos();
@@ -400,9 +417,11 @@ class SmsAiAgentTest extends TestCase
     {
         $this->text('09170000001');
         $this->promos();
-        $this->brain->says('ready_to_order', [], 'unclear', []);
+        $this->brain->says('ready_to_order', [], 'unclear', [], 'unclear', []);
 
         $this->reply('09170000001', 'order po');
+        $this->reply('09170000001', 'yung isa po');
+        // Asked which promo once; still not one of them: the CRA takes it.
         $this->reply('09170000001', 'may 5 box po ba na mas mura?');
 
         $this->assertSame([SmsAiFlow::HANDED_OVER, 'Not one of the choices'], [$this->flow()->stage, $this->flow()->note]);

@@ -529,7 +529,8 @@ class SmsAiAgent
         the system sends its own texts. Customers write in Tagalog, Taglish or English.
 
         Pick exactly one category:
-        - ready_to_order: they want to order or reorder ("yes", "order po ako", "pwede po 2 box ulit").
+        - ready_to_order: they want to order or reorder ("yes", "order po ako", "pwede po 2 box ulit"). After the promos,
+          a "yes" / "yes po" / "opo" with no promo number is ready_to_order (not unclear): the system asks which promo.
         - picked: after promos or "same as last order?", they chose: a promo number (promo_number), the same as their last
           order (same_as_last true), or a clear quantity of a product (items, e.g. "1 bottle lang" = 1 of their product).
         - no_promo: after the promos, they don't want any promo but haven't said no to ordering; after "same as last

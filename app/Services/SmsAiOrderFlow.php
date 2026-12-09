@@ -121,10 +121,11 @@ class SmsAiOrderFlow
             return $this->notNow(self::blank(), $decision, $ctx);
         }
 
-        // A plain "yes" to a list of promos: with one promo that's their pick; with more, which one is asked once.
+        // A plain "yes" to a list of promos: with one promo that's their pick; with more, which one is asked once. A reply
+        // the AI can't read (a "yes po" with no number) is asked once too, before it goes to the CRA.
         $plainYes = $category === 'ready_to_order' && ! $decision['promo_number'] && ! $decision['same_as_last'] && $decision['items'] === [];
-        if ($state['stage'] === SmsAiFlow::OFFERED && $plainYes) {
-            if (count($state['offered']) === 1) {
+        if ($state['stage'] === SmsAiFlow::OFFERED && ($plainYes || $category === 'unclear')) {
+            if ($plainYes && count($state['offered']) === 1) {
                 $decision = [...$decision, 'promo_number' => 1];
             } elseif ($state['note'] !== SmsAiFlow::ASKED_PICK) {
                 $numbers = collect($state['offered'])->pluck('number');
