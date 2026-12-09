@@ -55,12 +55,35 @@ return [
     // keeps the follow-ups on day 3, 7 and 14.
     'follow_up_days' => ['no' => 7, 'later' => 7],
 
+    // Delivery days in the order confirmation, by the province of their address (Pancake's province name). A province
+    // in neither list is NCR / Luzon; no province at all uses 'unknown'.
+    'delivery_days' => [
+        'ncr_luzon' => [2, 3],
+        'visayas' => [3, 5],
+        'mindanao' => [7, 10],
+        'unknown' => [3, 5],
+    ],
+    'provinces' => [
+        'visayas' => ['aklan', 'antique', 'capiz', 'guimaras', 'iloilo', 'negros occidental', 'negros oriental', 'bohol', 'cebu', 'siquijor',
+            'biliran', 'eastern samar', 'leyte', 'northern samar', 'samar', 'western samar', 'southern leyte'],
+        'mindanao' => ['zamboanga del norte', 'zamboanga del sur', 'zamboanga sibugay', 'bukidnon', 'camiguin', 'lanao del norte', 'lanao del sur',
+            'misamis occidental', 'misamis oriental', 'davao de oro', 'compostela valley', 'davao del norte', 'davao del sur', 'davao occidental',
+            'davao oriental', 'cotabato', 'north cotabato', 'sarangani', 'south cotabato', 'sultan kudarat', 'agusan del norte', 'agusan del sur',
+            'dinagat islands', 'surigao del norte', 'surigao del sur', 'basilan', 'maguindanao', 'maguindanao del norte', 'maguindanao del sur',
+            'sulu', 'tawi tawi'],
+    ],
+
     // Every text the AI sends besides the promo message (SmsAiOrderFlow). {first_name} and {cra_name} as in templates;
     // {last_order}, {lines}, {total}, {name}, {address} and {date} where shown. Prices go out as P899 (GSM, 160 per SMS).
     'texts' => [
         'same_as_last' => 'Salamat po {first_name}! Same po ba sa last order ninyo: {last_order}? Reply YES po kung same, o i-text kung ano at ilan ang gusto ninyo. - {cra_name}',
-        'confirmation' => "Order confirmation po:\nName: {name}\nAddress: {address}\n{lines}\nTotal: {total} + shipping fee\nReply YES po kung tama, o i-text ang babaguhin. - {cra_name}",
-        'confirmed' => 'Salamat po {first_name}! May tatawag po sa inyo na personal order assistant para i-process ang order ninyo at i-confirm ang shipping fee. - {cra_name}',
+        // Orders are always free shipping. {total} is total_promo when every item is a promo, else total_no_promo;
+        // {delivery_days} comes from their province (delivery_days below).
+        'confirmation' => "FINAL ORDER REQUEST\n\nName: {name}\nAddress: {address}\nLandmark: {landmark}\nContact Number: {contact}\nOrder: {order}\nTotal Bill: {total}\n\nDelivery Days: {delivery_days}\n\nReply YES po kung tama, o i-text ang babaguhin. - {cra_name}",
+        'total_promo' => 'Php {amount} (FREE SHIPPING)',
+        'total_no_promo' => 'CRA will call you to confirm total bill.',
+        'delivery_days' => 'MINIMUM OF {min} - MAXIMUM OF {max} DAYS',
+        'confirmed' => 'Salamat po {first_name}! May tatawag po sa inyo na personal order assistant para i-process ang order ninyo. - {cra_name}',
         'hand_over' => 'Sige po {first_name}, may tatawag po sa inyo na personal order assistant para masagot ito at ma-process ang order ninyo. Salamat po!',
         // A hand-over with no order going (a question, a complaint, a reply it can't read).
         'hand_over_other' => 'Sige po {first_name}, may tatawag po sa inyo na personal order assistant para masagot ito. Salamat po!',
