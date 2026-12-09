@@ -10,13 +10,14 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * Where the AI follow-up agent is with a customer while it takes an order or asks why they won't order
  * (SmsAiOrderFlow). $offered: the promos sent, numbered as in the text; $items: the order being confirmed; $form: the
  * order form from their last Pancake order (address, items, shipping); changes: how many changes to the confirmation it
- * took (read it with getAttribute: Eloquent has its own $changes). A flow untouched for EXPIRES_DAYS is over.
+ * took (read it with getAttribute: Eloquent has its own $changes); follow_ups: texts sent while they went quiet mid-order
+ * (SmsAiAgent::followUpQuietOrders, reset by their next reply). A flow untouched for EXPIRES_DAYS is over.
  *
  * @property list<array{number: int, promo_id: int, name: string, price: int, quantity: int}>|null $offered
  * @property list<array{product_id: ?int, name: string, quantity: int, total: int, promo: ?string}>|null $items
  * @property array<string, mixed>|null $form
  */
-#[Fillable(['phone_key', 'user_id', 'restock_reminder_id', 'product_id', 'stage', 'offered', 'items', 'form', 'changes', 'order_draft_id', 'sms_decline_reason_id', 'note'])]
+#[Fillable(['phone_key', 'user_id', 'restock_reminder_id', 'product_id', 'stage', 'offered', 'items', 'form', 'changes', 'order_draft_id', 'sms_decline_reason_id', 'note', 'follow_ups', 'followed_up_at'])]
 class SmsAiFlow extends Model
 {
     /** Promos sent; waiting for their pick. */
@@ -57,6 +58,9 @@ class SmsAiFlow extends Model
 
     public const EXPIRES_DAYS = 3;
 
+    /** Follow-up texts to a customer quiet mid-order before the CRA takes them. */
+    public const QUIET_FOLLOW_UPS = 2;
+
     protected function casts(): array
     {
         return [
@@ -64,6 +68,8 @@ class SmsAiFlow extends Model
             'items' => 'array',
             'form' => 'array',
             'changes' => 'integer',
+            'follow_ups' => 'integer',
+            'followed_up_at' => 'datetime',
         ];
     }
 
@@ -78,6 +84,12 @@ class SmsAiFlow extends Model
     public function cra(): BelongsTo
     {
         return $this->belongsTo(User::class, 'user_id');
+    }
+
+    /** The text the customer first answered (their number and name). */
+    public function reminder(): BelongsTo
+    {
+        return $this->belongsTo(RestockReminder::class, 'restock_reminder_id');
     }
 
     public function product(): BelongsTo

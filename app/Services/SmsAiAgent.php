@@ -91,7 +91,8 @@ class SmsAiAgent
 
     /**
      * The 9 PM check: customers who said yes to the AI but haven't answered its order step (promos, same as last order?,
-     * the confirmation) since before today go to Ready to order for the CRA's call, as a hand-over. A yes gets no
+     * the confirmation) since before today, nor its two follow-ups (followUpQuietOrders; or quiet over two days when those
+     * couldn't go out), go to Ready to order for the CRA's call, as a hand-over. A yes gets no
      * automatic follow-ups, so they'd otherwise be on no list. Those who ordered since or opted out are closed instead.
      *
      * @return int customers handed over
@@ -102,7 +103,10 @@ class SmsAiAgent
         $before = CarbonImmutable::now($tz)->startOfDay()->utc();
         $handed = 0;
 
-        SmsAiFlow::whereIn('stage', SmsAiFlow::ORDERING)->where('updated_at', '<', $before)->orderBy('id')->get()
+        SmsAiFlow::whereIn('stage', SmsAiFlow::ORDERING)->where('updated_at', '<', $before)
+            ->where(fn ($query) => $query->where(fn ($q) => $q->where('follow_ups', '>=', SmsAiFlow::QUIET_FOLLOW_UPS)->where('followed_up_at', '<=', now()->subHours(2)))
+                ->orWhere('updated_at', '<', $before->subDays(2)))
+            ->orderBy('id')->get()
             ->each(function (SmsAiFlow $flow) use ($tz, &$handed) {
                 $since = CarbonImmutable::parse($flow->created_at)->timezone($tz)->toDateString();
                 if (DoNotText::has($flow->phone_key) || PancakeOrder::counted()->where('phone_key', $flow->phone_key)->where('ordered_on', '>=', $since)->exists()) {
@@ -129,8 +133,9 @@ class SmsAiAgent
      */
     public function answer(SmsReply $reply): bool
     {
-        // Each reply is read once, however often it's handed in.
-        if ($reply->fresh()?->ai_read_at) {
+        // Each reply is read once, however often it's handed in: claimed in one query, so the upload's own run and the
+        // every-minute run (answerWaitingReplies) can't both answer it and send the same text twice.
+        if (SmsReply::whereKey($reply->id)->whereNull('ai_read_at')->update(['ai_read_at' => now()]) === 0) {
             return true;
         }
 
@@ -249,7 +254,8 @@ class SmsAiAgent
         if ($state['stage'] !== null) {
             $flowRow ??= new SmsAiFlow(['phone_key' => $reply->phone_key, 'user_id' => $text->user_id, 'restock_reminder_id' => $text->id, 'product_id' => $text->product_id]);
             $flowRow->fill(['stage' => $state['stage'], 'offered' => $state['offered'], 'items' => $state['items'], 'form' => $state['form'], 'changes' => $state['changes'],
-                'sms_decline_reason_id' => $state['reason_id'], 'note' => $state['note'], 'order_draft_id' => $draft?->id ?? $flowRow->order_draft_id])->save();
+                'sms_decline_reason_id' => $state['reason_id'], 'note' => $state['note'], 'order_draft_id' => $draft?->id ?? $flowRow->order_draft_id,
+                'follow_ups' => 0, 'followed_up_at' => null])->save();
         }
 
         // Confirmed or handed over: the CRA owns the chat from here (Hand back to AI undoes it).
@@ -303,6 +309,65 @@ class SmsAiAgent
     {
         SmsAiFlow::create(['phone_key' => $text->phone_key, 'user_id' => $text->user_id, 'restock_reminder_id' => $text->id,
             'product_id' => $text->product_id, 'stage' => SmsAiFlow::OFFERED, 'offered' => $offered]);
+    }
+
+    /**
+     * Customers of these CRAs quiet mid-order (promos, "same as last?", the order confirmation): follow-up 1
+     * quiet_follow_up_minutes after the AI's last text, follow-up 2 the next day from nudge_from, by where they stopped
+     * (sms_ai.texts.quiet_follow_ups), never the order confirmation again. Not those who replied since, ordered, opted
+     * out, or whose chat the CRA took. Up to $most a run.
+     *
+     * @param  list<int>  $craIds
+     * @return int follow-ups sent
+     */
+    public function followUpQuietOrders(array $craIds, int $most): int
+    {
+        if ($craIds === []) {
+            return 0;
+        }
+
+        $now = SmsSettings::now();
+        $tz = config('segmentation.timezone');
+        $flows = SmsAiFlow::with(['cra', 'reminder'])->whereIn('user_id', $craIds)->whereIn('stage', SmsAiFlow::ORDERING)
+            ->where('follow_ups', '<', SmsAiFlow::QUIET_FOLLOW_UPS)
+            ->where('updated_at', '<=', now()->subMinutes((int) config('sms_ai.quiet_follow_up_minutes')))
+            ->where('updated_at', '>=', now()->subDays(SmsAiFlow::EXPIRES_DAYS))
+            ->orderBy('updated_at')->limit($most * 10)->get();
+        $sent = 0;
+
+        foreach ($flows as $flow) {
+            if ($sent >= $most) {
+                break;
+            }
+
+            // Follow-up 2 waits for the next day's morning.
+            if ($flow->follow_ups > 0 && ($flow->followed_up_at->timezone($tz)->toDateString() >= $now->toDateString()
+                || $now->format('H:i') < (string) config('sms_ai.nudge_from'))) {
+                continue;
+            }
+
+            $since = CarbonImmutable::parse($flow->updated_at);
+            $quiet = $flow->cra && $flow->reminder
+                && ! DoNotText::has($flow->phone_key) && ! SmsAiTakeover::has($flow->phone_key) && ! self::chatTouchedByCra($flow->phone_key)
+                && ! SmsReply::where('phone_key', $flow->phone_key)->where('received_at', '>', $since)->exists()
+                && ! PancakeOrder::counted()->where('phone_key', $flow->phone_key)
+                    ->where('ordered_on', '>=', CarbonImmutable::parse($flow->created_at)->timezone($tz)->toDateString())->exists();
+            $body = config('sms_ai.texts.quiet_follow_ups.'.$flow->stage.'.'.$flow->follow_ups);
+            if (! $quiet || ! is_string($body)) {
+                continue;
+            }
+
+            $body = trim(strtr($body, ['{first_name}' => $flow->reminder->firstName() ?: 'po', '{cra_name}' => $flow->cra->smsName()]));
+            if ($this->sender->send($flow->cra, $flow->reminder->phone_number, $body) === SmsSender::SENT) {
+                SmsMessage::create(['restock_reminder_id' => $flow->restock_reminder_id, 'phone_user_id' => $flow->cra->id, 'sent_by' => null,
+                    'phone_number' => $flow->reminder->phone_number, 'body' => $body, 'sent_at' => now(), 'is_ai' => true]);
+                // Not touching updated_at: it stays the time of their last answer.
+                SmsAiFlow::whereKey($flow->id)->toBase()->update(['follow_ups' => $flow->follow_ups + 1, 'followed_up_at' => now()]);
+                $sent++;
+            }
+        }
+
+        return $sent;
     }
 
     /**

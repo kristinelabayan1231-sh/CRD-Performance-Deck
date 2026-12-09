@@ -37,6 +37,10 @@ return [
     // A customer who said YES and has no order by the next day gets one nudge text (from this hour, Manila).
     'nudge_from' => '09:00',
 
+    // A customer quiet mid-order (promos, "same as last?", the order confirmation) gets follow-up 1 this many minutes after
+    // the AI's last text, follow-up 2 the next day from nudge_from; quiet after both, the 9 PM check gives them to the CRA.
+    'quiet_follow_up_minutes' => 120,
+
     // Defaults of the website switches (Settings → SMS Reminders).
     'trackers' => ['exclusive' => true, 'segmentation' => false],
     'monthly_limit_usd' => 4,
@@ -72,6 +76,12 @@ return [
         'which_promo' => 'Salamat po! Alin po ang gusto ninyo: {choices}? Reply {numbers} lang po.',
         // A YES with no order by the next day.
         'yes_nudge' => 'Hi {first_name}, tuloy pa po ba ang order ninyo? Reply YES at may tatawag po na personal order assistant para i-process ito. Salamat po!',
+        // Quiet mid-order: follow-up 1 and 2, by where they stopped (never the order confirmation again).
+        'quiet_follow_ups' => [
+            'offered' => ['Hello po, alin po sa promo ang kukunin nyo? o ilang bottle po ang gusto nila kunin?', 'Hello po, follow up ko lang po kung ilang bottle ang order nila?'],
+            'asked_same' => ['Hello po, same po ba sa last order ang kukunin nyo? o ilang bottle po ang gusto nila kunin?', 'Hello po, follow up ko lang po kung ilang bottle ang order nila?'],
+            'confirming' => ['Hi {first_name}! confirm na po ba ito?', 'Hello po, pa reply nalang po ng Yes or Ok to confirm na tama ang details at mai process ko na po ito.'],
+        ],
         'wrong_number' => 'Pasensya na po sa abala, hindi na po namin ite-text ang number na ito.',
     ],
 ];
