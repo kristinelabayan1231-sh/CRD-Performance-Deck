@@ -207,6 +207,9 @@ class ReadyToOrderTest extends TestCase
             ->assertRedirect(route('sms-reminders.conversations.index', ['phone' => $key]))
             ->assertSessionHas('status', fn (string $status) => str_contains($status, 'already has a Pancake order'));
         $this->actingAs($this->regina)->get(route('sms-reminders.ready.index'))->assertViewHas('threads', fn ($threads) => $threads->isEmpty());
+        // The chat shows the Pancake order and no Mark ready to order button.
+        $this->get(route('sms-reminders.conversations.index', ['phone' => $key]))->assertOk()
+            ->assertSee('Ordered in Pancake · ₱895 · by CRD REJ')->assertDontSee('Mark ready to order');
     }
 
     public function test_ready_to_order_lists_who_said_yes_and_has_not_ordered_since(): void

@@ -409,6 +409,16 @@ class SmsConversations
             }
         });
 
+        // Their Pancake orders since our first text, so the CRA sees one was made (e.g. straight in Pancake).
+        $firstSent = $texts->whereNotNull('sent_at')->min('sent_at');
+        $orders = $firstSent ? PancakeOrder::counted()->where('phone_key', $phoneKey)->where('ordered_at', '>=', $firstSent)->orderBy('ordered_at')
+            ->get(['ordered_at', 'ordered_on', 'items', 'total_price', 'seller_name']) : collect();
+        foreach ($orders as $order) {
+            $what = collect($order->items ?? [])->map(fn (array $item) => ($item['qty'] ?? 1).'x '.($item['name'] ?? ''))->join(', ');
+            $items->push(['type' => 'event', 'body' => 'Ordered in Pancake'.($what !== '' ? ' · '.$what : '').' · ₱'.number_format((float) $order->total_price)
+                .($order->seller_name ? ' · by '.$order->seller_name : ''), 'at' => CarbonImmutable::parse($order->ordered_at), 'meta' => '']);
+        }
+
         $items = $items->sortBy(fn (array $item) => $item['at']->getTimestamp())->values();
         // The latest day only, unless asked: earlier days are a click away.
         $from = $items->isEmpty() ? null : $items->last()['at']->timezone($tz)->startOfDay();
@@ -421,7 +431,9 @@ class SmsConversations
             'latest' => $texts->sortByDesc(fn (RestockReminder $text) => [$text->remind_on->toDateString(), $text->id])->first(),
             'items' => $shown->all(),
             'earlier' => $items->count() - $shown->count(),
-            'can_mark_ready' => $lastReply !== null && ! ($lastReply->kind === SmsReply::YES && $lastReply->handled_at === null),
+            // Not once they have an order since that reply's day: Ready to order would leave them out anyway.
+            'can_mark_ready' => $lastReply !== null && ! ($lastReply->kind === SmsReply::YES && $lastReply->handled_at === null)
+                && ! $orders->contains(fn (PancakeOrder $order) => $order->ordered_on->toDateString() >= $lastReply->received_at->timezone($tz)->toDateString()),
             'steps' => $this->steps($texts, $replies),
             'next' => $texts->first(fn (RestockReminder $text) => $text->isFollowUp() && in_array($text->status, [RestockReminder::PENDING, RestockReminder::QUEUED], true)),
         ];

@@ -10,6 +10,7 @@ never needs to re-read the whole PDF. Newest first.
 - 2026-12-09 · SMS Conversations · Texting a customer from the site no longer takes a YES off Ready to order; after sending, the list goes back to page 1 · shots: sms-conversations, ready-to-order
 - 2026-12-09 · SMS Conversations · A customer on Ready to order stays in "Said yes" even after an "ok/thanks" reply; an order made after a reply takes them out of Needs an answer · shots: sms-conversations
 - 2026-12-09 · SMS AI Agent · After the promos, a reply the AI can't read (e.g. "Yes po" with no number) gets "Alin po ang gusto ninyo? Reply 1 o 2" once before going to the CRA · shots: none
+- 2026-12-09 · SMS Conversations · Chat shows "Ordered in Pancake" (items, amount, seller) for orders since the first text; Mark ready to order is hidden once they ordered since their reply · shots: sms-conversations
 
 - 2026-12-09 · User Access + SMS Reminders · New "AI Agent" permissions in the role editor (AI agent settings + CRA shifts; Simulation). CRA Team Leads get full SMS Reminders and AI agent access; Settings → SMS Reminders shows the AI agent and CRA shifts only to roles with the AI permission · shots: none
 - 2026-12-08 · SMS Reminders · The AI agent sends texts and answers replies every day 6 AM–10 PM, whatever the CRA's shift; replies after 10 PM are answered first at 6 AM. The shift now only sets when Ready to order calls are due · shots: none
