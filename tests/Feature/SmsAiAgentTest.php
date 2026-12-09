@@ -312,7 +312,18 @@ class SmsAiAgentTest extends TestCase
         $this->assertSame(['9170000002'], RestockReminder::where('kind', RestockReminder::FOLLOW_UP)->pluck('phone_key')->all());
         $this->assertSame(SmsAiFlow::OFFERED, $this->flow()->stage);
 
-        // A day on with no pick: to Ready to order for her call, and the AI stops answering them.
+        // Quiet: follow-up 1 two hours after the promos, follow-up 2 the next morning from 9 AM; never the promos again.
+        $this->travelTo(CarbonImmutable::parse('2026-11-20 12:30', 'Asia/Manila'));
+        $this->artisan('reminders:send');
+        $this->travelTo(CarbonImmutable::parse('2026-11-21 08:30', 'Asia/Manila'));
+        $this->artisan('reminders:send');
+        $this->travelTo(CarbonImmutable::parse('2026-11-21 09:30', 'Asia/Manila'));
+        $this->artisan('reminders:send');
+        $this->artisan('reminders:send');
+        $this->assertSame(['Hello po, alin po sa promo ang kukunin nyo? o ilang bottle po ang gusto nila kunin?', 'Hello po, follow up ko lang po kung ilang bottle ang order nila?'],
+            array_slice($this->textsSent(), 1));
+
+        // Quiet after both: to Ready to order for her call, and the AI stops answering them.
         $this->travelTo(CarbonImmutable::parse('2026-11-21 21:00', 'Asia/Manila'));
         $this->artisan('reminders:follow-up');
         $this->assertSame([SmsAiFlow::HANDED_OVER, SmsAiAgent::WENT_QUIET], [$this->flow()->stage, $this->flow()->note]);
@@ -327,6 +338,53 @@ class SmsAiAgentTest extends TestCase
         $this->travelTo(CarbonImmutable::parse('2026-11-22 10:00', 'Asia/Manila'));
         $this->reply('09170000001', 'Kailan po dadating?');
         $this->assertStringContainsString('They already said yes to reordering', end($this->brain->contexts));
+    }
+
+    public function test_a_quiet_customer_after_the_order_confirmation_gets_two_follow_ups_and_their_yes_still_confirms(): void
+    {
+        $this->text('09170000001');
+        $this->promos();
+        $this->lastOrder();
+        $this->brain->says('ready_to_order', [], 'picked', ['promo_number' => 1], 'confirmed', []);
+        $this->reply('09170000001', 'order po');
+        $this->reply('09170000001', '1 po');
+
+        // Not before two hours: nothing.
+        $this->travelTo(CarbonImmutable::parse('2026-11-20 11:30', 'Asia/Manila'));
+        $this->artisan('reminders:send');
+        $this->assertCount(2, $this->textsSent());
+
+        $this->travelTo(CarbonImmutable::parse('2026-11-20 12:30', 'Asia/Manila'));
+        $this->artisan('reminders:send');
+        $this->artisan('reminders:send');
+        $this->travelTo(CarbonImmutable::parse('2026-11-21 09:30', 'Asia/Manila'));
+        $this->artisan('reminders:send');
+        $this->assertSame(['Hi Maria! confirm na po ba ito?', 'Hello po, pa reply nalang po ng Yes or Ok to confirm na tama ang details at mai process ko na po ito.'],
+            array_slice($this->textsSent(), 2));
+        $this->assertSame(1, collect($this->textsSent())->filter(fn (string $body) => str_starts_with($body, 'Order confirmation po:'))->count());
+
+        $this->reply('09170000001', 'Ok po');
+        $this->assertSame(SmsAiFlow::CONFIRMED, $this->flow()->stage);
+        $this->assertSame(1, OrderDraft::count());
+    }
+
+    public function test_a_customer_who_answers_after_follow_up_1_starts_the_follow_ups_over(): void
+    {
+        $this->text('09170000001');
+        $this->promos();
+        $this->lastOrder();
+        $this->brain->says('ready_to_order', [], 'picked', ['promo_number' => 1]);
+        $this->reply('09170000001', 'order po');
+
+        $this->travelTo(CarbonImmutable::parse('2026-11-20 12:30', 'Asia/Manila'));
+        $this->artisan('reminders:send');
+        $this->reply('09170000001', '1 po');
+        $this->assertSame([SmsAiFlow::CONFIRMING, 0], [$this->flow()->stage, $this->flow()->follow_ups]);
+
+        // Next morning: follow-up 1 of the confirmation, not follow-up 2 of the promos.
+        $this->travelTo(CarbonImmutable::parse('2026-11-21 09:30', 'Asia/Manila'));
+        $this->artisan('reminders:send');
+        $this->assertSame('Hi Maria! confirm na po ba ito?', last($this->textsSent()));
     }
 
     public function test_with_no_promo_in_effect_the_ai_asks_if_it_is_the_same_as_the_last_order(): void

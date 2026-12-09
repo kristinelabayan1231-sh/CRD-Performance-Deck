@@ -7,6 +7,7 @@ never needs to re-read the whole PDF. Newest first.
 
 <!-- Add one line per user-facing change: `- YYYY-MM-DD · <Module> · <what changed> · shots: <screenshot names>` -->
 - 2026-12-09 · SMS Conversations · Replies list sorted by latest activity (newest first, incl. texts the CRA typed), no group headers; a colored dot shows each customer's group · shots: sms-conversations
+- 2026-12-09 · SMS AI agent · A customer who goes quiet after the promos or the order confirmation gets 2 AI follow-ups (2 hours later, then next morning) instead of the confirmation again; quiet after both → Ready to order at 9 PM. The confirmation no longer goes out twice · shots: none
 - 2026-12-09 · SMS Conversations · Texting a customer from the site no longer takes a YES off Ready to order; after sending, the list goes back to page 1 · shots: sms-conversations, ready-to-order
 
 - 2026-12-09 · User Access + SMS Reminders · New "AI Agent" permissions in the role editor (AI agent settings + CRA shifts; Simulation). CRA Team Leads get full SMS Reminders and AI agent access; Settings → SMS Reminders shows the AI agent and CRA shifts only to roles with the AI permission · shots: none

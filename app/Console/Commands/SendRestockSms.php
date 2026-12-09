@@ -45,9 +45,10 @@ class SendRestockSms extends Command
             ->filter(fn (User $cra) => SmsAiSettings::worksFor($cra) && SmsAiSettings::sendingWindow($cra, $now) !== null)->pluck('id');
         $autoCras = $autoCras->diff($aiCras)->values();
 
-        // Replies that came in overnight are answered first once its hours start (a few a minute); then a YES with no
-        // order by the next day gets its one nudge.
+        // Replies that came in overnight are answered first once its hours start (a few a minute); customers quiet
+        // mid-order get their follow-ups; then a YES with no order by the next day gets its one nudge.
         $this->answerWaitingReplies($agent, $aiCras->all());
+        $agent->followUpQuietOrders($aiCras->all(), self::WAITING_PER_RUN);
         if ($now->format('H:i') >= (string) config('sms_ai.nudge_from')) {
             $agent->nudgeQuietYeses($aiCras->all(), self::WAITING_PER_RUN);
         }
