@@ -81,7 +81,7 @@ return [
         // {delivery_days} comes from their province (delivery_days below).
         'confirmation' => "FINAL ORDER REQUEST\n\nName: {name}\nAddress: {address}\nLandmark: {landmark}\nContact Number: {contact}\nOrder: {order}\nTotal Bill: {total}\n\nDelivery Days: {delivery_days}\n\nReply YES po kung tama, o i-text ang babaguhin. - {cra_name}",
         'total_promo' => 'Php {amount} (FREE SHIPPING)',
-        'total_no_promo' => 'CRA will call you to confirm total bill.',
+        'total_no_promo' => 'Personal order assistant will call you to confirm total bill.',
         'delivery_days' => 'MINIMUM OF {min} - MAXIMUM OF {max} DAYS',
         'confirmed' => 'Salamat po {first_name}! May tatawag po sa inyo na personal order assistant para i-process ang order ninyo. - {cra_name}',
         'hand_over' => 'Sige po {first_name}, may tatawag po sa inyo na personal order assistant para masagot ito at ma-process ang order ninyo. Salamat po!',

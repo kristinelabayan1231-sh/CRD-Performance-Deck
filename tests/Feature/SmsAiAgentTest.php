@@ -413,7 +413,7 @@ class SmsAiAgentTest extends TestCase
         $this->reply('09170000001', 'yes po same');
 
         $this->assertStringContainsString('Same po ba sa last order ninyo: 2 CanPro Guyabano?', $this->textsSent()[0]);
-        $this->assertStringContainsString("Order: 2x CanPro Guyabano\nTotal Bill: CRA will call you to confirm total bill.", $this->textsSent()[1]);
+        $this->assertStringContainsString("Order: 2x CanPro Guyabano\nTotal Bill: Personal order assistant will call you to confirm total bill.", $this->textsSent()[1]);
         $this->assertSame(SmsAiFlow::CONFIRMING, $this->flow()->stage);
     }
 
@@ -427,7 +427,7 @@ class SmsAiAgentTest extends TestCase
         $this->reply('09170000001', 'order po');
         $this->reply('09170000001', 'pde po 1 bottle lang');
 
-        $this->assertStringContainsString("Order: 1x CanPro Guyabano\nTotal Bill: CRA will call you to confirm total bill.", $this->textsSent()[1]);
+        $this->assertStringContainsString("Order: 1x CanPro Guyabano\nTotal Bill: Personal order assistant will call you to confirm total bill.", $this->textsSent()[1]);
     }
 
     public function test_one_change_is_taken_and_the_next_goes_to_the_cra(): void
