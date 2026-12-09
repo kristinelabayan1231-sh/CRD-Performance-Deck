@@ -10,6 +10,7 @@ use App\Services\LeadGenerator;
 use App\Services\RestockReminders;
 use App\Services\SmsAiAgent;
 use App\Services\SmsAiOrderFlow;
+use App\Support\SmsAiFlowSettings;
 use App\Support\SmsSettings;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -96,6 +97,10 @@ class SmsAiSimulationController extends Controller
         $now = SmsSettings::now()->format('M j, g:i A');
         $simulation['lines'][] = ['from' => 'Customer', 'body' => $data['body'], 'at' => $now, 'meta' => null];
         $cra = LeadGenerator::cras()->firstWhere('id', $simulation['cra_id']);
+        // Supervisors test the AI conversation flow's draft here before publishing it.
+        if ($request->user()->can('sms_ai.manage') && SmsAiFlowSettings::hasDraft()) {
+            SmsAiFlowSettings::useDraft();
+        }
 
         try {
             $result = $agent->simulate([

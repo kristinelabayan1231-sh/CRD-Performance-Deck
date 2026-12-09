@@ -67,6 +67,7 @@ use App\Http\Controllers\SegmentationOptionController;
 use App\Http\Controllers\SegmentationProductivityController;
 use App\Http\Controllers\SegmentationSummaryController;
 use App\Http\Controllers\SmsAiController;
+use App\Http\Controllers\SmsAiFlowController;
 use App\Http\Controllers\SmsAiSimulationController;
 use App\Http\Controllers\SmsConversationController;
 use App\Http\Controllers\SmsFollowUpController;
@@ -465,6 +466,14 @@ Route::middleware(['auth', EnsureUserIsActive::class])->group(function () {
             Route::put('/schedules/{user}', [SmsReminderSettingController::class, 'schedule'])->name('schedule');
             Route::put('/ai', [SmsAiController::class, 'settings'])->middleware('can:sms_ai.manage')->name('ai');
             Route::put('/shifts', [SmsAiController::class, 'shifts'])->middleware('can:sms_ai.manage')->name('shifts');
+            // AI conversation flow: texts, order format, delivery days, follow-ups and routes, saved to a draft then published.
+            Route::prefix('ai-flow')->name('ai-flow.')->middleware('can:sms_ai.manage')->group(function () {
+                Route::get('/', [SmsAiFlowController::class, 'index'])->name('index');
+                Route::put('/', [SmsAiFlowController::class, 'update'])->name('update');
+                Route::post('/publish', [SmsAiFlowController::class, 'publish'])->name('publish');
+                Route::delete('/draft', [SmsAiFlowController::class, 'discard'])->name('discard');
+                Route::post('/versions/{version}/restore', [SmsAiFlowController::class, 'restore'])->name('restore');
+            });
         });
 
         Route::prefix('product-qty')->name('product-qty.')->middleware('can:product_qty.manage')->group(function () {

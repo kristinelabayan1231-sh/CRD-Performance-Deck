@@ -55,8 +55,26 @@ return [
     // keeps the follow-ups on day 3, 7 and 14.
     'follow_up_days' => ['no' => 7, 'later' => 7],
 
+    // The order confirmation (FINAL ORDER REQUEST): its title, lines in order (each from their last Pancake order or
+    // their pick), the Delivery Days line and the last line. Supervisors change it in AI conversation flow → Order format.
+    'confirmation' => [
+        'title' => 'FINAL ORDER REQUEST',
+        'lines' => [
+            ['key' => 'name', 'label' => 'Name', 'on' => true],
+            ['key' => 'address', 'label' => 'Address', 'on' => true],
+            ['key' => 'landmark', 'label' => 'Landmark', 'on' => true],
+            ['key' => 'contact', 'label' => 'Contact Number', 'on' => true],
+            ['key' => 'order', 'label' => 'Order', 'on' => true],
+            ['key' => 'total', 'label' => 'Total Bill', 'on' => true],
+        ],
+        'delivery_label' => 'Delivery Days',
+        'delivery_on' => true,
+        'closing' => 'Reply YES po kung tama, o i-text ang babaguhin. - {cra_name}',
+    ],
+
     // Delivery days in the order confirmation, by the province of their address (Pancake's province name). A province
-    // in neither list is NCR / Luzon; no province at all uses 'unknown'.
+    // in no list is NCR / Luzon; no province at all uses 'unknown'. Supervisors change them in AI conversation flow.
+    'area_labels' => ['ncr_luzon' => 'NCR / Luzon', 'visayas' => 'Visayas', 'mindanao' => 'Mindanao'],
     'delivery_days' => [
         'ncr_luzon' => [2, 3],
         'visayas' => [3, 5],
@@ -77,9 +95,8 @@ return [
     // {last_order}, {lines}, {total}, {name}, {address} and {date} where shown. Prices go out as P899 (GSM, 160 per SMS).
     'texts' => [
         'same_as_last' => 'Salamat po {first_name}! Same po ba sa last order ninyo: {last_order}? Reply YES po kung same, o i-text kung ano at ilan ang gusto ninyo. - {cra_name}',
-        // Orders are always free shipping. {total} is total_promo when every item is a promo, else total_no_promo;
-        // {delivery_days} comes from their province (delivery_days below).
-        'confirmation' => "FINAL ORDER REQUEST\n\nName: {name}\nAddress: {address}\nLandmark: {landmark}\nContact Number: {contact}\nOrder: {order}\nTotal Bill: {total}\n\nDelivery Days: {delivery_days}\n\nReply YES po kung tama, o i-text ang babaguhin. - {cra_name}",
+        // The order confirmation's Total Bill (orders are always free shipping): total_promo when every item is a promo,
+        // else total_no_promo; its Delivery Days line from their province (delivery_days below).
         'total_promo' => 'Php {amount} (FREE SHIPPING)',
         'total_no_promo' => 'Personal order assistant will call you to confirm total bill.',
         'delivery_days' => 'MINIMUM OF {min} - MAXIMUM OF {max} DAYS',

@@ -58,9 +58,6 @@ class SmsAiFlow extends Model
 
     public const EXPIRES_DAYS = 3;
 
-    /** Follow-up texts to a customer quiet mid-order before the CRA takes them. */
-    public const QUIET_FOLLOW_UPS = 2;
-
     protected function casts(): array
     {
         return [

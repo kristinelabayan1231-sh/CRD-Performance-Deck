@@ -3,6 +3,7 @@
 namespace Tests;
 
 use App\Models\User;
+use App\Support\SmsAiFlowSettings;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
 use Illuminate\Process\PendingProcess;
 use Illuminate\Support\Facades\Artisan;
@@ -20,6 +21,9 @@ abstract class TestCase extends BaseTestCase
 
         // A rolled-back test leaves no stints behind, but the short cache of them would.
         User::refreshExclusiveStints();
+
+        // The AI conversation flow is read once a minute per process; each test starts from its own database.
+        SmsAiFlowSettings::flush();
 
         // Never let a test reach the real retention API (or anything else).
         Http::preventStrayRequests();
