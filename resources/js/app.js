@@ -1,4 +1,5 @@
 import { initAccountLists } from './account-list';
+import { initAiFlow } from './ai-flow';
 import { initCraOrders } from './cra-orders';
 import { initCustomers } from './customers';
 import { initCvrTracker } from './cvr-tracker';
@@ -44,6 +45,7 @@ document.addEventListener('DOMContentLoaded', () => {
     initDailyIsShot();
     initReportSummaryShot();
     initReportSummaryQuickView();
+    initAiFlow();
     initResultsFlip();
     initLive();
     initCustomers();

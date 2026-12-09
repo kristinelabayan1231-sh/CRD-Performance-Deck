@@ -10,6 +10,7 @@ use App\Services\RestockReminders;
 use App\Services\SmsAiAgent;
 use App\Services\SmsSender;
 use App\Services\TextedLeads;
+use App\Support\SmsAiFlowSettings;
 use App\Support\SmsAiSettings;
 use App\Support\SmsSettings;
 use App\Support\WorkingDate;
@@ -49,7 +50,8 @@ class SendRestockSms extends Command
         // mid-order get their follow-ups; then a YES with no order by the next day gets its one nudge.
         $this->answerWaitingReplies($agent, $aiCras->all());
         $agent->followUpQuietOrders($aiCras->all(), self::WAITING_PER_RUN);
-        if ($now->format('H:i') >= (string) config('sms_ai.nudge_from')) {
+        $nudge = SmsAiFlowSettings::nudge();
+        if ($nudge['on'] && $now->format('H:i') >= $nudge['at']) {
             $agent->nudgeQuietYeses($aiCras->all(), self::WAITING_PER_RUN);
         }
 

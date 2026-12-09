@@ -13,7 +13,10 @@
     <form method="POST" action="{{ route('settings.sms-reminders.ai') }}" class="mb-4 space-y-4 rounded-xl bg-white p-4 shadow-sm">
         @csrf @method('PUT')
         <div>
-            <h2 class="text-base font-semibold">AI follow-up agent</h2>
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <h2 class="text-base font-semibold">AI follow-up agent</h2>
+                <a href="{{ route('settings.sms-reminders.ai-flow.index') }}" class="inline-flex h-9 items-center rounded-lg bg-ink px-3.5 text-sm font-semibold text-white hover:bg-black">AI conversation flow →</a>
+            </div>
             <p class="text-sm text-muted">For each CRA turned on (CRA shifts, below), the AI sends her follow-ups and answers replies every day from {{ \App\Support\SmsAiSettings::timeLabel(\App\Support\SmsAiSettings::hours()['from']) }} to {{ \App\Support\SmsAiSettings::timeLabel(\App\Support\SmsAiSettings::hours()['until']) }}, signed with her name in texts, takes orders by text and sorts each customer. Where it's on, it replaces Send automatically and the sending windows for that tracker. On now for: {{ $ai['cras']->isEmpty() ? 'no CRA yet' : $ai['cras']->join(', ') }}.</p>
             @unless ($ai['hasKey'])
                 <p class="mt-2 text-sm font-semibold">No Claude API key yet: set ANTHROPIC_API_KEY on the server. Until then the agent stays off and replies go by the rules.</p>

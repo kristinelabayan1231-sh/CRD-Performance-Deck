@@ -5,6 +5,8 @@ namespace App\Services;
 use App\Models\RestockReminder;
 use App\Models\SmsAiFlow;
 use App\Models\SmsReply;
+use App\Support\SmsAiFlowSettings;
+use App\Support\SmsSettings;
 use Carbon\CarbonImmutable;
 use Closure;
 
@@ -12,8 +14,9 @@ use Closure;
  * What the AI follow-up agent does with a customer's reply, given where it is with them (SmsAiFlow) and what Claude read
  * the reply to mean: a yes gets the CRA's promos in effect (or "same as your last order?"), their pick gets the order
  * confirmation, their YES saves the order as a draft for the CRA's call (Ready to order), one change is taken and the
- * next goes to the CRA; a no gets "why?" and the reason is saved. Every text comes from config/sms_ai.php or the CRA's
- * promo message, never from Claude, so prices and addresses are always the system's. step() saves and sends nothing:
+ * next goes to the CRA; a no gets "why?" and the reason is saved. Every text comes from the AI conversation flow
+ * (SmsAiFlowSettings: the published version, else config/sms_ai.php) or the CRA's promo message, never from Claude, so
+ * prices and addresses are always the system's. step() saves and sends nothing:
  * SmsAiAgent does that for real replies, the Simulation keeps the state in the session.
  */
 class SmsAiOrderFlow
@@ -79,7 +82,11 @@ class SmsAiOrderFlow
      */
     private function startOrder(array $state, array $ctx): array
     {
-        if ($ctx['promos'] !== []) {
+        // "Promos in effect?" with the supervisors' conditions (AI conversation flow), e.g. not for one delivery area.
+        $promosAllowed = $ctx['promos'] !== [] && SmsAiFlowSettings::promosAllowed(
+            fn () => self::provinceOf((string) ((($ctx['last_order'])() ?? [])['location'] ?? '')), $ctx['product_id'], $ctx['cra_id'] ?? null, SmsSettings::now());
+
+        if ($promosAllowed) {
             $offered = array_values(array_map(fn (array $promo, int $index) => ['number' => $index + 1, ...$promo], $ctx['promos'], array_keys($ctx['promos'])));
             $body = trim(strtr($ctx['promo_body'], [
                 '{first_name}' => $ctx['first_name'], '{product}' => $ctx['product_name'], '{cra_name}' => $ctx['cra_name'], '{promos}' => self::promoLines($offered),
@@ -88,7 +95,7 @@ class SmsAiOrderFlow
             return $this->result([...$state, 'stage' => SmsAiFlow::OFFERED, 'offered' => $offered], [$body], SmsReply::YES, true, event: 'Sent the promos in effect');
         }
 
-        return $this->askSame($state, $ctx, 'No promo in effect');
+        return $this->askSame($state, $ctx, $ctx['promos'] === [] ? 'No promo in effect' : 'Promos not for this customer (flow conditions)');
     }
 
     private function askSame(array $state, array $ctx, string $why): array
@@ -160,7 +167,7 @@ class SmsAiOrderFlow
         }
 
         if (in_array($category, ['change', 'picked', 'no_promo'], true)) {
-            if ($state['changes'] >= (int) config('sms_ai.changes')) {
+            if ($state['changes'] >= SmsAiFlowSettings::changesAllowed()) {
                 return $this->handOver($state, 'Changed the order again', $ctx);
             }
 
@@ -342,9 +349,9 @@ class SmsAiOrderFlow
             '{contact}' => trim((string) ($form['bill_phone_number'] ?? '')),
             '{order}' => collect($items)->map(fn (array $item) => $item['quantity'].'x '.$item['name'].($item['promo'] ? ' ('.$item['promo'].')' : ''))->join(', '),
             '{total}' => $allPromos
-                ? strtr((string) config('sms_ai.texts.total_promo'), ['{amount}' => number_format((int) collect($items)->sum('total'))])
-                : (string) config('sms_ai.texts.total_no_promo'),
-            '{delivery_days}' => strtr((string) config('sms_ai.texts.delivery_days'), ['{min}' => $min, '{max}' => $max]),
+                ? strtr(SmsAiFlowSettings::text('total_promo'), ['{amount}' => number_format((int) collect($items)->sum('total'))])
+                : SmsAiFlowSettings::text('total_no_promo'),
+            '{delivery_days}' => strtr(SmsAiFlowSettings::text('delivery_days'), ['{min}' => $min, '{max}' => $max]),
         ]);
 
         return $this->result($state, [$text], SmsReply::YES, true, event: $event);
@@ -468,27 +475,20 @@ class SmsAiOrderFlow
     }
 
     /**
-     * Delivery days [min, max] for an address's location ("Barangay, City, Province"), by its province
-     * (sms_ai.provinces): Visayas, Mindanao, else NCR / Luzon; no province, 'unknown'.
+     * Delivery days [min, max] for an address's location ("Barangay, City, Province"), by its province's area in the
+     * AI conversation flow (Visayas, Mindanao, any added area, else NCR / Luzon); no province, the fallback.
      *
      * @return array{0: int, 1: int}
      */
     public static function deliveryDays(string $location): array
     {
-        $province = trim((string) collect(explode(',', $location))->map(fn (string $part) => trim($part))->filter()->last());
-        $province = trim(preg_replace('/\s+/', ' ', str_replace(['-', '_'], ' ', mb_strtolower($province))));
-        $province = preg_replace('/^province of /', '', $province);
+        return SmsAiFlowSettings::deliveryDaysFor(self::provinceOf($location));
+    }
 
-        $region = $province === '' ? 'unknown' : 'ncr_luzon';
-        foreach ((array) config('sms_ai.provinces') as $name => $provinces) {
-            if (in_array($province, $provinces, true)) {
-                $region = $name;
-            }
-        }
-
-        $days = (array) config('sms_ai.delivery_days.'.$region, [3, 5]);
-
-        return [(int) $days[0], (int) $days[1]];
+    /** The province of a location ("Barangay, City, Province"), as the area lists hold it. */
+    public static function provinceOf(string $location): string
+    {
+        return SmsAiFlowSettings::normalizeProvince((string) collect(explode(',', $location))->map(fn (string $part) => trim($part))->filter()->last());
     }
 
     /**
@@ -522,7 +522,7 @@ class SmsAiOrderFlow
     {
         $named = $decision['follow_up_on'] ? CarbonImmutable::parse($decision['follow_up_on']) : null;
 
-        return ($named && $named->isAfter($ctx['today']) ? $named : $ctx['today']->addDays((int) config('sms_ai.follow_up_days.'.$kind, 7)))->toDateString();
+        return ($named && $named->isAfter($ctx['today']) ? $named : $ctx['today']->addDays(SmsAiFlowSettings::followUpDays($kind)))->toDateString();
     }
 
     private function day(string $date): string
@@ -535,7 +535,7 @@ class SmsAiOrderFlow
      */
     private function text(string $key, array $ctx, array $extra = []): string
     {
-        return trim(strtr((string) config('sms_ai.texts.'.$key), ['{first_name}' => $ctx['first_name'], '{cra_name}' => $ctx['cra_name'], ...$extra]));
+        return trim(strtr(SmsAiFlowSettings::text($key), ['{first_name}' => $ctx['first_name'], '{cra_name}' => $ctx['cra_name'], ...$extra]));
     }
 
     /**

@@ -19,6 +19,9 @@
         @if ($errors->any())
             <div role="alert" class="rounded-lg border border-coral-300 bg-coral-50 px-4 py-3 text-sm text-coral-700">{{ $errors->first() }}</div>
         @endif
+        @if (auth()->user()->can('sms_ai.manage') && \App\Support\SmsAiFlowSettings::hasDraft())
+            <div role="status" class="rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm">The AI here follows the <a href="{{ route('settings.sms-reminders.ai-flow.index') }}" class="font-semibold underline">AI conversation flow</a> draft (not published yet). CRAs’ customers still get the live flow.</div>
+        @endif
         @unless (\App\Support\SmsAiSettings::hasKey())
             <div role="status" class="rounded-lg border border-line bg-white px-4 py-3 text-sm">No Claude API key yet: set <code class="rounded bg-canvas px-1">ANTHROPIC_API_KEY</code> on the server, then the AI answers here.</div>
         @endunless

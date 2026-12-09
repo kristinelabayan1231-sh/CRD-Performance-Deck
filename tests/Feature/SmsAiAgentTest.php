@@ -10,6 +10,7 @@ use App\Models\Role;
 use App\Models\Setting;
 use App\Models\SmsAiCall;
 use App\Models\SmsAiFlow;
+use App\Models\SmsAiFlowVersion;
 use App\Models\SmsAiTakeover;
 use App\Models\SmsDeclineReason;
 use App\Models\SmsMessage;
@@ -22,6 +23,7 @@ use App\Services\RestockReminders;
 use App\Services\SmsAiAgent;
 use App\Services\SmsAiBrain;
 use App\Services\SmsAiOrderFlow;
+use App\Support\SmsAiFlowSettings;
 use App\Support\SmsAiSettings;
 use App\Support\SmsSettings;
 use Carbon\CarbonImmutable;
@@ -871,6 +873,163 @@ class SmsAiAgentTest extends TestCase
         $this->actingAs($user)->put(route('settings.sms-reminders.shifts'), ['shifts' => [$this->anna->id => ['start' => '13:00', 'end' => '22:00', 'ai' => 1]]])->assertForbidden();
         $this->actingAs($user)->put(route('settings.sms-reminders.ai'), ['exclusive' => 1, 'segmentation' => 0, 'monthly_limit_usd' => 4])->assertForbidden();
         $this->assertSame('06:00', $this->anna->fresh()->shift_start);
+    }
+
+    private function supervisor(): User
+    {
+        return User::create(['email' => 'lead@example.com', 'display_name' => 'Oliver', 'role_id' => Role::superAdmin()->id, 'is_active' => true]);
+    }
+
+    private function editFlow(User $by, array $data): void
+    {
+        $this->actingAs($by)->put(route('settings.sms-reminders.ai-flow.update'), $data)->assertSessionHasNoErrors()->assertRedirect();
+    }
+
+    public function test_flow_edits_wait_in_the_draft_and_the_ai_uses_them_once_published(): void
+    {
+        $oliver = $this->supervisor();
+        $this->text('09170000001');
+        $this->text('09170000002');
+        $this->promos();
+        $this->lastOrder();
+
+        $this->editFlow($oliver, ['part' => 'format', 'title' => 'ORDER PO', 'delivery_label' => 'Darating', 'delivery_on' => 1, 'closing' => 'Reply YES po. - {cra_name}',
+            'lines' => [
+                ['key' => 'name', 'label' => 'Pangalan', 'on' => 1],
+                ['key' => 'order', 'label' => 'Order', 'on' => 1],
+                ['key' => 'landmark', 'label' => 'Landmark'],
+                ['key' => 'total', 'label' => 'Total', 'on' => 1],
+                ['key' => 'custom', 'label' => 'Payment', 'on' => 1, 'text' => 'Cash on delivery'],
+            ],
+            'texts' => ['total_promo' => 'P{amount} libre shipping', 'total_no_promo' => 'Tatawag po kami', 'delivery_days' => '{min} to {max} days']]);
+        $this->editFlow($oliver, ['part' => 'areas', 'unknown_min' => 3, 'unknown_max' => 5, 'areas' => [
+            ['key' => 'ncr_luzon', 'label' => 'NCR / Luzon', 'min' => 2, 'max' => 3],
+            ['key' => '', 'label' => 'Rizal', 'min' => 1, 'max' => 2, 'provinces' => 'Rizal'],
+        ]]);
+
+        // Not live yet: the next customer still gets the published format.
+        $this->brain->says('ready_to_order', [], 'picked', ['promo_number' => 1], 'ready_to_order', [], 'picked', ['promo_number' => 1]);
+        $this->reply('09170000001', 'order po');
+        $this->reply('09170000001', '1 po');
+        $this->assertStringStartsWith('FINAL ORDER REQUEST', $this->textsSent()[1]);
+
+        $this->get(route('settings.sms-reminders.ai-flow.index'))->assertOk()
+            ->assertSee('Final order request: format changed')->assertSee('Delivery days: new area Rizal (1–2 days)');
+        $this->post(route('settings.sms-reminders.ai-flow.publish'), ['note' => 'Shorter order request'])->assertRedirect()->assertSessionHas('status', 'Version 1 is live. The AI uses it from its next reply.');
+
+        $this->reply('09170000002', 'order po');
+        $this->reply('09170000002', '1 po');
+        $this->assertSame("ORDER PO\n\nPangalan: Maria Santos\nOrder: 3x CanPro Guyabano (2 box + 1 free)\nTotal: P899 libre shipping\nPayment: Cash on delivery\n\nDarating: 1 to 2 days\n\nReply YES po. - Gina",
+            $this->textsSent()[3]);
+        $this->assertFalse(SmsAiFlowSettings::hasDraft());
+        $this->assertSame([1, 'Shorter order request', $oliver->id], [SmsAiFlowVersion::sole()->number, SmsAiFlowVersion::sole()->note, SmsAiFlowVersion::sole()->user_id]);
+    }
+
+    public function test_a_quiet_path_can_lose_a_follow_up_and_end_in_a_follow_up_days_later(): void
+    {
+        $oliver = $this->supervisor();
+        $this->editFlow($oliver, ['part' => 'quiet_delete', 'stage' => SmsAiFlow::OFFERED, 'index' => 1]);
+        $this->editFlow($oliver, ['part' => 'quiet_text', 'stage' => SmsAiFlow::OFFERED, 'index' => 0, 'body' => 'Hi {first_name}, alin po?', 'wait' => 1, 'unit' => 'hours']);
+        $this->editFlow($oliver, ['part' => 'quiet_end', 'end' => 'follow_up', 'end_days' => 5, 'end_note' => 'Quiet on the promos']);
+        $this->post(route('settings.sms-reminders.ai-flow.publish'))->assertRedirect();
+
+        $this->text('09170000001');
+        $this->promos();
+        $this->lastOrder();
+        $this->brain->says('ready_to_order', []);
+        $this->reply('09170000001', 'order po');
+
+        $this->travelTo(CarbonImmutable::parse('2026-11-20 11:30', 'Asia/Manila'));
+        $this->artisan('reminders:send');
+        $this->travelTo(CarbonImmutable::parse('2026-11-21 09:30', 'Asia/Manila'));
+        $this->artisan('reminders:send');
+        $this->assertSame(['Hi Maria, alin po?'], array_slice($this->textsSent(), 1));
+
+        $this->travelTo(CarbonImmutable::parse('2026-11-21 21:00', 'Asia/Manila'));
+        $this->artisan('reminders:follow-up');
+        $reply = SmsReply::where('phone_key', '9170000001')->sole();
+        $this->assertSame([SmsAiFlow::DONE, 'Quiet on the promos'], [$this->flow()->stage, $this->flow()->note]);
+        $this->assertSame([SmsReply::LATER, '2026-11-26'], [$reply->kind, $reply->follow_up_on->toDateString()]);
+        $this->assertFalse(SmsAiTakeover::has('9170000001'));
+    }
+
+    public function test_a_reply_kind_switched_off_in_the_flow_waits_for_the_cra(): void
+    {
+        $oliver = $this->supervisor();
+        $this->editFlow($oliver, ['part' => 'replies', 'replies' => ['ready_to_order' => 1, 'picked' => 1, 'confirmed' => 1, 'change' => 1, 'not_interested' => 1, 'later' => 0]]);
+        $this->post(route('settings.sms-reminders.ai-flow.publish'))->assertRedirect();
+        $this->text('09170000001');
+        $this->brain->says('later', []);
+
+        $this->reply('09170000001', 'sa susunod na lang po');
+
+        $this->assertSame([SmsReply::OTHER, null], [SmsReply::sole()->kind, SmsReply::sole()->handled_at]);
+        $this->assertSame([], $this->textsSent());
+    }
+
+    public function test_a_promo_condition_sends_customers_of_an_area_to_same_as_last_order(): void
+    {
+        $oliver = $this->supervisor();
+        $this->editFlow($oliver, ['part' => 'promo_rules', 'match' => 'all', 'rules' => [['field' => 'area', 'op' => 'is_not', 'value' => 'ncr_luzon']]]);
+        $this->post(route('settings.sms-reminders.ai-flow.publish'))->assertRedirect();
+        $this->text('09170000001');
+        $this->promos();
+        $this->lastOrder();
+        $this->brain->says('ready_to_order', []);
+
+        $this->reply('09170000001', 'order po');
+
+        $this->assertStringContainsString('Same po ba sa last order ninyo', $this->textsSent()[0]);
+        $this->assertSame(SmsAiFlow::ASKED_SAME, $this->flow()->stage);
+    }
+
+    public function test_restoring_a_version_puts_it_in_the_draft_and_simulation_follows_the_draft(): void
+    {
+        $oliver = $this->supervisor();
+        $this->editFlow($oliver, ['part' => 'texts', 'texts' => ['same_as_last' => 'Version one: same po ba? {last_order}']]);
+        $this->post(route('settings.sms-reminders.ai-flow.publish'))->assertRedirect();
+        $this->editFlow($oliver, ['part' => 'texts', 'texts' => ['same_as_last' => 'Version two: same po ba?']]);
+        $this->post(route('settings.sms-reminders.ai-flow.publish'))->assertRedirect();
+
+        $this->post(route('settings.sms-reminders.ai-flow.restore', SmsAiFlowVersion::firstWhere('number', 1)))->assertRedirect()
+            ->assertSessionHas('status', 'Version 1 is in the draft. Publish it to go live.');
+        $this->assertSame('Version two: same po ba?', SmsAiFlowSettings::live()['texts']['same_as_last']);
+
+        $this->brain->says('ready_to_order', []);
+        $this->post(route('sms-reminders.simulation.start'), ['cra_id' => $this->anna->id, 'product_id' => $this->canPro->id, 'customer_name' => 'Liza Ramos', 'body' => 'Hi'])->assertRedirect();
+        $this->post(route('sms-reminders.simulation.message'), ['body' => 'order po'])->assertRedirect();
+        $this->get(route('sms-reminders.simulation.index'))->assertOk()->assertSee('Version one: same po ba?')->assertSee('follows the');
+    }
+
+    public function test_the_flow_editor_shows_the_canvas_and_rejects_bad_delivery_days(): void
+    {
+        $oliver = $this->supervisor();
+        $this->actingAs($oliver)->get(route('settings.sms-reminders.ai-flow.index', ['step' => 'q.confirming.0']))->assertOk()
+            ->assertSee('AI conversation flow')->assertSee('Hi {first_name}! confirm na po ba ito?', false)->assertSee('data-flow-node="qend.confirming"', false);
+
+        // A follow-up added to the draft shows on the canvas before it's published.
+        $this->editFlow($oliver, ['part' => 'quiet_add', 'stage' => SmsAiFlow::CONFIRMING]);
+        $this->get(route('settings.sms-reminders.ai-flow.index'))->assertSee('data-flow-node="q.confirming.2"', false)
+            ->assertSee('After the Final order request: 2 → 3 follow-ups');
+        SmsAiFlowSettings::discardDraft();
+
+        $this->put(route('settings.sms-reminders.ai-flow.update'), ['part' => 'areas', 'unknown_min' => 3, 'unknown_max' => 5,
+            'areas' => [['key' => 'ncr_luzon', 'label' => 'NCR / Luzon', 'min' => 5, 'max' => 2]]])
+            ->assertSessionHasErrors(['areas.0.max' => 'An area’s maximum days can’t be below its minimum.']);
+        $this->put(route('settings.sms-reminders.ai-flow.update'), ['part' => 'areas', 'unknown_min' => 3, 'unknown_max' => 5,
+            'areas' => [['key' => 'visayas', 'label' => 'Visayas', 'min' => 3, 'max' => 5]]])
+            ->assertSessionHasErrors(['areas' => 'NCR / Luzon (every other province) can’t be removed.']);
+        $this->assertFalse(SmsAiFlowSettings::hasDraft());
+    }
+
+    public function test_only_ai_managers_open_or_change_the_flow_editor(): void
+    {
+        $role = Role::create(['slug' => 'sms-only', 'name' => 'SMS only', 'permissions' => ['sms_reminders.view', 'sms_reminders.manage']]);
+        $user = User::create(['email' => 'sms@example.com', 'role_id' => $role->id, 'is_active' => true]);
+
+        $this->actingAs($user)->get(route('settings.sms-reminders.ai-flow.index'))->assertForbidden();
+        $this->actingAs($user)->put(route('settings.sms-reminders.ai-flow.update'), ['part' => 'changes', 'changes' => 3])->assertForbidden();
+        $this->assertFalse(SmsAiFlowSettings::hasDraft());
     }
 
     public function test_a_simulated_chat_runs_the_order_flow_and_sends_nothing(): void
