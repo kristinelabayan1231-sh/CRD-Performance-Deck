@@ -102,7 +102,7 @@
                         <div class="m-3 mb-0 rounded-xl bg-brand-500 px-3.5 py-3 text-ink">
                             <p class="text-[0.6875rem] font-bold tracking-wide uppercase">Confirmed by text · {{ $panelFlow->updated_at->timezone($tz)->format('M j, g:i A') }}</p>
                             <p class="text-sm font-bold">{{ str_replace("\n", ' · ', \App\Services\SmsAiOrderFlow::itemLines($panelFlow->items ?? [])) }} + shipping</p>
-                            <p class="text-xs">Filled in by the AI. Call to confirm the shipping fee and payment, offer a TSD add-on, then Create order.</p>
+                            <p class="text-xs">Filled in by the AI, free shipping. Call to confirm the order and payment, offer a TSD add-on, then Create order.</p>
                         </div>
                     @elseif ($panelFlow?->stage === \App\Models\SmsAiFlow::HANDED_OVER)
                         <div class="m-3 mb-0 rounded-xl border border-[#f97316] bg-[#fff1e6] px-3.5 py-3 text-ink">

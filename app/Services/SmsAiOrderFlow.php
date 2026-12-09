@@ -332,11 +332,19 @@ class SmsAiOrderFlow
         }
 
         $state = [...$state, 'stage' => SmsAiFlow::CONFIRMING, 'items' => $items, 'form' => $form];
+        [$street, $landmark] = self::splitLandmark((string) ($form['address'] ?? ''));
+        $allPromos = collect($items)->every(fn (array $item) => ! empty($item['promo']));
+        [$min, $max] = self::deliveryDays((string) ($form['location'] ?? ''));
         $text = $this->text('confirmation', $ctx, [
             '{name}' => trim((string) ($form['bill_full_name'] ?? '')) ?: $ctx['first_name'],
-            '{address}' => $address,
-            '{lines}' => self::itemLines($items),
-            '{total}' => 'P'.number_format((int) collect($items)->sum('total')),
+            '{address}' => trim(collect([$street, $form['location'] ?? null])->filter()->join(', ')),
+            '{landmark}' => $landmark ?: '-',
+            '{contact}' => trim((string) ($form['bill_phone_number'] ?? '')),
+            '{order}' => collect($items)->map(fn (array $item) => $item['quantity'].'x '.$item['name'].($item['promo'] ? ' ('.$item['promo'].')' : ''))->join(', '),
+            '{total}' => $allPromos
+                ? strtr((string) config('sms_ai.texts.total_promo'), ['{amount}' => number_format((int) collect($items)->sum('total'))])
+                : (string) config('sms_ai.texts.total_no_promo'),
+            '{delivery_days}' => strtr((string) config('sms_ai.texts.delivery_days'), ['{min}' => $min, '{max}' => $max]),
         ]);
 
         return $this->result($state, [$text], SmsReply::YES, true, event: $event);
@@ -436,7 +444,51 @@ class SmsAiOrderFlow
             .($missing ? ' · Add in POS: '.implode(', ', $missing) : '')
             .(($form['address_changed'] ?? false) ? ' · New address by text: check it' : '');
 
-        return [...$form, 'items' => $items, 'discount' => $discount, 'note' => mb_substr($note, 0, 500)];
+        // Orders are always free shipping, as the confirmation told them.
+        return [...$form, 'items' => $items, 'discount' => $discount, 'shipping_fee' => 0, 'free_shipping' => true, 'note' => mb_substr($note, 0, 500)];
+    }
+
+    /**
+     * The street part of an address and its landmark: "LM: …" / "Landmark: …", or what's in brackets
+     * ("Purok Roxas (Barangay Hall)").
+     *
+     * @return array{0: string, 1: ?string}
+     */
+    public static function splitLandmark(string $address): array
+    {
+        $address = trim(preg_replace('/\s+/', ' ', $address));
+        if (preg_match('/^(.*?)\b(?:LM|Landmark)\s*[:\-]\s*(.+)$/i', $address, $match)) {
+            return [trim($match[1], ' ,;-'), trim($match[2], ' ,;')];
+        }
+        if (preg_match('/\(([^)]+)\)/', $address, $match)) {
+            return [trim(preg_replace('/\s+/', ' ', str_replace($match[0], ' ', $address)), ' ,;-'), trim($match[1])];
+        }
+
+        return [$address, null];
+    }
+
+    /**
+     * Delivery days [min, max] for an address's location ("Barangay, City, Province"), by its province
+     * (sms_ai.provinces): Visayas, Mindanao, else NCR / Luzon; no province, 'unknown'.
+     *
+     * @return array{0: int, 1: int}
+     */
+    public static function deliveryDays(string $location): array
+    {
+        $province = trim((string) collect(explode(',', $location))->map(fn (string $part) => trim($part))->filter()->last());
+        $province = trim(preg_replace('/\s+/', ' ', str_replace(['-', '_'], ' ', mb_strtolower($province))));
+        $province = preg_replace('/^province of /', '', $province);
+
+        $region = $province === '' ? 'unknown' : 'ncr_luzon';
+        foreach ((array) config('sms_ai.provinces') as $name => $provinces) {
+            if (in_array($province, $provinces, true)) {
+                $region = $name;
+            }
+        }
+
+        $days = (array) config('sms_ai.delivery_days.'.$region, [3, 5]);
+
+        return [(int) $days[0], (int) $days[1]];
     }
 
     /**

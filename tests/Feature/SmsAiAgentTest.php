@@ -21,6 +21,7 @@ use App\Services\PancakeOrderCreator;
 use App\Services\RestockReminders;
 use App\Services\SmsAiAgent;
 use App\Services\SmsAiBrain;
+use App\Services\SmsAiOrderFlow;
 use App\Support\SmsAiSettings;
 use App\Support\SmsSettings;
 use Carbon\CarbonImmutable;
@@ -157,7 +158,7 @@ class SmsAiAgentTest extends TestCase
         $this->assertSame(SmsAiFlow::OFFERED, $this->flow()->stage);
 
         $this->reply('09170000001', '2');
-        $this->assertStringContainsString('5x CanPro Guyabano (3 box + 2 free) - P1,399', $this->textsSent()[2]);
+        $this->assertStringContainsString("Order: 5x CanPro Guyabano (3 box + 2 free)\nTotal Bill: Php 1,399 (FREE SHIPPING)", $this->textsSent()[2]);
     }
 
     public function test_a_first_time_buyer_gets_her_first_text_with_the_ticked_promos_and_their_number_starts_the_order(): void
@@ -177,7 +178,7 @@ class SmsAiAgentTest extends TestCase
 
         $first->update(['status' => RestockReminder::SENT, 'sent_at' => now()]);
         $this->reply('09170000001', '1');
-        $this->assertStringContainsString('5x CanPro Guyabano (3 box + 2 free) - P1,399', $this->textsSent()[1]);
+        $this->assertStringContainsString("Order: 5x CanPro Guyabano (3 box + 2 free)\nTotal Bill: Php 1,399 (FREE SHIPPING)", $this->textsSent()[1]);
     }
 
     public function test_a_repeat_customer_keeps_the_normal_reminder_and_a_first_text_with_no_promo_in_effect_is_not_used(): void
@@ -273,7 +274,7 @@ class SmsAiAgentTest extends TestCase
         $this->assertNotNull(SmsReply::latest('id')->first()->handled_at);
 
         $this->reply('09170000001', '1 po');
-        $this->assertSame("Order confirmation po:\nName: Maria Santos\nAddress: 123 Rizal St., San Isidro, Antipolo, Rizal\n3x CanPro Guyabano (2 box + 1 free) - P899\nTotal: P899 + shipping fee\nReply YES po kung tama, o i-text ang babaguhin. - Gina",
+        $this->assertSame("FINAL ORDER REQUEST\n\nName: Maria Santos\nAddress: 123 Rizal St., San Isidro, Antipolo, Rizal\nLandmark: -\nContact Number: 09170000001\nOrder: 3x CanPro Guyabano (2 box + 1 free)\nTotal Bill: Php 899 (FREE SHIPPING)\n\nDelivery Days: MINIMUM OF 2 - MAXIMUM OF 3 DAYS\n\nReply YES po kung tama, o i-text ang babaguhin. - Gina",
             $this->textsSent()[1]);
 
         $this->reply('09170000001', 'Yes po tama');
@@ -283,7 +284,8 @@ class SmsAiAgentTest extends TestCase
         $this->assertTrue($draft->is_ai);
         $this->assertSame([['product_id' => 'p1', 'variation_id' => 'v1', 'name' => 'CanPro Guyabano', 'quantity' => 3, 'price' => 499]], $draft->data['items']);
         $this->assertSame(598, $draft->data['discount']);
-        $this->assertSame(1019, $draft->codTotal());
+        $this->assertSame(899, $draft->codTotal());
+        $this->assertTrue($draft->data['free_shipping']);
         $this->assertStringContainsString('(AI-assisted)', $draft->data['note']);
 
         $confirmed = SmsReply::latest('id')->first();
@@ -361,7 +363,7 @@ class SmsAiAgentTest extends TestCase
         $this->artisan('reminders:send');
         $this->assertSame(['Hi Maria! confirm na po ba ito?', 'Hello po, pa reply nalang po ng Yes or Ok to confirm na tama ang details at mai process ko na po ito.'],
             array_slice($this->textsSent(), 2));
-        $this->assertSame(1, collect($this->textsSent())->filter(fn (string $body) => str_starts_with($body, 'Order confirmation po:'))->count());
+        $this->assertSame(1, collect($this->textsSent())->filter(fn (string $body) => str_starts_with($body, 'FINAL ORDER REQUEST'))->count());
 
         $this->reply('09170000001', 'Ok po');
         $this->assertSame(SmsAiFlow::CONFIRMED, $this->flow()->stage);
@@ -387,6 +389,20 @@ class SmsAiAgentTest extends TestCase
         $this->assertSame('Hi Maria! confirm na po ba ito?', last($this->textsSent()));
     }
 
+    public function test_the_confirmation_splits_the_landmark_and_gives_delivery_days_by_province(): void
+    {
+        $this->assertSame(['', 'inside easy drive driving compound 5 peso'], SmsAiOrderFlow::splitLandmark('LM: inside easy drive driving compound 5 peso '));
+        $this->assertSame(['Purok Roxas', 'Barangay Hall'], SmsAiOrderFlow::splitLandmark('Purok Roxas (Barangay Hall)'));
+        $this->assertSame(['123 Rizal St.', null], SmsAiOrderFlow::splitLandmark('123 Rizal St.'));
+
+        $this->assertSame([3, 5], SmsAiOrderFlow::deliveryDays('Tabuc suba (jaro), Iloilo-city, Iloilo'));
+        $this->assertSame([7, 10], SmsAiOrderFlow::deliveryDays('Patag, Cagayan-de-oro-city, Misamis-oriental'));
+        $this->assertSame([7, 10], SmsAiOrderFlow::deliveryDays('Santo nino, Pagadian-city, Zamboanga-del-sur'));
+        $this->assertSame([2, 3], SmsAiOrderFlow::deliveryDays('San Isidro, Antipolo, Rizal'));
+        $this->assertSame([2, 3], SmsAiOrderFlow::deliveryDays('Poblacion, Makati-city, Metro-manila'));
+        $this->assertSame([3, 5], SmsAiOrderFlow::deliveryDays(''));
+    }
+
     public function test_with_no_promo_in_effect_the_ai_asks_if_it_is_the_same_as_the_last_order(): void
     {
         $this->text('09170000001');
@@ -397,7 +413,7 @@ class SmsAiAgentTest extends TestCase
         $this->reply('09170000001', 'yes po same');
 
         $this->assertStringContainsString('Same po ba sa last order ninyo: 2 CanPro Guyabano?', $this->textsSent()[0]);
-        $this->assertStringContainsString("2x CanPro Guyabano - P998\nTotal: P998 + shipping fee", $this->textsSent()[1]);
+        $this->assertStringContainsString("Order: 2x CanPro Guyabano\nTotal Bill: Personal order assistant will call you to confirm total bill.", $this->textsSent()[1]);
         $this->assertSame(SmsAiFlow::CONFIRMING, $this->flow()->stage);
     }
 
@@ -411,7 +427,7 @@ class SmsAiAgentTest extends TestCase
         $this->reply('09170000001', 'order po');
         $this->reply('09170000001', 'pde po 1 bottle lang');
 
-        $this->assertStringContainsString("1x CanPro Guyabano - P499\nTotal: P499 + shipping fee", $this->textsSent()[1]);
+        $this->assertStringContainsString("Order: 1x CanPro Guyabano\nTotal Bill: Personal order assistant will call you to confirm total bill.", $this->textsSent()[1]);
     }
 
     public function test_one_change_is_taken_and_the_next_goes_to_the_cra(): void
@@ -873,7 +889,7 @@ class SmsAiAgentTest extends TestCase
             ->assertSee('Hi Liza, si Gina po ito. Kumusta ang CanPro Guyabano mo?')
             ->assertSee('AI sorted: Wants to order')
             ->assertSee('2) 3 box + 2 free - P1,399')
-            ->assertSee('5x CanPro Guyabano (3 box + 2 free) - P1,399');
+            ->assertSee('Order: 5x CanPro Guyabano (3 box + 2 free)')->assertSee('Total Bill: Php 1,399 (FREE SHIPPING)');
         $this->assertSame([], $this->textsSent());
         $this->assertSame(0, SmsAiFlow::count());
         $this->assertSame(2, SmsAiCall::where('simulated', true)->count());
