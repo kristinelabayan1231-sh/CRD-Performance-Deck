@@ -21,9 +21,7 @@
     };
     $tabs = $leadsUrl ? [[$exclusive ? 'Leads and goals' : 'Leads', $leadsUrl, $onLeads, null]] : [];
     if ($canSms) {
-        $toAnswer = $openReplies ?? \App\Models\SmsReply::needsAnswer()
-            ->when(! $tabUser->can('sms_reminders.view_all') ? $tabUser->id : ($smsCra['cra'] ?? null), fn ($query, $id) => $query->where('user_id', $id))
-            ->distinct()->count('phone_key');
+        $toAnswer = $openReplies ?? app(\App\Services\SmsConversations::class)->toAnswerCount(! $tabUser->can('sms_reminders.view_all') ? $tabUser->id : (($smsCra['cra'] ?? null) ? (int) $smsCra['cra'] : null));
         $tabs = [...$tabs,
             ['Conversations', route('sms-reminders.conversations.index', $smsCra), $onConversations, $toAnswer],
             ["Today's texts", route('sms-reminders.index', $smsCra), request()->routeIs('sms-reminders.index'), null],

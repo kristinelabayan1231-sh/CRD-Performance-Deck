@@ -54,7 +54,7 @@ class SmsConversations
             'optedOut' => $thread && DoNotText::has($phone),
             'templates' => $thread ? SmsTemplate::where('user_id', $thread['latest']->user_id)->where('is_active', true)->orderBy('name')->get(['id', 'name', 'body']) : collect(),
             'counts' => [
-                'reply' => $forCra(SmsReply::needsAnswer())->distinct()->count('phone_key'),
+                'reply' => $this->toAnswerCount($craId),
                 'reorder' => $forCra(SmsReply::wantsToReorder())->distinct()->count('phone_key'),
                 'ai' => $forCra(self::aiHandling())->distinct()->count('phone_key'),
                 'ready' => $this->readyToOrder($forCra)->count(),
@@ -70,7 +70,6 @@ class SmsConversations
      */
     public const GROUPS = [
         'needs' => ['Needs an answer', 'bg-coral-700'],
-        'yes' => ['Said yes · waiting for your call', 'bg-teal'],
         'ai' => ['AI assisted', 'bg-brand-500'],
         'stock' => ['Still has stock', 'bg-[#14b8a6]'],
         'not_interested' => ['Not interested', 'bg-[#8f8f8c]'],
@@ -79,7 +78,7 @@ class SmsConversations
 
     /**
      * Each customer who replied in the last DAYS days (or still waits for an answer), in their group: needs an answer
-     * (a reply no one answered yet, not a YES, the AI not on it), said yes (Ready to order), the AI in the middle of it,
+     * (a reply no one answered yet, not a YES, the AI not on it), said yes (Ready to order: stillOpen leaves them out), the AI in the middle of it,
      * still has stock or later, not interested (or opted out, or not interested on the call after a YES), else
      * answered. Latest reply first, whatever the group, so a customer the CRA just answered stays at the top.
      *
@@ -118,8 +117,8 @@ class SmsConversations
     }
 
     /**
-     * The grouped customers (groupsOf) but those who reordered since their latest text, and those the AI took the order
-     * of (aiMovedToReady): they wait in Ready to order.
+     * The grouped customers (groupsOf) but those who reordered since their latest text, and those in Ready to order
+     * (said YES, whether or not the AI is still taking their order): they wait there for the CRA's call.
      *
      * @param  callable(Builder, string=): Builder  $forCra
      * @return Collection<string, array{group: string, at: string, waiting_since: ?string}>
@@ -128,36 +127,35 @@ class SmsConversations
     {
         $grouped = $this->groupsOf($forCra);
 
-        return $grouped->except([...$this->reordered($grouped->keys())->keys()->all(), ...$this->aiMovedToReady($grouped->keys())]);
+        return $grouped->except([...$this->reordered($grouped->keys())->keys()->all(), ...$this->inReadyToOrder($grouped->keys())]);
     }
 
     /**
-     * Customers who confirmed their order to the AI by text and wait in Ready to order for the CRA's call. A reply after
-     * their confirmation brings them back to the list.
+     * Which of these customers are in Ready to order: they leave Conversations while they wait there.
      *
      * @param  iterable<string>  $phoneKeys  the customers to check
      * @return list<string> phone keys
      */
-    public function aiMovedToReady(iterable $phoneKeys): array
+    public function inReadyToOrder(iterable $phoneKeys): array
     {
-        $moved = [];
+        $ready = [];
         foreach (collect($phoneKeys)->map(fn ($key) => (string) $key)->unique()->chunk(self::CHUNK) as $keys) {
             $keys = $keys->values()->all();
-            $confirmed = SmsAiFlow::where('stage', SmsAiFlow::CONFIRMED)->whereNotNull('order_draft_id')->whereIn('phone_key', $keys)
-                ->selectRaw('phone_key, max(updated_at) as at')->groupBy('phone_key')->pluck('at', 'phone_key');
-            if ($confirmed->isEmpty()) {
-                continue;
-            }
-            $lastReply = SmsReply::whereIn('phone_key', $confirmed->keys()->all())->selectRaw('phone_key, max(received_at) as at')->groupBy('phone_key')->pluck('at', 'phone_key');
-            $ready = $this->readyToOrder(fn (Builder $query) => $query->whereIn('phone_key', $confirmed->keys()->all()));
-            foreach ($confirmed as $key => $at) {
-                if (isset($ready[$key]) && (string) ($lastReply[$key] ?? '') <= (string) $at) {
-                    $moved[] = (string) $key;
-                }
-            }
+            $ready = [...$ready, ...$this->readyToOrder(fn (Builder $query) => $query->whereIn('phone_key', $keys))->keys()->map(fn ($key) => (string) $key)->all()];
         }
 
-        return $moved;
+        return $ready;
+    }
+
+    /**
+     * How many customers have a reply waiting for an answer, leaving out those in Ready to order: the Conversations
+     * and Replies count.
+     */
+    public function toAnswerCount(?int $craId): int
+    {
+        $keys = SmsReply::needsAnswer()->when($craId, fn (Builder $query) => $query->where('user_id', $craId))->distinct()->pluck('phone_key');
+
+        return $keys->count() - count($this->inReadyToOrder($keys));
     }
 
     /**
@@ -177,7 +175,7 @@ class SmsConversations
     /**
      * Groups still waiting on the CRA: on today's list they stay listed from earlier days, so none get missed.
      */
-    public const CARRIED_OVER = ['needs', 'yes'];
+    public const CARRIED_OVER = ['needs'];
 
     /**
      * The threads for $craId (null = every CRA), latest activity first. $show: grouped (everyone who replied, in their
@@ -211,7 +209,10 @@ class SmsConversations
             default => $day ? $this->activityBetween($forCra, ...$this->dayBounds($day)) : $this->lastActivity($forCra, $replies),
         };
         if ($show === 'all') {
-            $last = $last->except([...$this->reordered($last->keys())->keys()->all(), ...$this->aiMovedToReady($last->keys())]);
+            $last = $last->except([...$this->reordered($last->keys())->keys()->all(), ...$this->inReadyToOrder($last->keys())]);
+        }
+        if ($show === 'reply') {
+            $last = $last->except($this->inReadyToOrder($last->keys()));
         }
 
         if ($search !== null && trim($search) !== '') {
