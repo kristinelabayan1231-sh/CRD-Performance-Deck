@@ -7,6 +7,7 @@ use App\Models\PancakeOrder;
 use App\Models\RestockReminder;
 use App\Models\SmsReply;
 use App\Models\User;
+use App\Support\PancakeBundle;
 use Carbon\CarbonImmutable;
 use RuntimeException;
 
@@ -46,7 +47,9 @@ class PancakeOrderCreator
             'items' => collect($order['items'] ?? [])->filter(fn (array $item) => isset($item['variation_id']))->map(fn (array $item) => [
                 'product_id' => $item['product_id'] ?? null,
                 'variation_id' => (string) $item['variation_id'],
-                'name' => trim((string) ($item['variation_info']['name'] ?? 'Product')),
+                // The bundle's code ("2-HERBAL DROPS"): Pancake gives every bundle the product's name.
+                'name' => PancakeBundle::label($item['variation_info'] ?? []),
+                'product' => trim((string) ($item['variation_info']['name'] ?? '')),
                 'quantity' => max(1, (int) ($item['quantity'] ?? 1)),
                 'price' => (int) round((float) ($item['variation_info']['retail_price'] ?? 0) - (float) ($item['discount_each_product'] ?? 0)),
             ])->values()->all(),

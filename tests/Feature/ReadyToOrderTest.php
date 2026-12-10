@@ -112,8 +112,17 @@ class ReadyToOrderTest extends TestCase
                     'page_id' => 'page-9', 'warehouse_id' => 'wh-1', 'shipping_fee' => 50, 'conversation_id' => $this->chatId, 'post_id' => 'page-9_post-3',
                     'shipping_address' => ['address' => 'Blk 4 Lot 12 Sampaguita St.', 'province_id' => '63_196', 'district_id' => '63_1966640', 'commune_id' => '63_19666405469',
                         'commnue_name' => 'Fe', 'district_name' => 'Jamindan', 'province_name' => 'Capiz'],
-                    'items' => [['product_id' => 'prod-1', 'variation_id' => 'var-1', 'quantity' => 2, 'discount_each_product' => 0, 'variation_info' => ['name' => 'Pterygium', 'retail_price' => 895]]],
+                    'items' => [['product_id' => 'prod-1', 'variation_id' => 'var-1', 'quantity' => 2, 'discount_each_product' => 0, 'variation_info' => ['name' => 'Pterygium', 'display_id' => '2 Pterygium Drops', 'retail_price' => 895]]],
                 ]]]);
+            }
+
+            if (str_contains($request->url(), '/products/variations')) {
+                return Http::response(['data' => [
+                    ['id' => 'var-3', 'product_id' => 'prod-1', 'display_id' => '3 Pterygium Drops', 'retail_price' => 999, 'product' => ['name' => 'Pterygium']],
+                    ['id' => 'var-mix', 'product_id' => 'prod-1', 'display_id' => '2 Pterygium + 1 Haplunas Balm', 'retail_price' => 500, 'product' => ['name' => 'Pterygium']],
+                    ['id' => 'var-1', 'product_id' => 'prod-1', 'display_id' => '2 Pterygium Drops', 'retail_price' => 799, 'product' => ['name' => 'Pterygium']],
+                    ['id' => 'var-a2', 'product_id' => 'prod-2', 'display_id' => '2 AudiCure', 'retail_price' => 819, 'product' => ['name' => 'AudiCure']],
+                ], 'total_pages' => 1]);
             }
 
             return Http::response(['data' => [], 'total_pages' => 1]);
@@ -311,9 +320,22 @@ class ReadyToOrderTest extends TestCase
             ->assertSee('from their order of Jun 21, 2026')
             ->assertSee('Blk 4 Lot 12 Sampaguita St.')
             ->assertSee('Fe, Jamindan, Capiz')
-            ->assertViewHas('form', fn (array $form) => $form['items'] === [['product_id' => 'prod-1', 'variation_id' => 'var-1', 'name' => 'Pterygium', 'quantity' => 2, 'price' => 895]]
+            ->assertViewHas('form', fn (array $form) => $form['items'] === [['product_id' => 'prod-1', 'variation_id' => 'var-1', 'name' => '2 Pterygium Drops', 'product' => 'Pterygium', 'quantity' => 2, 'price' => 895]]
                 && $form['shipping_fee'] === 50 && $form['bill_full_name'] === 'Benjamin Tolentino');
         $this->assertSame([], $this->created);
+    }
+
+    public function test_the_product_list_shows_each_bundle_by_its_pancake_code_grouped_by_product_and_an_added_one_keeps_it(): void
+    {
+        $key = $this->saidYes('09170000102');
+
+        $this->actingAs($this->regina)->get(route('sms-reminders.ready.index', ['phone' => $key, 'order' => 1]))->assertOk()
+            ->assertSeeInOrder(['<optgroup label="AudiCure">', '2 AudiCure · ₱819', '<optgroup label="Pterygium">',
+                '2 Pterygium Drops · ₱799', '3 Pterygium Drops · ₱999', '2 Pterygium + 1 Haplunas Balm · ₱500'], false);
+
+        $this->post(route('sms-reminders.ready.draft', $key), $this->form(['items' => [['variation_id' => 'var-3', 'quantity' => 1]]]))->assertSessionHasNoErrors();
+
+        $this->assertSame([['product_id' => 'prod-1', 'variation_id' => 'var-3', 'name' => '3 Pterygium Drops', 'quantity' => 1, 'price' => 999]], OrderDraft::sole()->data['items']);
     }
 
     public function test_save_draft_keeps_the_order_without_sending_it(): void

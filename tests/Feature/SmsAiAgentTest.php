@@ -18,6 +18,7 @@ use App\Models\SmsPromo;
 use App\Models\SmsReply;
 use App\Models\SmsTemplate;
 use App\Models\User;
+use App\Services\PancakeBundles;
 use App\Services\PancakeOrderCreator;
 use App\Services\RestockReminders;
 use App\Services\SmsAiAgent;
@@ -61,6 +62,8 @@ class SmsAiAgentTest extends TestCase
         Http::fake(['trigger.macrodroid.com/*' => Http::response('ok')]);
         $this->brain = new FakeSmsBrain;
         $this->app->instance(SmsAiBrain::class, $this->brain);
+        // No Pancake variations unless a test sets them (bundles()): the tests never reach Pancake.
+        $this->mock(PancakeBundles::class, fn (MockInterface $mock) => $mock->shouldReceive('forProduct')->andReturn([]));
 
         $this->canPro = Product::create(['name' => 'CanPro Guyabano', 'keywords' => 'CanPro', 'consumption_days' => 30, 'srp' => 499]);
         $this->anna = User::create(['email' => 'anna@example.com', 'display_name' => 'Anna', 'sms_name' => 'Gina', 'role_id' => Role::firstWhere('slug', Role::CRA)->id,
@@ -94,13 +97,29 @@ class SmsAiAgentTest extends TestCase
     /**
      * Their last Pancake order, as Ready to order's Create order fills it in.
      */
-    private function lastOrder(): void
+    private function lastOrder(?array $items = null): void
     {
+        $items ??= [['product_id' => 'p1', 'variation_id' => 'v1', 'name' => 'CanPro Guyabano', 'quantity' => 2, 'price' => 499]];
         $this->mock(PancakeOrderCreator::class, fn (MockInterface $mock) => $mock->shouldReceive('prefill')->andReturn([
             'bill_full_name' => 'Maria Santos', 'bill_phone_number' => '09170000001', 'address' => '123 Rizal St.', 'province_id' => '1', 'district_id' => '2', 'commune_id' => '3',
-            'location' => 'San Isidro, Antipolo, Rizal', 'items' => [['product_id' => 'p1', 'variation_id' => 'v1', 'name' => 'CanPro Guyabano', 'quantity' => 2, 'price' => 499]],
+            'location' => 'San Isidro, Antipolo, Rizal', 'items' => $items,
             'page_id' => 'page', 'warehouse_id' => 'w1', 'shipping_fee' => 120, 'free_shipping' => false, 'discount' => 0, 'note' => null, 'note_print' => null, 'last_order' => 'Nov 4, 2026',
         ]));
+    }
+
+    /**
+     * Pancake's CanPro variations: 1 box (v1), the 2-box and 3-box bundles, and a mix.
+     */
+    private function bundles(bool $twoBox = true): void
+    {
+        $variations = [
+            ['variation_id' => 'v1', 'product_id' => 'p1', 'name' => 'CanPro Guyabano', 'label' => '1 CanPro', 'count' => 1, 'price' => 499],
+            ['variation_id' => 'v2', 'product_id' => 'p1', 'name' => 'CanPro Guyabano', 'label' => '2 CanPro', 'count' => 2, 'price' => 799],
+            ['variation_id' => 'v3', 'product_id' => 'p1', 'name' => 'CanPro Guyabano', 'label' => '3 CanPro', 'count' => 3, 'price' => 1099],
+            ['variation_id' => 'vm', 'product_id' => 'p1', 'name' => 'CanPro Guyabano', 'label' => '2 CanPro + 1 Ginseng Soap', 'count' => null, 'price' => 500],
+        ];
+        $variations = array_values(array_filter($variations, fn (array $variation) => $twoBox || $variation['count'] !== 2));
+        $this->mock(PancakeBundles::class, fn (MockInterface $mock) => $mock->shouldReceive('forProduct')->with($this->canPro->id)->andReturn($variations));
     }
 
     /**
@@ -269,6 +288,8 @@ class SmsAiAgentTest extends TestCase
         $this->lastOrder();
         $this->brain->says('ready_to_order', [], 'picked', ['promo_number' => 1], 'confirmed', []);
 
+        $this->bundles();
+
         $this->reply('09170000001', 'Opo, order po ako ulit');
         $this->assertStringContainsString("1) 2 box + 1 free - P899\n2) 3 box + 2 free - P1,399", $this->textsSent()[0]);
         $this->assertStringEndsWith('- Gina', $this->textsSent()[0]);
@@ -284,8 +305,9 @@ class SmsAiAgentTest extends TestCase
 
         $draft = OrderDraft::sole();
         $this->assertTrue($draft->is_ai);
-        $this->assertSame([['product_id' => 'p1', 'variation_id' => 'v1', 'name' => 'CanPro Guyabano', 'quantity' => 3, 'price' => 499]], $draft->data['items']);
-        $this->assertSame(598, $draft->data['discount']);
+        // The promo's 3 boxes are Pancake's 3-box bundle once, its price brought down to the promo's.
+        $this->assertSame([['product_id' => 'p1', 'variation_id' => 'v3', 'name' => '3 CanPro', 'quantity' => 1, 'price' => 1099]], $draft->data['items']);
+        $this->assertSame(200, $draft->data['discount']);
         $this->assertSame(899, $draft->codTotal());
         $this->assertTrue($draft->data['free_shipping']);
         $this->assertStringContainsString('(AI-assisted)', $draft->data['note']);
@@ -417,6 +439,56 @@ class SmsAiAgentTest extends TestCase
         $this->assertStringContainsString('Same po ba sa last order ninyo: 2 CanPro Guyabano?', $this->textsSent()[0]);
         $this->assertStringContainsString("Order: 2x CanPro Guyabano\nTotal Bill: Personal order assistant will call you to confirm total bill.", $this->textsSent()[1]);
         $this->assertSame(SmsAiFlow::CONFIRMING, $this->flow()->stage);
+    }
+
+    public function test_same_as_last_reads_a_bundle_in_pieces_and_orders_that_bundle_once(): void
+    {
+        $this->text('09170000001');
+        $this->lastOrder([['product_id' => 'g1', 'variation_id' => 'g2', 'name' => '2-HERBAL DROPS', 'product' => 'GALLVEX HERBAL DROPS', 'quantity' => 1, 'price' => 800]]);
+        $this->brain->says('ready_to_order', [], 'confirmed', [], 'confirmed', []);
+
+        $this->reply('09170000001', 'order po');
+        $this->assertStringContainsString('Same po ba sa last order ninyo: 2 GALLVEX HERBAL DROPS?', $this->textsSent()[0]);
+
+        $this->reply('09170000001', 'opo same');
+        $this->assertStringContainsString('Order: 2x GALLVEX HERBAL DROPS', $this->textsSent()[1]);
+
+        $this->reply('09170000001', 'yes');
+        $this->assertSame([['product_id' => 'g1', 'variation_id' => 'g2', 'name' => '2-HERBAL DROPS', 'quantity' => 1, 'price' => 800]], OrderDraft::sole()->data['items']);
+    }
+
+    public function test_pieces_not_in_a_promo_are_pancakes_bundle_of_that_many_at_its_price(): void
+    {
+        $this->text('09170000001');
+        $this->promos();
+        $this->lastOrder();
+        $this->bundles();
+        $this->brain->says('ready_to_order', [], 'picked', ['items' => [['product' => '', 'quantity' => 2]]], 'confirmed', []);
+
+        $this->reply('09170000001', 'order po');
+        $this->reply('09170000001', '2 bottle lng po');
+        $this->assertStringContainsString("Order: 2x CanPro Guyabano\nTotal Bill: Php 799 (FREE SHIPPING)", $this->textsSent()[1]);
+
+        $this->reply('09170000001', 'yes po');
+        $draft = OrderDraft::sole();
+        $this->assertSame([['product_id' => 'p1', 'variation_id' => 'v2', 'name' => '2 CanPro', 'quantity' => 1, 'price' => 799]], $draft->data['items']);
+        $this->assertSame([0, 799], [$draft->data['discount'], $draft->codTotal()]);
+    }
+
+    public function test_pieces_with_no_bundle_of_that_many_go_as_said_and_the_cra_confirms_the_bill(): void
+    {
+        $this->text('09170000001');
+        $this->lastOrder();
+        $this->bundles(twoBox: false);
+        $this->brain->says('ready_to_order', [], 'picked', ['items' => [['product' => '', 'quantity' => 2]]], 'confirmed', []);
+
+        $this->reply('09170000001', 'order po');
+        $this->reply('09170000001', '2 bottles po');
+        $this->assertStringContainsString("Order: 2x CanPro Guyabano\nTotal Bill: Personal order assistant will call you to confirm total bill.", $this->textsSent()[1]);
+
+        // The draft is 2 single boxes for the CRA to confirm on her call, never 2 of a bundle.
+        $this->reply('09170000001', 'yes po');
+        $this->assertSame([['product_id' => 'p1', 'variation_id' => 'v1', 'name' => '1 CanPro', 'quantity' => 2, 'price' => 499]], OrderDraft::sole()->data['items']);
     }
 
     public function test_a_clear_order_outside_the_promos_is_taken_at_the_products_srp(): void

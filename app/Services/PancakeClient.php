@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\PancakeOrder;
 use App\Models\PancakePage;
+use App\Support\PancakeBundle;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Client\Pool;
 use Illuminate\Http\Client\Response;
@@ -680,14 +681,15 @@ class PancakeClient
     }
 
     /**
-     * The shop's products to add to an order, by variation (name, variation and product id, retail price in pesos), A–Z,
-     * kept an hour.
+     * The shop's products to add to an order, by variation: product name, the variation's label (its bundle code, e.g.
+     * "2 AudiCure") and how many pieces it holds (PancakeBundle), variation and product id, retail price in pesos.
+     * By product A–Z, then single-product bundles by count, then the rest; kept an hour.
      *
-     * @return list<array{variation_id: string, product_id: ?string, name: string, price: int}>
+     * @return list<array{variation_id: string, product_id: ?string, name: string, label: string, count: ?int, price: int}>
      */
     public function productVariations(): array
     {
-        return Cache::remember('pancake.product-variations', now()->addHour(), function () {
+        return Cache::remember('pancake.product-variations.v2', now()->addHour(), function () {
             $url = str_replace('/orders?', '/products/variations?', $this->posOrdersUrl([], []));
             $variations = [];
 
@@ -699,8 +701,9 @@ class PancakeClient
                 foreach ($response->json('data') ?? [] as $variation) {
                     $name = trim((string) ($variation['product']['name'] ?? $variation['name'] ?? ''));
                     if ($name !== '' && isset($variation['id']) && ! ($variation['is_hidden'] ?? false)) {
+                        $label = PancakeBundle::label($variation, $name);
                         $variations[] = ['variation_id' => (string) $variation['id'], 'product_id' => $variation['product_id'] ?? null,
-                            'name' => $name, 'price' => (int) round((float) ($variation['retail_price'] ?? 0))];
+                            'name' => $name, 'label' => $label, 'count' => PancakeBundle::count($label), 'price' => (int) round((float) ($variation['retail_price'] ?? 0))];
                     }
                 }
                 if ($page >= (int) ($response->json('total_pages') ?? 1)) {
@@ -708,7 +711,11 @@ class PancakeClient
                 }
             }
 
-            return collect($variations)->sortBy('name')->values()->all();
+            return collect($variations)->sortBy([
+                fn (array $a, array $b) => strcasecmp($a['name'], $b['name']),
+                fn (array $a, array $b) => [$a['count'] === null, $a['count'] ?? 0] <=> [$b['count'] === null, $b['count'] ?? 0],
+                fn (array $a, array $b) => strnatcasecmp($a['label'], $b['label']),
+            ])->values()->all();
         });
     }
 
