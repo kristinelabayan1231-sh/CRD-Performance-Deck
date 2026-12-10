@@ -7,16 +7,19 @@ use App\Models\DeliveredOrder;
 use App\Models\DoNotText;
 use App\Models\ExclusiveListLead;
 use App\Models\Lead;
+use App\Models\OrderDraft;
 use App\Models\PancakeOrder;
 use App\Models\Product;
 use App\Models\RestockReminder;
 use App\Models\Role;
 use App\Models\Setting;
+use App\Models\SmsAiFlow;
 use App\Models\SmsReply;
 use App\Models\SmsTemplate;
 use App\Models\User;
 use App\Services\ExclusiveLeads;
 use App\Services\RestockReminders;
+use App\Services\SmsConversations;
 use App\Support\SmsHoldout;
 use App\Support\SmsSettings;
 use App\Support\WorkingDate;
@@ -1296,6 +1299,30 @@ class SmsRemindersTest extends TestCase
         RestockReminder::where('phone_key', $orderedInPancake)->update(['sent_at' => now()->addMinutes(5)]);
         $this->travel(10)->minutes();
         $this->assertSame([$orderedInPancake, $canceled, $repliedAgain], $listed());
+    }
+
+    public function test_customers_who_confirmed_their_order_to_the_ai_leave_the_conversations_list_for_ready_to_order(): void
+    {
+        $confirmedToAi = function (string $phone): string {
+            $reply = $this->reply($this->anna, $phone, SmsReply::YES, 'Yes po tama');
+            $draft = OrderDraft::create(['phone_key' => $reply->phone_key, 'user_id' => $this->anna->id, 'is_ai' => true, 'data' => ['items' => []]]);
+            SmsAiFlow::create(['phone_key' => $reply->phone_key, 'user_id' => $this->anna->id, 'restock_reminder_id' => $reply->restock_reminder_id,
+                'stage' => SmsAiFlow::CONFIRMED, 'order_draft_id' => $draft->id]);
+
+            return $reply->phone_key;
+        };
+        $aiOrder = $confirmedToAi('09170000001');
+        $repliedAfter = $confirmedToAi('09170000002');
+        $saidYes = $this->reply($this->anna, '09170000003', SmsReply::YES, 'Yes')->phone_key;
+        $this->travel(1)->minutes();
+        SmsReply::create(['user_id' => $this->anna->id, 'restock_reminder_id' => RestockReminder::firstWhere('phone_key', $repliedAfter)->id, 'phone_key' => $repliedAfter,
+            'phone_number' => '09170000002', 'body' => 'Kailan po darating?', 'kind' => SmsReply::OTHER, 'received_at' => now()]);
+        $listed = fn (array $query = []) => $this->actingAs($this->anna)->get(route('sms-reminders.conversations.index', $query))->assertOk()
+            ->viewData('threads')->pluck('phone_key')->sort()->values()->all();
+
+        $this->assertSame([$repliedAfter, $saidYes], $listed());
+        $this->assertSame([$repliedAfter, $saidYes], $listed(['filter' => 'all']));
+        $this->assertSame(3, app(SmsConversations::class)->readyCount($this->anna->id));
     }
 
     public function test_the_conversations_list_shows_one_day_and_keeps_waiting_replies_on_today(): void

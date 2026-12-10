@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\RestockReminder;
 use App\Models\SmsAiFlow;
 use App\Models\SmsReply;
+use App\Support\PancakeBundle;
 use App\Support\SmsAiFlowSettings;
 use App\Support\SmsSettings;
 use Carbon\CarbonImmutable;
@@ -34,7 +35,7 @@ class SmsAiOrderFlow
     /**
      * @param  array{stage: ?string, offered: list<array<string, mixed>>, items: list<array<string, mixed>>, form: ?array<string, mixed>, changes: int, reason_id: ?int, note: ?string}  $state
      * @param  array{category: string, summary: string, promo_number: ?int, same_as_last: bool, items: list<array{product: string, quantity: int}>, new_address: ?string, follow_up_on: ?string, reason_category: ?string}  $decision
-     * @param  array{first_name: string, cra_name: string, product_id: ?int, product_name: string, promos: list<array{promo_id: int, name: string, price: int, quantity: int}>, promo_body: string, catalog: list<array{id: int, name: string, srp: int}>, last_order: Closure(): ?array<string, mixed>, body: string, today: CarbonImmutable}  $ctx
+     * @param  array{first_name: string, cra_name: string, product_id: ?int, product_name: string, promos: list<array{promo_id: int, name: string, price: int, quantity: int}>, promo_body: string, catalog: list<array{id: int, name: string, srp: int}>, last_order: Closure(): ?array<string, mixed>, bundles?: Closure(int): list<array{variation_id: string, product_id: ?string, label: string, count: ?int, price: int}>, body: string, today: CarbonImmutable}  $ctx
      * @return array{state: array<string, mixed>, texts: list<string>, effects: array{kind: string, handled: bool, follow_up_on: ?string, reason: ?array{id: ?int, category: string, text: string}, opt_out: ?string, confirmed: bool, takeover: bool, event: string}}
      */
     public function step(array $state, array $decision, array $ctx): array
@@ -101,7 +102,7 @@ class SmsAiOrderFlow
     private function askSame(array $state, array $ctx, string $why): array
     {
         $form = $state['form'] ?? ($ctx['last_order'])();
-        $last = collect($form['items'] ?? [])->map(fn (array $item) => $item['quantity'].' '.$item['name'])->join(', ') ?: $ctx['product_name'];
+        $last = collect(self::lastOrderItems($form))->map(fn (array $item) => $item['quantity'].' '.$item['name'])->join(', ') ?: $ctx['product_name'];
 
         return $this->result([...$state, 'stage' => SmsAiFlow::ASKED_SAME, 'form' => $form], [$this->text('same_as_last', $ctx, ['{last_order}' => $last])],
             SmsReply::YES, true, event: $why.': asked if same as the last order');
@@ -340,7 +341,8 @@ class SmsAiOrderFlow
 
         $state = [...$state, 'stage' => SmsAiFlow::CONFIRMING, 'items' => $items, 'form' => $form];
         [$street, $landmark] = self::splitLandmark((string) ($form['address'] ?? ''));
-        $allPromos = collect($items)->every(fn (array $item) => ! empty($item['promo']));
+        // A price only when every item has one (a promo, or Pancake's bundle of that many); else the CRA's call confirms it.
+        $allPriced = collect($items)->every(fn (array $item) => ! empty($item['promo']) || ($item['priced'] ?? false));
         [$min, $max] = self::deliveryDays((string) ($form['location'] ?? ''));
         $text = $this->text('confirmation', $ctx, [
             '{name}' => trim((string) ($form['bill_full_name'] ?? '')) ?: $ctx['first_name'],
@@ -348,7 +350,7 @@ class SmsAiOrderFlow
             '{landmark}' => $landmark ?: '-',
             '{contact}' => trim((string) ($form['bill_phone_number'] ?? '')),
             '{order}' => collect($items)->map(fn (array $item) => $item['quantity'].'x '.$item['name'].($item['promo'] ? ' ('.$item['promo'].')' : ''))->join(', '),
-            '{total}' => $allPromos
+            '{total}' => $allPriced
                 ? strtr(SmsAiFlowSettings::text('total_promo'), ['{amount}' => number_format((int) collect($items)->sum('total'))])
                 : SmsAiFlowSettings::text('total_no_promo'),
             '{delivery_days}' => strtr(SmsAiFlowSettings::text('delivery_days'), ['{min}' => $min, '{max}' => $max]),
@@ -358,8 +360,10 @@ class SmsAiOrderFlow
     }
 
     /**
-     * What they picked: a promo by its number, the same as their last order, or a clear order of a product at its SRP;
-     * null when it's none of these (the CRA takes it).
+     * What they picked: a promo by its number, the same as their last order, or a number of pieces of a product (their
+     * promo of that many, else Pancake's bundle of that many at its price, else as they said it with no price: the
+     * CRA's call confirms the bill); null when it's none of these (the CRA takes it). Each item keeps the Pancake
+     * variation the draft orders (bundle × 1, else the single piece × how many) when there is one.
      *
      * @return list<array<string, mixed>>|null
      */
@@ -369,15 +373,11 @@ class SmsAiOrderFlow
         if ($number > 0) {
             $promo = collect($state['offered'])->firstWhere('number', $number);
 
-            return $promo ? [['product_id' => $ctx['product_id'], 'name' => $ctx['product_name'], 'quantity' => (int) $promo['quantity'], 'total' => (int) $promo['price'], 'promo' => $promo['name']]] : null;
+            return $promo ? [$this->promoItem($promo, $state, $ctx)] : null;
         }
 
         if ($decision['same_as_last'] || ($state['stage'] === SmsAiFlow::ASKED_SAME && $decision['category'] === 'confirmed' && $decision['items'] === [])) {
-            $form = $state['form'] ?? ($ctx['last_order'])();
-            $items = collect($form['items'] ?? [])->map(fn (array $item) => [
-                'product_id' => null, 'name' => $item['name'], 'quantity' => (int) $item['quantity'], 'total' => (int) $item['quantity'] * (int) $item['price'], 'promo' => null,
-                'variation_id' => $item['variation_id'] ?? null, 'pancake_product_id' => $item['product_id'] ?? null, 'unit_price' => (int) $item['price'],
-            ])->values()->all();
+            $items = self::lastOrderItems($state['form'] ?? ($ctx['last_order'])());
 
             return $items === [] ? null : $items;
         }
@@ -386,13 +386,83 @@ class SmsAiOrderFlow
         foreach ($decision['items'] as $wanted) {
             $product = $this->catalogProduct((string) $wanted['product'], $ctx);
             $quantity = (int) $wanted['quantity'];
-            if (! $product || $product['srp'] <= 0 || $quantity < 1 || $quantity > 20) {
+            if (! $product || $quantity < 1 || $quantity > 20) {
                 return null;
             }
-            $items[] = ['product_id' => $product['id'], 'name' => $product['name'], 'quantity' => $quantity, 'total' => $quantity * $product['srp'], 'promo' => null];
+
+            $promo = $product['id'] === $ctx['product_id'] ? collect($state['offered'])->first(fn (array $promo) => (int) $promo['quantity'] === $quantity) : null;
+            if ($promo) {
+                $items[] = $this->promoItem($promo, $state, $ctx);
+
+                continue;
+            }
+
+            $line = $this->posLine($product['id'], $quantity, $state, $ctx);
+            $bundle = ($line['pos_quantity'] ?? null) === 1;
+            $items[] = ['product_id' => $product['id'], 'name' => $product['name'], 'quantity' => $quantity, 'total' => $bundle ? $line['unit_price'] : null,
+                'promo' => null, 'priced' => $bundle, ...$line];
         }
 
         return $items === [] ? null : $items;
+    }
+
+    /**
+     * A promo they picked: its price, ordered as Pancake's bundle of that many (the difference as a discount).
+     *
+     * @param  array{name: string, price: int, quantity: int}  $promo
+     * @return array<string, mixed>
+     */
+    private function promoItem(array $promo, array $state, array $ctx): array
+    {
+        $quantity = (int) $promo['quantity'];
+
+        return ['product_id' => $ctx['product_id'], 'name' => $ctx['product_name'], 'quantity' => $quantity, 'total' => (int) $promo['price'], 'promo' => $promo['name'],
+            'priced' => true, ...($ctx['product_id'] ? $this->posLine($ctx['product_id'], $quantity, $state, $ctx) : [])];
+    }
+
+    /**
+     * The Pancake line for $pieces of our product: its bundle of that many × 1, else its single piece × $pieces; none
+     * when Pancake has neither (or several products have it and none was on their last order).
+     *
+     * @return array{variation_id?: string, pancake_product_id?: ?string, label?: string, pos_quantity?: int, unit_price?: int}
+     */
+    private function posLine(int $productId, int $pieces, array $state, array $ctx): array
+    {
+        $variations = collect(isset($ctx['bundles']) ? ($ctx['bundles'])($productId) : []);
+        $theirs = collect(($state['form'] ?? [])['items'] ?? [])->pluck('product_id')->filter()->map(fn ($id) => (string) $id)->all();
+
+        foreach ([[$pieces, 1], [1, $pieces]] as [$count, $times]) {
+            $matches = $variations->where('count', $count);
+            $match = $matches->first(fn (array $variation) => in_array((string) $variation['product_id'], $theirs, true))
+                ?? ($matches->pluck('product_id')->unique()->count() === 1 ? $matches->first() : null);
+            if ($match) {
+                return ['variation_id' => $match['variation_id'], 'pancake_product_id' => $match['product_id'], 'label' => $match['label'],
+                    'pos_quantity' => $times, 'unit_price' => (int) $match['price']];
+            }
+        }
+
+        return [];
+    }
+
+    /**
+     * Their last order's items as the customer reads them: a bundle of one product in pieces ("2-HERBAL DROPS" × 1 =
+     * 2 GALLVEX HERBAL DROPS), a mix by its code; each keeps its Pancake line.
+     *
+     * @param  array<string, mixed>|null  $form
+     * @return list<array<string, mixed>>
+     */
+    public static function lastOrderItems(?array $form): array
+    {
+        return collect($form['items'] ?? [])->map(function (array $item) {
+            $label = (string) $item['name'];
+            $count = PancakeBundle::count($label);
+            $times = (int) $item['quantity'];
+
+            return ['product_id' => null, 'name' => $count ? (trim((string) ($item['product'] ?? '')) ?: $label) : $label, 'quantity' => $count ? $count * $times : $times,
+                'total' => $times * (int) $item['price'], 'promo' => null, 'priced' => false,
+                'variation_id' => $item['variation_id'] ?? null, 'pancake_product_id' => $item['product_id'] ?? null, 'label' => $label,
+                'pos_quantity' => $times, 'unit_price' => (int) $item['price']];
+        })->values()->all();
     }
 
     /**
@@ -416,12 +486,13 @@ class SmsAiOrderFlow
     }
 
     /**
-     * The draft's form for Ready to order: their last order's form with the confirmed items (a promo's price as a
-     * discount), and a note of what they confirmed. An item not on their last order is left in the note for the CRA.
+     * The draft's form for Ready to order: their last order's form with the confirmed items as their Pancake lines (a
+     * promo's price as a discount), and a note of what they confirmed. An item with no Pancake line is left in the note
+     * for the CRA ("Add in POS"); a bundle is never ordered more than once for a number of pieces.
      *
      * @return array<string, mixed>
      */
-    public function draftData(array $state, CarbonImmutable $confirmedAt, Closure $productOf): array
+    public function draftData(array $state, CarbonImmutable $confirmedAt): array
     {
         $form = $state['form'] ?? [];
         $items = [];
@@ -429,22 +500,19 @@ class SmsAiOrderFlow
         $missing = [];
 
         foreach ($state['items'] as $item) {
-            if (isset($item['variation_id'])) {
-                $items[] = ['product_id' => $item['pancake_product_id'] ?? null, 'variation_id' => $item['variation_id'], 'name' => $item['name'], 'quantity' => $item['quantity'], 'price' => $item['unit_price']];
-
-                continue;
-            }
-
-            $match = collect($form['items'] ?? [])->first(fn (array $last) => $productOf((string) $last['name']) === $item['product_id']);
-            if (! $match) {
+            if (empty($item['variation_id'])) {
                 $missing[] = $item['quantity'].'x '.$item['name'];
 
                 continue;
             }
 
-            $unit = $item['promo'] ? (int) $match['price'] : intdiv((int) $item['total'], max(1, (int) $item['quantity']));
-            $items[] = [...$match, 'quantity' => (int) $item['quantity'], 'price' => $unit];
-            $discount += max(0, $unit * (int) $item['quantity'] - (int) $item['total']);
+            $times = (int) ($item['pos_quantity'] ?? $item['quantity']);
+            $unit = (int) ($item['unit_price'] ?? 0);
+            $items[] = ['product_id' => $item['pancake_product_id'] ?? null, 'variation_id' => $item['variation_id'], 'name' => $item['label'] ?? $item['name'],
+                'quantity' => $times, 'price' => $unit];
+            if (! empty($item['promo'])) {
+                $discount += max(0, $unit * $times - (int) $item['total']);
+            }
         }
 
         $note = 'Confirmed by text '.$confirmedAt->format('M j, g:i A').': '.str_replace("\n", '; ', self::itemLines($state['items'])).' (AI-assisted)'
@@ -508,7 +576,8 @@ class SmsAiOrderFlow
      */
     public static function itemLines(array $items): string
     {
-        return collect($items)->map(fn (array $item) => $item['quantity'].'x '.$item['name'].($item['promo'] ? ' ('.$item['promo'].')' : '').' - P'.number_format((int) $item['total']))->join("\n");
+        return collect($items)->map(fn (array $item) => $item['quantity'].'x '.$item['name'].($item['promo'] ? ' ('.$item['promo'].')' : '')
+            .($item['total'] !== null ? ' - P'.number_format((int) $item['total']) : ''))->join("\n");
     }
 
     private function reasonCategory(array $decision): string

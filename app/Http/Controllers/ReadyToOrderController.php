@@ -234,7 +234,7 @@ class ReadyToOrderController extends Controller
             if (filled($item['variation_id'] ?? null) && blank($item['name'] ?? null)) {
                 $catalog ??= collect(rescue(fn () => app(PancakeClient::class)->productVariations(), [], false))->keyBy('variation_id');
                 $known = $catalog[$item['variation_id']] ?? null;
-                $item = [...$item, 'name' => $known['name'] ?? 'Product', 'product_id' => $known['product_id'] ?? null, 'price' => $item['price'] ?? $known['price'] ?? 0];
+                $item = [...$item, 'name' => $known['label'] ?? $known['name'] ?? 'Product', 'product_id' => $known['product_id'] ?? null, 'price' => $item['price'] ?? $known['price'] ?? 0];
             }
 
             return $item;

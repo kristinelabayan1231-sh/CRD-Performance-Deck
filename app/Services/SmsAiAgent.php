@@ -275,7 +275,7 @@ class SmsAiAgent
         $draft = null;
         if ($effects['confirmed']) {
             $draft = OrderDraft::create(['phone_key' => $reply->phone_key, 'user_id' => $text->user_id, 'is_ai' => true,
-                'data' => $this->flow->draftData($state, SmsSettings::now(), fn (string $name) => app(ProductCatalog::class)->match($name)?->id)]);
+                'data' => $this->flow->draftData($state, SmsSettings::now())]);
         }
 
         if ($state['stage'] !== null) {
@@ -553,6 +553,8 @@ class SmsAiAgent
             'catalog' => Product::crd()->whereNotNull('srp')->orderBy('name')->get(['id', 'name', 'srp'])
                 ->map(fn (Product $product) => ['id' => $product->id, 'name' => $product->name, 'srp' => (int) round((float) $product->srp)])->all(),
             'last_order' => $lastOrder,
+            // Pancake's variations of a product, by how many pieces each holds: an order of "2 bottles" is its 2-piece bundle.
+            'bundles' => fn (int $productId) => rescue(fn () => app(PancakeBundles::class)->forProduct($productId), [], false),
             'body' => $body,
             'today' => SmsSettings::now()->startOfDay(),
         ];
@@ -594,7 +596,7 @@ class SmsAiAgent
             SmsAiFlow::OFFERED => ($state['note'] === SmsAiFlow::ASKED_PICK ? 'They said yes; we asked which promo. ' : '')
                 ."We sent these promos and wait for their pick (a number):\n".SmsAiOrderFlow::promoLines($state['offered']),
             SmsAiFlow::ASKED_SAME => 'We asked if they will order the same as their last order: '
-                .(collect($state['form']['items'] ?? [])->map(fn (array $item) => $item['quantity'].' '.$item['name'])->join(', ') ?: $ctx['product_name']),
+                .(collect(SmsAiOrderFlow::lastOrderItems($state['form'] ?? null))->map(fn (array $item) => $item['quantity'].' '.$item['name'])->join(', ') ?: $ctx['product_name']),
             SmsAiFlow::CONFIRMING => "We sent this order confirmation and wait for their YES or a change:\n".SmsAiOrderFlow::itemLines($state['items'])
                 ."\nAddress: ".trim(($state['form']['address'] ?? '').' '.($state['form']['location'] ?? '')),
             SmsAiFlow::REASON_ASKED => 'We asked why they will not order now.',

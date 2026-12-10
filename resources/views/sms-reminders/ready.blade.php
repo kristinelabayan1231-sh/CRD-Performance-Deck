@@ -332,14 +332,18 @@
                                 <div class="grid grid-cols-[minmax(0,1fr)_3.5rem_4.75rem] gap-1.5">
                                     <select name="items[{{ $newIndex }}][variation_id]" aria-label="Add a product" class="{{ $field }}">
                                         <option value="">+ Add a product</option>
-                                        @foreach ($products as $product)
-                                            <option value="{{ $product['variation_id'] }}">{{ $product['name'] }} · {{ $peso($product['price']) }}</option>
+                                        @foreach (collect($products)->groupBy('name') as $productName => $variations)
+                                            <optgroup label="{{ $productName }}">
+                                                @foreach ($variations as $product)
+                                                    <option value="{{ $product['variation_id'] }}">{{ $product['label'] ?? $product['name'] }} · {{ $peso($product['price']) }}</option>
+                                                @endforeach
+                                            </optgroup>
                                         @endforeach
                                     </select>
                                     <input type="number" name="items[{{ $newIndex }}][quantity]" min="0" max="999" value="1" aria-label="Quantity of the added product" class="{{ $field }} px-2 tabular-nums">
                                     <input type="number" name="items[{{ $newIndex }}][price]" min="0" placeholder="List" aria-label="Price each of the added product" class="{{ $field }} px-2 tabular-nums">
                                 </div>
-                                <span class="text-[0.6875rem] text-muted">Quantity 0 takes an item off. An added product shows after Save draft.</span>
+                                <span class="text-[0.6875rem] text-muted">Each product is a bundle from Pancake ("2 AudiCure" = 2 bottles): Qty is how many of that bundle. Quantity 0 takes an item off. An added product shows after Save draft.</span>
                             </div>
 
                             @php($itemsTotal = collect($form['items'])->sum(fn ($item) => $item['quantity'] * $item['price']))
