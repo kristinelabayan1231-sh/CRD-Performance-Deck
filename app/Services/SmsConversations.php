@@ -12,6 +12,7 @@ use App\Models\SmsReply;
 use App\Models\SmsTemplate;
 use App\Models\User;
 use Carbon\CarbonImmutable;
+use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Collection;
@@ -27,6 +28,9 @@ class SmsConversations
     public const DAYS = 30;
 
     public const PER_PAGE = 50;
+
+    /** Phone keys per whereIn, so a long list never builds one huge query. */
+    private const CHUNK = 1000;
 
     /**
      * What the Conversations page shows whichever list is open: the chat of $phone (when $user may open it) and the counts.
@@ -114,24 +118,47 @@ class SmsConversations
     }
 
     /**
+     * The grouped customers (groupsOf) but those who reordered since their latest text.
+     *
+     * @param  callable(Builder, string=): Builder  $forCra
+     * @return Collection<string, array{group: string, at: string, waiting_since: ?string}>
+     */
+    private function stillOpen(callable $forCra): Collection
+    {
+        $grouped = $this->groupsOf($forCra);
+
+        return $grouped->except($this->reordered($grouped->keys())->keys()->all());
+    }
+
+    /**
      * How many customers are in each group of the Replies list.
      *
      * @return array<string, int>
      */
-    public function groupCounts(?int $craId): array
+    public function groupCounts(?int $craId, ?CarbonImmutable $day = null): array
     {
-        $groups = $this->groupsOf(fn (Builder $query, string $column = 'user_id') => $query->when($craId, fn (Builder $q) => $q->where($column, $craId)))->countBy('group');
+        $forCra = fn (Builder $query, string $column = 'user_id') => $query->when($craId, fn (Builder $q) => $q->where($column, $craId));
+        $grouped = $this->stillOpen($forCra);
+        $groups = ($day ? $this->onDay($grouped, $forCra, $day, carryOver: true) : $grouped)->countBy('group');
 
         return collect(self::GROUPS)->map(fn ($group, string $key) => (int) ($groups[$key] ?? 0))->all();
     }
 
     /**
+     * Groups still waiting on the CRA: on today's list they stay listed from earlier days, so none get missed.
+     */
+    public const CARRIED_OVER = ['needs', 'yes'];
+
+    /**
      * The threads for $craId (null = every CRA), latest activity first. $show: grouped (everyone who replied, in their
      * groups; $group narrows to one), reply (replies not answered yet), reorder (said YES, no call yet) or all.
+     * Grouped and all leave out customers who reordered since their latest text (reordered()), and with $day (a Manila
+     * day) list only customers with a reply or a typed text that day (all: any text that day); today also keeps
+     * CARRIED_OVER customers from earlier days.
      *
      * @return LengthAwarePaginator<int, array{phone_key: string, name: ?string, number: string, products: string, last_at: CarbonImmutable, last_text: string, kind: ?SmsReply, open: int, group: ?string, waiting_since: ?CarbonImmutable}>
      */
-    public function threads(?int $craId, string $show, ?string $search, int $page, ?string $group = null): LengthAwarePaginator
+    public function threads(?int $craId, string $show, ?string $search, int $page, ?string $group = null, ?CarbonImmutable $day = null): LengthAwarePaginator
     {
         $since = now()->subDays(self::DAYS);
         $forCra = fn (Builder $query, string $column = 'user_id') => $query->when($craId, fn (Builder $q) => $q->where($column, $craId));
@@ -139,15 +166,23 @@ class SmsConversations
         $replies = $forCra(SmsReply::whereNotNull('restock_reminder_id')->where('received_at', '>=', $since));
         // Unanswered replies stay listed however old, so the list always matches its count.
         $open = $forCra(SmsReply::needsAnswer());
-        $grouped = $show === 'grouped' ? $this->groupsOf($forCra)->when($group, fn (Collection $rows) => $rows->where('group', $group)) : null;
+        $grouped = null;
+        if ($show === 'grouped') {
+            $grouped = $this->stillOpen($forCra);
+            $grouped = ($day ? $this->onDay($grouped, $forCra, $day, carryOver: true) : $grouped)
+                ->when($group, fn (Collection $rows) => $rows->where('group', $group));
+        }
         $last = match ($show) {
-            'grouped' => $this->withLastActivity($grouped, $this->lastActivity($forCra, $replies)),
+            'grouped' => $day ? $grouped->map(fn (array $row) => $row['day_at']) : $this->withLastActivity($grouped, $this->lastActivity($forCra, $replies)),
             'reply' => (clone $open)->selectRaw('phone_key, max(received_at) as last_at')->groupBy('phone_key')->pluck('last_at', 'phone_key'),
             'reorder' => $forCra(SmsReply::wantsToReorder())->selectRaw('phone_key, max(received_at) as last_at')->groupBy('phone_key')->pluck('last_at', 'phone_key'),
             'ai' => $forCra(self::aiHandling())->selectRaw('phone_key, max(updated_at) as last_at')->groupBy('phone_key')->pluck('last_at', 'phone_key'),
             'ready' => $this->readyToOrder($forCra),
-            default => $this->lastActivity($forCra, $replies),
+            default => $day ? $this->activityBetween($forCra, ...$this->dayBounds($day)) : $this->lastActivity($forCra, $replies),
         };
+        if ($show === 'all') {
+            $last = $last->except($this->reordered($last->keys())->keys()->all());
+        }
 
         if ($search !== null && trim($search) !== '') {
             $term = trim($search);
@@ -325,11 +360,26 @@ class SmsConversations
      */
     private function lastActivity(callable $forCra, Builder $replies): Collection
     {
-        $since = now()->subDays(self::DAYS);
-        $sent = $forCra(RestockReminder::where('status', RestockReminder::SENT)->where('sent_at', '>=', $since))
+        return $this->activityBetween($forCra, now()->subDays(self::DAYS), null, $replies);
+    }
+
+    /**
+     * Each customer's latest text sent, typed or received from $from (to $to). Without $replies, replies to our texts.
+     * With $withSent false, only replies and texts the CRA typed (the automatic texts left out).
+     *
+     * @param  callable(Builder, string=): Builder  $forCra
+     * @return Collection<string, string> phone key => latest time
+     */
+    private function activityBetween(callable $forCra, CarbonInterface $from, ?CarbonInterface $to, ?Builder $replies = null, bool $withSent = true): Collection
+    {
+        $since = $from;
+        $replies ??= $forCra(SmsReply::whereNotNull('restock_reminder_id')->where('received_at', '>=', $since)
+            ->when($to, fn (Builder $q) => $q->where('received_at', '<=', $to)));
+        $sent = ! $withSent ? collect() : $forCra(RestockReminder::where('status', RestockReminder::SENT)->where('sent_at', '>=', $since)
+            ->when($to, fn (Builder $q) => $q->where('sent_at', '<=', $to)))
             ->selectRaw('phone_key, max(sent_at) as last_at')->groupBy('phone_key')->pluck('last_at', 'phone_key');
         $typed = $forCra(SmsMessage::join('restock_reminders', 'restock_reminders.id', '=', 'sms_messages.restock_reminder_id')
-            ->where('sms_messages.sent_at', '>=', $since), 'sms_messages.phone_user_id')
+            ->where('sms_messages.sent_at', '>=', $since)->when($to, fn (Builder $q) => $q->where('sms_messages.sent_at', '<=', $to)), 'sms_messages.phone_user_id')
             ->selectRaw('restock_reminders.phone_key, max(sms_messages.sent_at) as last_at')->groupBy('restock_reminders.phone_key')->pluck('last_at', 'phone_key');
         $received = (clone $replies)->selectRaw('phone_key, max(received_at) as last_at')->groupBy('phone_key')->pluck('last_at', 'phone_key');
 
@@ -341,6 +391,95 @@ class SmsConversations
         }
 
         return $last;
+    }
+
+    /**
+     * The start and end of $day (a Manila day), in UTC as the texts are saved.
+     *
+     * @return array{0: CarbonImmutable, 1: CarbonImmutable}
+     */
+    private function dayBounds(CarbonImmutable $day): array
+    {
+        $start = CarbonImmutable::parse($day->toDateString(), config('segmentation.timezone'));
+
+        return [$start->utc(), $start->endOfDay()->utc()];
+    }
+
+    /**
+     * The grouped customers with a reply, or a text the CRA typed, on $day; each with day_at, their latest that day.
+     * With $carryOver, today also keeps CARRIED_OVER customers from earlier days, at their latest time.
+     *
+     * @param  Collection<string, array{group: string, at: string, waiting_since: ?string}>  $grouped
+     * @param  callable(Builder, string=): Builder  $forCra
+     * @return Collection<string, array{group: string, at: string, waiting_since: ?string, day_at: string}>
+     */
+    private function onDay(Collection $grouped, callable $forCra, CarbonImmutable $day, bool $carryOver = false): Collection
+    {
+        [$from, $to] = $this->dayBounds($day);
+        $onDay = $this->activityBetween($forCra, $from, $to, withSent: false);
+        $isToday = $day->toDateString() === CarbonImmutable::now(config('segmentation.timezone'))->toDateString();
+
+        return $grouped
+            ->filter(fn (array $row, string $key) => isset($onDay[$key]) || ($carryOver && $isToday && in_array($row['group'], self::CARRIED_OVER, true)))
+            ->map(fn (array $row, string $key) => [...$row, 'day_at' => (string) ($onDay[$key] ?? $row['at'])])
+            ->sort(fn (array $a, array $b) => strcmp($b['day_at'], $a['day_at']));
+    }
+
+    /**
+     * How many customers who replied in the last DAYS days left the list because they reordered on $day (a Manila day).
+     */
+    public function reorderedOn(?int $craId, CarbonImmutable $day): int
+    {
+        [$from, $to] = $this->dayBounds($day);
+        $replied = SmsReply::whereNotNull('restock_reminder_id')->where('received_at', '>=', now()->subDays(self::DAYS))
+            ->when($craId, fn (Builder $q) => $q->where('user_id', $craId))->distinct()->pluck('phone_key');
+
+        return $this->reordered($replied)->filter(fn (string $at) => $at >= $from->toDateTimeString() && $at <= $to->toDateTimeString())->count();
+    }
+
+    /**
+     * Customers who reordered since the latest text sent to them (or in the last DAYS days, before any was sent): marked
+     * reordered (Mark reordered, Create order) or a Pancake order (not canceled or deleted). They are in Orders
+     * Confirmed now, and come back with their next restock text; a reply still to answer after the reorder keeps them.
+     *
+     * @param  iterable<string>  $phoneKeys  the customers to check
+     * @return Collection<string, string> phone key => when they reordered (UTC)
+     */
+    public function reordered(iterable $phoneKeys): Collection
+    {
+        $since = now()->subDays(self::DAYS)->utc()->toDateTimeString();
+        $marked = collect();
+        $ordered = collect();
+        foreach (collect($phoneKeys)->map(fn ($key) => (string) $key)->unique()->chunk(self::CHUNK) as $keys) {
+            $keys = $keys->values()->all();
+            $marked = $marked->union(RestockReminder::whereIn('phone_key', $keys)->where('reordered_at', '>=', $since)
+                ->selectRaw('phone_key, max(reordered_at) as at')->groupBy('phone_key')->pluck('at', 'phone_key'));
+            $ordered = $ordered->union(PancakeOrder::counted()->whereIn('phone_key', $keys)->where('ordered_at', '>=', $since)
+                ->selectRaw('phone_key, max(ordered_at) as at')->groupBy('phone_key')->pluck('at', 'phone_key'));
+        }
+
+        $reorderedAt = collect();
+        foreach ([$marked, $ordered] as $times) {
+            foreach ($times as $key => $at) {
+                $reorderedAt[(string) $key] = max($reorderedAt[(string) $key] ?? '', (string) $at);
+            }
+        }
+        if ($reorderedAt->isEmpty()) {
+            return $reorderedAt;
+        }
+
+        $lastSent = collect();
+        $openAfter = collect();
+        foreach ($reorderedAt->keys()->chunk(self::CHUNK) as $keys) {
+            $keys = $keys->values()->all();
+            $lastSent = $lastSent->union(RestockReminder::where('status', RestockReminder::SENT)->whereIn('phone_key', $keys)
+                ->selectRaw('phone_key, max(sent_at) as at')->groupBy('phone_key')->pluck('at', 'phone_key'));
+            $openAfter = $openAfter->union(SmsReply::needsAnswer()->whereIn('phone_key', $keys)
+                ->selectRaw('phone_key, max(received_at) as at')->groupBy('phone_key')->pluck('at', 'phone_key'));
+        }
+
+        return $reorderedAt->filter(fn (string $at, string $key) => $at >= (string) ($lastSent[$key] ?? $since)
+            && (! isset($openAfter[$key]) || (string) $openAfter[$key] <= $at));
     }
 
     /**

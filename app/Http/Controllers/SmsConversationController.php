@@ -19,6 +19,7 @@ use App\Services\SmsReplyFollowUps;
 use App\Services\SmsSender;
 use App\Support\SmsAiSettings;
 use App\Support\SmsSettings;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -44,13 +45,25 @@ class SmsConversationController extends Controller
             'q' => ['nullable', 'string', 'max:100'],
             'phone' => ['nullable', 'string', 'max:20'],
             'all' => ['nullable', 'boolean'],
+            // The Show dropdown: a group, or "all" for everyone texted.
+            'filter' => ['nullable', Rule::in([...array_keys(SmsConversations::GROUPS), 'all'])],
+            'day' => ['nullable', 'date_format:Y-m-d'],
         ]);
         $craId = $user->can('sms_reminders.view_all') ? ($filters['cra'] ?? null) : $user->id;
+        if (array_key_exists('filter', $filters)) {
+            $filters['show'] = $filters['filter'] === 'all' ? 'all' : 'grouped';
+            $filters['group'] = $filters['filter'] === 'all' ? null : $filters['filter'];
+        }
         // Everyone who replied, in groups (Needs an answer first); "All" lists everyone texted too.
         $show = $filters['show'] ?? 'grouped';
         $group = $show === 'grouped' ? ($filters['group'] ?? null) : null;
+        // One day at a time, today unless picked; a search looks through every day.
+        $tz = config('segmentation.timezone');
+        $today = CarbonImmutable::now($tz)->startOfDay();
+        $day = isset($filters['day']) ? CarbonImmutable::parse($filters['day'], $tz)->min($today) : $today;
+        $listDay = filled($filters['q'] ?? null) ? null : $day;
 
-        $threads = $conversations->threads($craId, $show, $filters['q'] ?? null, max(1, $request->integer('page', 1)), $group);
+        $threads = $conversations->threads($craId, $show, $filters['q'] ?? null, max(1, $request->integer('page', 1)), $group, $listDay);
 
         return view('sms-reminders.conversations', [
             ...$conversations->page($user, $craId, $filters['phone'] ?? $threads->first()['phone_key'] ?? null, (bool) ($filters['all'] ?? false)),
@@ -58,7 +71,11 @@ class SmsConversationController extends Controller
             'threads' => $threads,
             'show' => $show,
             'group' => $group,
-            'groupCounts' => $show === 'grouped' ? $conversations->groupCounts($craId) : [],
+            'day' => $day,
+            'listDay' => $listDay,
+            'isToday' => $day->equalTo($today),
+            'reorderedOnDay' => $conversations->reorderedOn($craId, $day),
+            'groupCounts' => $show === 'grouped' ? $conversations->groupCounts($craId, $listDay) : [],
         ]);
     }
 
