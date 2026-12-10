@@ -1263,6 +1263,60 @@ class SmsRemindersTest extends TestCase
             ->assertSee(route('sms-reminders.send-now'), false)->assertDontSeeText('Pick a CRA to send their texts');
     }
 
+    public function test_customers_who_reordered_after_their_text_leave_the_conversations_list_until_texted_again(): void
+    {
+        $replied = function (string $phone, bool $handled = true): string {
+            $reply = $this->reply($this->anna, $phone, SmsReply::OTHER, 'Salamat po', $handled);
+            $reply->update(['received_at' => now()->subHour()]);
+            RestockReminder::where('phone_key', $reply->phone_key)->update(['status' => RestockReminder::SENT, 'sent_at' => now()->subHours(2)]);
+
+            return $reply->phone_key;
+        };
+        $order = fn (string $phoneKey, string $id, ?int $status = null) => PancakeOrder::create(['pancake_order_id' => $id, 'phone_key' => $phoneKey,
+            'ordered_on' => '2026-11-20', 'ordered_at' => now(), 'status' => $status, 'items' => [['name' => 'Clear Sight 3.0', 'qty' => 1]]]);
+        $marked = $replied('09170000001', handled: false);
+        $orderedInPancake = $replied('09170000002');
+        $canceled = $replied('09170000003');
+        $repliedAgain = $replied('09170000004');
+        $this->actingAs($this->anna)->post(route('sms-reminders.conversations.reordered', $marked));
+        $order($orderedInPancake, 'POS-1');
+        $order($canceled, 'POS-2', PancakeOrder::CANCELED);
+        $order($repliedAgain, 'POS-3');
+        SmsReply::create(['user_id' => $this->anna->id, 'restock_reminder_id' => RestockReminder::firstWhere('phone_key', $repliedAgain)->id, 'phone_key' => $repliedAgain,
+            'phone_number' => '09170000004', 'body' => 'Kailan po darating?', 'kind' => SmsReply::OTHER, 'received_at' => now()->addMinute()]);
+        $listed = fn (array $query = []) => $this->actingAs($this->anna)->get(route('sms-reminders.conversations.index', $query))->assertOk()
+            ->viewData('threads')->pluck('phone_key')->sort()->values()->all();
+
+        $this->assertSame([$canceled, $repliedAgain], $listed());
+        $this->assertSame([$canceled, $repliedAgain], $listed(['filter' => 'all']));
+        $this->get(route('sms-reminders.conversations.index'))->assertSee('reordered today · now in Orders Confirmed')
+            ->assertViewHas('reorderedOnDay', 2)->assertViewHas('groupCounts', fn (array $counts) => $counts['answered'] === 1 && $counts['needs'] === 1);
+
+        // Their next restock text brings them back.
+        RestockReminder::where('phone_key', $orderedInPancake)->update(['sent_at' => now()->addMinutes(5)]);
+        $this->travel(10)->minutes();
+        $this->assertSame([$orderedInPancake, $canceled, $repliedAgain], $listed());
+    }
+
+    public function test_the_conversations_list_shows_one_day_and_keeps_waiting_replies_on_today(): void
+    {
+        $yesterday = $this->reply($this->anna, '09170000001', SmsReply::OTHER, 'Ok po', handled: true);
+        $yesterday->update(['received_at' => now()->subDay()]);
+        $waiting = $this->reply($this->anna, '09170000002', SmsReply::OTHER, 'Magkano po?');
+        $waiting->update(['received_at' => now()->subDays(3)]);
+        $today = $this->reply($this->anna, '09170000003', SmsReply::OTHER, 'Salamat', handled: true);
+        $listed = fn (array $query = []) => $this->actingAs($this->anna)->get(route('sms-reminders.conversations.index', $query))->assertOk()
+            ->viewData('threads')->pluck('phone_key')->sort()->values()->all();
+
+        $this->assertSame([$waiting->phone_key, $today->phone_key], $listed());
+        $this->assertSame([$yesterday->phone_key], $listed(['day' => '2026-11-19']));
+        $this->assertSame([$waiting->phone_key], $listed(['filter' => 'needs']));
+        // A search looks through every day; a day ahead shows today.
+        $this->assertSame([$yesterday->phone_key], $listed(['q' => 'Maria Santos 1']));
+        $this->assertSame([$waiting->phone_key, $today->phone_key], $listed(['day' => '2026-11-25']));
+        $this->get(route('sms-reminders.conversations.index', ['filter' => 'nope']))->assertSessionHasErrors('filter');
+    }
+
     public function test_mark_reordered_cancels_the_waiting_texts_and_can_be_undone(): void
     {
         $phoneKey = $this->delivered('09170000001', cra: $this->anna);

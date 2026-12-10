@@ -3,7 +3,7 @@
 
     $control = 'h-9 rounded-lg border border-line bg-white px-2.5 text-sm focus:border-brand-500 focus:ring-2 focus:ring-brand-200 focus:outline-none';
     $tz = config('segmentation.timezone');
-    $query = fn (array $extra) => array_filter([...request()->only(['cra', 'show', 'group', 'q']), ...$extra], fn ($value) => $value !== null && $value !== '');
+    $query = fn (array $extra) => array_filter([...request()->only(['cra', 'show', 'group', 'filter', 'day', 'q']), ...$extra], fn ($value) => $value !== null && $value !== '');
     $replyGroups = \App\Services\SmsConversations::GROUPS;
     $group ??= null;
     $groupCounts ??= [];
@@ -79,29 +79,45 @@
                         </select>
                     @endcan
                     @endif
-                    <input type="hidden" name="show" value="{{ $show }}">
-                    @if ($group)<input type="hidden" name="group" value="{{ $group }}">@endif
-                    {{-- Everyone who replied, grouped (Needs an answer first); a group alone; or everyone texted --}}
-                    <div class="flex flex-wrap gap-1.5" aria-label="Groups">
-                        <a href="{{ route('sms-reminders.conversations.index', $query(['show' => null, 'group' => null, 'phone' => null, 'page' => null])) }}"
-                           @class(['rounded-lg border px-2.5 py-1 text-xs font-semibold', 'border-brand-500 bg-brand-50 text-brand-700' => $show === 'grouped' && ! $group, 'border-line text-muted hover:border-brand-400 hover:text-brand-600' => ! ($show === 'grouped' && ! $group)])>Replies</a>
-                        @foreach ($replyGroups as $value => [$name])
-                            @continue($show === 'grouped' && ($groupCounts[$value] ?? 0) === 0 && $group !== $value)
-                            <a href="{{ route('sms-reminders.conversations.index', $query(['show' => null, 'group' => $value, 'phone' => null, 'page' => null])) }}"
-                               @class(['rounded-lg border px-2.5 py-1 text-xs font-semibold tabular-nums',
-                                   'border-brand-500 bg-brand-50 text-brand-700' => $group === $value,
-                                   'border-coral/60 bg-coral/10 text-coral-700' => $value === 'needs' && $group !== $value,
-                                   'border-line text-muted hover:border-brand-400 hover:text-brand-600' => $value !== 'needs' && $group !== $value])>{{ \Illuminate\Support\Str::before($name, ' ·') }}@if ($show === 'grouped') · {{ $groupCounts[$value] ?? 0 }}@endif</a>
-                        @endforeach
-                        <a href="{{ route('sms-reminders.conversations.index', $query(['show' => 'all', 'group' => null, 'phone' => null, 'page' => null])) }}"
-                           @class(['rounded-lg border px-2.5 py-1 text-xs font-semibold', 'border-brand-500 bg-brand-50 text-brand-700' => $show === 'all', 'border-line text-muted hover:border-brand-400 hover:text-brand-600' => $show !== 'all'])>All texted</a>
+                    {{-- One day at a time (today unless picked); the groups in one dropdown --}}
+                    <div class="grid grid-cols-2 gap-2">
+                        <label class="grid gap-1">
+                            <span class="text-[0.6875rem] font-semibold text-muted">Date</span>
+                            <input type="date" name="day" value="{{ $day->toDateString() }}" max="{{ now($tz)->toDateString() }}" min="{{ now($tz)->subDays(\App\Services\SmsConversations::DAYS)->toDateString() }}"
+                                   onchange="this.form.submit()" class="{{ $control }} w-full">
+                        </label>
+                        <label class="grid gap-1">
+                            <span class="text-[0.6875rem] font-semibold text-muted">Show</span>
+                            <select name="filter" onchange="this.form.submit()" class="{{ $control }} w-full">
+                                <option value="" @selected($show === 'grouped' && ! $group)>All replies</option>
+                                @foreach ($replyGroups as $value => [$name])
+                                    <option value="{{ $value }}" @selected($group === $value)>{{ $name }}@if ($show === 'grouped') · {{ $groupCounts[$value] ?? 0 }}@endif</option>
+                                @endforeach
+                                <option value="all" @selected($show === 'all')>All texted</option>
+                            </select>
+                        </label>
                     </div>
-                    @if ($show === 'grouped')
-                        <p class="text-[0.6875rem] text-muted">Latest first. The dot shows each customer's group.</p>
-                    @endif
+                    <p class="text-[0.6875rem] text-muted">
+                        @if (! $listDay)
+                            Searching every day.
+                        @elseif ($isToday && $show === 'grouped')
+                            Latest first. Replies still waiting from earlier days stay on today.
+                        @else
+                            {{ $day->format('M j') }} · latest first.
+                        @endif
+                        @if ($show === 'grouped') The dot shows each customer's group.@endif
+                    </p>
                 </form>
+                @if ($reorderedOnDay > 0)
+                    {{-- Customers who reordered leave the list: they're in Orders Confirmed until their next restock text --}}
+                    <a href="{{ route('sms-reminders.orders-confirmed.index', array_filter(['from' => $day->toDateString(), 'to' => $day->toDateString(), 'cra' => request('cra')])) }}"
+                       class="flex items-center justify-between gap-2 border-b border-line bg-canvas px-4 py-2 text-xs text-muted hover:text-brand-600">
+                        <span><b class="text-ink tabular-nums">{{ number_format($reorderedOnDay) }}</b> reordered {{ $isToday ? 'today' : 'on '.$day->format('M j') }} · now in Orders Confirmed</span>
+                        <span aria-hidden="true">→</span>
+                    </a>
+                @endif
                 @if ($threads->isEmpty())
-                    <p class="px-4 py-10 text-center text-sm text-muted">{{ match ($show) { 'grouped' => $group ? 'Nobody in this group.' : 'No replies in the last '.\App\Services\SmsConversations::DAYS.' days.', 'reply' => 'No replies waiting for an answer.', 'reorder' => 'Nobody is waiting for a reorder call.', 'ai' => 'The AI isn\'t in the middle of any chat.', default => 'No texts in the last '.\App\Services\SmsConversations::DAYS.' days.' } }}</p>
+                    <p class="px-4 py-10 text-center text-sm text-muted">{{ match ($show) { 'grouped' => $group ? 'Nobody in this group'.($listDay ? ' on '.$day->format('M j') : '').'.' : ($listDay ? 'No replies on '.$day->format('M j').'.' : 'No replies in the last '.\App\Services\SmsConversations::DAYS.' days.'), 'reply' => 'No replies waiting for an answer.', 'reorder' => 'Nobody is waiting for a reorder call.', 'ai' => 'The AI isn\'t in the middle of any chat.', default => $listDay ? 'No texts on '.$day->format('M j').'.' : 'No texts in the last '.\App\Services\SmsConversations::DAYS.' days.' } }}</p>
                 @else
                     <ul class="max-h-[36rem] divide-y divide-line overflow-y-auto">
                         @foreach ($threads as $row)
@@ -121,7 +137,7 @@
                                         @if ($row['waiting_since'])
                                             <span class="shrink-0 text-xs font-bold text-coral-700">waiting {{ $row['waiting_since']->diffForHumans(now(), \Carbon\CarbonInterface::DIFF_ABSOLUTE, true) }}</span>
                                         @else
-                                            <span class="shrink-0 text-xs text-muted">{{ $row['last_at']->timezone($tz)->isToday() ? $row['last_at']->timezone($tz)->format('g:i A') : $row['last_at']->timezone($tz)->format('M j') }}</span>
+                                            <span class="shrink-0 text-xs text-muted">{{ $row['last_at']->timezone($tz)->isSameDay($day) ? $row['last_at']->timezone($tz)->format('g:i A') : $row['last_at']->timezone($tz)->format('M j') }}</span>
                                         @endif
                                     </span>
                                     <span class="truncate text-xs text-muted">{{ $row['last_text'] }}</span>
