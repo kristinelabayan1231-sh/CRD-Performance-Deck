@@ -9,14 +9,14 @@
 <x-dynamic-component :component="request()->boolean('embed') ? 'layouts.bare' : 'layouts.app'" title="SMS Templates">
     <div @class(['space-y-4', 'p-5' => request()->boolean('embed')])>
         {{-- The Exclusive Lead Tracker's own header for an exclusive CRA's texts; nothing inside its Settings (embed) --}}
-        @php($exclusiveHeaderCra = auth()->user()->can('exclusive_leads.view') ? \App\Support\SmsSettings::exclusiveCra(auth()->user()) : null)
+        @php($exclusiveHeaderCra = ($onExclusiveTracker = \App\Support\SmsSettings::onExclusiveTracker(auth()->user())) ? \App\Support\SmsSettings::shownCra(auth()->user()) : null)
         @if (request()->boolean('embed'))
-        @elseif ($exclusiveHeaderCra)
+        @elseif ($onExclusiveTracker)
             @include('exclusive-leads._header', ['headerCra' => $exclusiveHeaderCra, 'tab' => 'none', 'sub' => null])
         @else
         <header class="flex flex-wrap items-end justify-between gap-4">
             <div>
-                <h1 class="text-xl font-semibold">{{ \App\Support\SmsSettings::exclusiveCra(auth()->user()) ? 'Exclusive Lead Tracker' : 'Segmentation Tracker' }} <span class="text-sm font-normal text-muted">· SMS Templates</span></h1>
+                <h1 class="text-xl font-semibold">Segmentation Tracker <span class="text-sm font-normal text-muted">· SMS Templates</span></h1>
                 <p class="text-sm text-muted">{{ $isOwn ? 'Your own texts: no one else sees or changes them.' : ($owner ? $owner->displayName()."'s own texts." : 'No CRA yet.') }} Reminders: each customer gets the closest fit (product + customer type, then product, then customer type, then "Any"); your template is used even when the customer's product already ran out. With no template, the built-in default is sent, or the general text from Settings → SMS Reminders when the product already ran out. Follow-ups: each customer's automatic follow-ups use the text for the product of their last order.</p>
             </div>
         </header>

@@ -11,14 +11,14 @@
 <x-dynamic-component :component="request()->boolean('embed') ? 'layouts.bare' : 'layouts.app'" title="SMS Reminders">
     <div @class(['space-y-4', 'p-5' => request()->boolean('embed')])>
         {{-- The Exclusive Lead Tracker's own header for an exclusive CRA's texts; nothing inside its Settings (embed) --}}
-        @php($exclusiveHeaderCra = auth()->user()->can('exclusive_leads.view') ? \App\Support\SmsSettings::exclusiveCra(auth()->user()) : null)
+        @php($exclusiveHeaderCra = ($onExclusiveTracker = \App\Support\SmsSettings::onExclusiveTracker(auth()->user())) ? \App\Support\SmsSettings::shownCra(auth()->user()) : null)
         @if (request()->boolean('embed'))
-        @elseif ($exclusiveHeaderCra)
+        @elseif ($onExclusiveTracker)
             @include('exclusive-leads._header', ['headerCra' => $exclusiveHeaderCra, 'tab' => 'leads', 'sub' => 'texts'])
         @else
         <header class="flex flex-wrap items-end justify-between gap-4">
             <div>
-                <h1 class="text-xl font-semibold">{{ \App\Support\SmsSettings::exclusiveCra(auth()->user()) ? 'Exclusive Lead Tracker' : 'Segmentation Tracker' }} <span class="text-sm font-normal text-muted">· Today's texts</span></h1>
+                <h1 class="text-xl font-semibold">Segmentation Tracker <span class="text-sm font-normal text-muted">· Today's texts</span></h1>
                 <p class="text-sm text-muted">The customers on each CRA's tracker list for <span class="font-semibold text-ink">{{ $leadDay->format('D, M j') }}</span> (Segmentation and Exclusive Lead Tracker), one text each from their CRA's own phone, so fewer need a call. Each window sends half list texts, half follow-ups, today's before those carried over; texts carried over more than {{ config('sms_reminders.carry_days') }} days wait for the CRA to send by hand.</p>
             </div>
         </header>
@@ -43,7 +43,7 @@
                 Reminder day
                 <input type="date" name="date" value="{{ $day->toDateString() }}" onchange="{{ $submit }}" class="{{ $control }} text-ink normal-case">
             </label>
-            @if ($exclusiveHeaderCra)
+            @if ($onExclusiveTracker)
                 {{-- The Exclusive Lead Tracker's header picks the CRA --}}
                 <input type="hidden" name="cra" value="{{ $craId }}">
             @elseif ($canViewAll)

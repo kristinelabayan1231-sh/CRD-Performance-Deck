@@ -1,7 +1,7 @@
 {{-- Exclusive Lead Tracker → Orders Confirmed: orders customers made within 7 days after our texts, by the day they ordered. --}}
 @php
     $control = 'h-9 rounded-lg border border-line bg-white px-2.5 text-sm focus:border-brand-500 focus:ring-2 focus:ring-brand-200 focus:outline-none';
-    $exclusiveHeaderCra = auth()->user()->can('exclusive_leads.view') ? \App\Support\SmsSettings::exclusiveCra(auth()->user()) : null;
+    $exclusiveHeaderCra = ($onExclusiveTracker = \App\Support\SmsSettings::onExclusiveTracker(auth()->user())) ? \App\Support\SmsSettings::shownCra(auth()->user()) : null;
     $base = array_filter(['cra' => request('cra'), 'sort' => $sort !== 'newest' ? $sort : null, 'period' => $period, 'from' => $period ? null : $from->toDateString(), 'to' => $period ? null : $to->toDateString()]);
     $peso = fn (float $amount) => '₱'.number_format($amount);
     $pct = fn (int $part) => $counts['all'] ? round($part / $counts['all'] * 100) : 0;
@@ -20,8 +20,8 @@
 
 <x-layouts.app title="Orders Confirmed">
     <div class="space-y-4">
-        @if ($exclusiveHeaderCra)
-            @include('exclusive-leads._header', ['headerCra' => $exclusiveHeaderCra, 'tab' => 'confirmed', 'sub' => null])
+        @if ($onExclusiveTracker)
+            @include('exclusive-leads._header', ['headerCra' => $exclusiveHeaderCra, 'tab' => 'confirmed', 'allCras' => true, 'sub' => null])
         @else
             <header><h1 class="text-xl font-semibold">Orders Confirmed</h1></header>
         @endif
@@ -43,7 +43,10 @@
                     <option value="oldest" @selected($sort === 'oldest')>Oldest date first</option>
                 </select>
             </label>
-            @if ($cras->isNotEmpty())
+            {{-- On the Exclusive Lead Tracker its header picks the CRA (or All CRAs) --}}
+            @if ($onExclusiveTracker)
+                <input type="hidden" name="cra" value="{{ request('cra') }}">
+            @elseif ($cras->isNotEmpty())
                 <label class="grid gap-1 text-xs font-semibold">CRA
                     <select name="cra" class="{{ $control }}">
                         <option value="">All CRAs</option>
