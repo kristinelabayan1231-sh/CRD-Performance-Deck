@@ -558,7 +558,7 @@ class SmsAiAgentTest extends TestCase
         $this->assertSame(SmsAiFlow::DONE, $this->flow()->stage);
     }
 
-    public function test_a_product_question_goes_to_the_cra_unanswered_by_the_ai(): void
+    public function test_a_product_question_or_feedback_goes_to_the_cra_with_no_text_from_the_ai(): void
     {
         $this->text('09170000001');
         $this->brain->says('needs_cra', ['summary' => 'Asks how to take it']);
@@ -567,19 +567,19 @@ class SmsAiAgentTest extends TestCase
 
         $reply = SmsReply::sole();
         $this->assertSame([SmsReply::OTHER, null], [$reply->kind, $reply->handled_at]);
-        $this->assertSame(['Sige po Maria, may tatawag po sa inyo na personal order assistant para masagot ito. Salamat po!'], $this->textsSent());
+        $this->assertSame([], $this->textsSent());
         $this->assertSame([SmsAiFlow::HANDED_OVER, 'Asks how to take it'], [$this->flow()->stage, $this->flow()->note]);
         $this->assertTrue(SmsAiTakeover::has('9170000001'));
     }
 
-    public function test_an_unclear_reply_goes_straight_to_the_cra_without_asking_again(): void
+    public function test_an_unclear_reply_goes_straight_to_the_cra_with_no_text(): void
     {
         $this->text('09170000001');
         $this->brain->says('unclear', []);
 
         $this->reply('09170000001', 'hmm sige');
 
-        $this->assertSame(['Sige po Maria, may tatawag po sa inyo na personal order assistant para masagot ito. Salamat po!'], $this->textsSent());
+        $this->assertSame([], $this->textsSent());
         $this->assertSame([SmsAiFlow::HANDED_OVER, 'Unclear'], [$this->flow()->stage, $this->flow()->note]);
         $this->assertTrue(SmsAiTakeover::has('9170000001'));
     }

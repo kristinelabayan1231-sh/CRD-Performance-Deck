@@ -53,7 +53,7 @@ class SmsAiOrderFlow
 
         // They asked for a call: "To Call", to the CRA whatever was going on.
         if ($category === 'wants_call') {
-            return $this->handOver($state, 'To Call', $ctx);
+            return $this->handOver($state, 'To Call', $ctx, askedForCall: true);
         }
 
         return match ($state['stage']) {
@@ -315,14 +315,20 @@ class SmsAiOrderFlow
     }
 
     /**
-     * To the CRA: the AI stops answering this customer. One from taking an order waits in Ready to order.
+     * To the CRA: the AI stops answering this customer. One from taking an order waits in Ready to order. Mid-order they
+     * hear a call will process it; one who asked for a call hears a call is coming; anything else (feedback, a
+     * complaint, a question, a vague reply) gets no text: CRAs call to confirm orders, not to answer those.
      */
-    private function handOver(array $state, string $note, array $ctx, ?bool $ordering = null): array
+    private function handOver(array $state, string $note, array $ctx, ?bool $ordering = null, bool $askedForCall = false): array
     {
         $ordering ??= in_array($state['stage'], SmsAiFlow::ORDERING, true);
+        $text = match (true) {
+            $ordering => 'hand_over',
+            $askedForCall => 'hand_over_other',
+            default => null,
+        };
 
-        // Mid-order: the call processes their order; otherwise it only answers them.
-        return $this->result([...$state, 'stage' => SmsAiFlow::HANDED_OVER, 'note' => mb_substr($note, 0, 250)], [$this->text($ordering ? 'hand_over' : 'hand_over_other', $ctx)],
+        return $this->result([...$state, 'stage' => SmsAiFlow::HANDED_OVER, 'note' => mb_substr($note, 0, 250)], $text ? [$this->text($text, $ctx)] : [],
             $ordering ? SmsReply::YES : SmsReply::OTHER, false, takeover: true, event: 'Handed to the CRA: '.$note);
     }
 
