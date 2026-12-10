@@ -90,7 +90,7 @@ class ExclusiveFsaCustomers
      *
      * @return Closure(?string, ?string): bool
      */
-    private function craPageMatcher(): Closure
+    public function craPageMatcher(): Closure
     {
         $pages = PancakePage::get(['name', 'page_id'])->pluck('name', 'page_id')->all() + config('exclusive_leads.page_leads.pages', []);
         $normalize = fn (?string $name) => Str::lower(Str::squish((string) $name));

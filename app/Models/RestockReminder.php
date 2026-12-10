@@ -2,12 +2,14 @@
 
 namespace App\Models;
 
+use App\Services\ExclusiveLeads;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\DB;
 
 /**
  * One customer's text for one day, for their CRA: a reminder for their leads on the CRA's tracker list that day
@@ -162,6 +164,23 @@ class RestockReminder extends Model
      * those running out in the next 7 days, then the rest, then lapsed ones (ran out lapsed_days or more ago); within each,
      * the latest day first.
      */
+    /**
+     * Follow-ups first, then for a freshest-first CRA (config exclusive_leads.freshest_first) texts for the last_products
+     * after the rest; then orderByPriority().
+     */
+    public function scopeOrderByPriorityFor(Builder $query, CarbonImmutable $today, User $cra): Builder
+    {
+        $query->orderBy('kind');
+        if (ExclusiveLeads::freshestFirst($cra)) {
+            $ids = Product::whereIn(DB::raw('lower(name)'), array_keys(ExclusiveLeads::lastProducts()))->pluck('id')->all();
+            if ($ids !== []) {
+                $query->orderByRaw('case when product_id in ('.implode(', ', array_fill(0, count($ids), '?')).') then 1 else 0 end', $ids);
+            }
+        }
+
+        return $query->orderByPriority($today);
+    }
+
     public function scopeOrderByPriority(Builder $query, CarbonImmutable $today): Builder
     {
         $day = fn (int $days) => $today->addDays($days)->toDateString();

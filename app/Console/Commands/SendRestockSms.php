@@ -88,7 +88,7 @@ class SendRestockSms extends Command
                     continue;
                 }
                 $reminder = $ready()->whereDate('remind_on', '>=', self::aiOldestDay())
-                    ->orderByPriority(WorkingDate::realToday())->orderBy('queued_at')->orderBy('id')->first();
+                    ->orderByPriorityFor(WorkingDate::realToday(), $cra)->orderBy('queued_at')->orderBy('id')->first();
             } else {
                 // Each phone only in its CRA's sending windows (her own or the default ones), up to her daily limit.
                 $window = SmsSettings::currentWindow($now, $cra);

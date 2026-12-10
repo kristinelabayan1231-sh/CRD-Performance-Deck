@@ -46,6 +46,7 @@ class ExclusiveLeadController extends Controller
     public const SOURCE_LABELS = [
         ExclusiveLeads::LEFTOVER => 'Leftover',
         ExclusiveLeads::TAGGED => 'Tagged',
+        ExclusiveLeads::SHARED => "Free buddy's customer",
         ExclusiveLeads::PAGE => 'Old page customer',
         ExclusiveLeads::HIGH_VALUE => 'High AOV / VIP',
         ExclusiveLeads::HANDLED => 'Handled twice',
@@ -140,9 +141,7 @@ class ExclusiveLeadController extends Controller
         };
         $listDetails = $listing ? $exclusive->listDetailsBetween($cra, ...$listedBetween) : null;
         $upcoming = $wholeMonth ? $exclusive->upcomingSources($cra, $month) : [];
-        $this->narrowed($scope, $filters)->with(['assignee', 'notesAuthor', 'callRecordings', 'attempts.user'])
-            ->orderByRaw('lead_type = ? desc', [Lead::TYPE_CRD])
-            ->orderBy('customer_name')
+        $this->listOrder($this->narrowed($scope, $filters)->with(['assignee', 'notesAuthor', 'callRecordings', 'attempts.user']), $cra)
             ->orderByDesc('listed_on');
 
         $full = $request->boolean('full') && $show !== 'all';
@@ -314,9 +313,7 @@ class ExclusiveLeadController extends Controller
         return [
             'cra' => $cra,
             'month' => $month,
-            'leads' => $this->narrowed($exclusive->monthLeads($cra, $month), $filters)
-                ->orderByRaw('lead_type = ? desc', [Lead::TYPE_CRD])
-                ->orderBy('customer_name')
+            'leads' => $this->listOrder($this->narrowed($exclusive->monthLeads($cra, $month), $filters), $cra)
                 ->orderByDesc('listed_on')
                 ->orderBy('id'),
         ];
@@ -461,5 +458,26 @@ class ExclusiveLeadController extends Controller
 
         return $month.' plans '.number_format($planned['leads']).' different leads: '.number_format($metrics['actual']['unique_leads']).' so far, then up to '
             .number_format($metrics['limits']['daily_leads']).' new leads a day.';
+    }
+
+    /**
+     * The list's order: CRD leads first, then by name. A freshest-first CRA (config exclusive_leads.freshest_first) sees
+     * the newest deliveries first instead, with the last_products at the bottom.
+     *
+     * @param  Builder<Lead>  $query
+     * @return Builder<Lead>
+     */
+    private function listOrder(Builder $query, User $cra): Builder
+    {
+        if (! ExclusiveLeads::freshestFirst($cra)) {
+            return $query->orderByRaw('lead_type = ? desc', [Lead::TYPE_CRD])->orderBy('customer_name');
+        }
+
+        $last = array_keys(ExclusiveLeads::lastProducts());
+        if ($last !== []) {
+            $query->orderByRaw('case when lower(product_name) in ('.implode(', ', array_fill(0, count($last), '?')).') then 1 else 0 end', $last);
+        }
+
+        return $query->orderByDesc('delivered_date')->orderBy('customer_name');
     }
 }

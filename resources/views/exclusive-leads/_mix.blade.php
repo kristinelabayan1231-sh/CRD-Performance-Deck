@@ -3,6 +3,7 @@
 @php($parts = [
     'leftover' => ['Leftover', 'bg-brand-200'],
     'tagged' => ['Tagged', 'bg-coral'],
+    'shared' => ["Free buddy's customer", 'bg-teal-700'],
     'page' => ['Old page customer', 'bg-amber-400'],
     'high_value' => ['High AOV / VIP', 'bg-brand-500'],
     'handled' => ['Handled twice', 'bg-teal'],
