@@ -73,6 +73,23 @@ return [
         ],
     ],
 
+    // Free buddy accounts (supervisor, Dec 10, 2026): FSD accounts no single CRA has. Their customers no CRA has sold to,
+    // whose leads nobody has, are dealt out evenly to the active exclusive CRAs, newest delivery first, and set aside for
+    // that CRA like a page split (leads:split-shared-buddy, nightly). They come through the same daily share as page leads.
+    'shared_buddies' => [
+        'accounts' => ['FRANCIS GONZALES'],
+    ],
+
+    // CRAs whose own customers come freshest first (supervisor, Dec 10, 2026: Lhea only): held and listed newest delivery
+    // first, a fresh customer of theirs swapped in for their oldest held lead, and last_products at the bottom of their list
+    // and texted last. fresh_days: how far back a delivery counts as fresh; swap_per_run: most swaps a day.
+    'freshest_first' => [
+        'cras' => array_values(array_filter(array_map('intval', explode(',', (string) env('EXCLUSIVE_FRESHEST_FIRST_CRAS', '5'))))),
+        'last_products' => ['GINSENG SERUM', 'Scar Erase'],
+        'fresh_days' => 120,
+        'swap_per_run' => 1000,
+    ],
+
     // A daily target: the month's is this × her working days (days off have none).
     'confirmed_orders_per_day' => 54,
 

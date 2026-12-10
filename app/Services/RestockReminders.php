@@ -614,7 +614,7 @@ class RestockReminders
             return 0;
         }
 
-        $ids = $toQueue()->orderByPriority($today)->orderBy('customer_name')->orderBy('id')->limit($room)->pluck('id');
+        $ids = $toQueue()->orderByPriorityFor($today, $cra)->orderBy('customer_name')->orderBy('id')->limit($room)->pluck('id');
 
         return $ids->isEmpty() ? 0 : RestockReminder::whereIn('id', $ids->all())->where('status', RestockReminder::PENDING)
             ->update(['status' => RestockReminder::QUEUED, 'queued_at' => now()]);

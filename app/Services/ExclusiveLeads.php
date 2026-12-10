@@ -22,6 +22,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Exclusive Lead Tracker: CRAs moved out of the Segmentation Tracker (users.exclusive_from) get their own daily list.
@@ -74,6 +75,15 @@ class ExclusiveLeads
      */
     public const PAGE = 'page';
 
+    /**
+     * A free buddy account's customer dealt out to the CRA (SharedBuddySplit, leads:split-shared-buddy): set aside like a
+     * page lead (ExclusivePageLead with a SHARED_PREFIX page id), through the same daily share, newest delivery first.
+     */
+    public const SHARED = 'shared';
+
+    /** ExclusivePageLead page id prefix of a free buddy's split, e.g. "buddy:FRANCIS GONZALES". */
+    public const SHARED_PREFIX = 'buddy:';
+
     /** recheck()'s groups: another CRA owns the customer, and the lead is untouched or already contacted. */
     public const OWNED_UNTOUCHED = 'owned_untouched';
 
@@ -96,7 +106,7 @@ class ExclusiveLeads
     private const HOLD_BATCH = 2000;
 
     /** Priority order of a day's list. */
-    public const PRIORITY = [self::LEFTOVER, self::TAGGED, self::PAGE, self::HIGH_VALUE, self::HANDLED, self::FSA, self::RANDOM];
+    public const PRIORITY = [self::LEFTOVER, self::TAGGED, self::SHARED, self::PAGE, self::HIGH_VALUE, self::HANDLED, self::FSA, self::RANDOM];
 
     public function __construct(private HighValueCustomers $highValue) {}
 
@@ -173,6 +183,10 @@ class ExclusiveLeads
         // The day's new leads come from those held for her: hold up to autoHold() first.
         if ($isFlat) {
             $this->hold($cra, $day, self::autoHold() - ExclusiveReservedLead::where('user_id', $cra->id)->count());
+            // Once a day: it reads the CRA's fresh pool leads, and the list builds every hour.
+            if (self::freshestFirst($cra) && Cache::add("exclusive-fresh-swap-{$cra->id}-{$day->toDateString()}", true, now()->addDay())) {
+                $this->swapInFresh($cra, $day);
+            }
         }
 
         ['picks' => $picks, 'upcoming' => $upcoming, 'looked' => $looked] = $this->pick($cra, $day, $room, $isFlat);
@@ -487,8 +501,9 @@ class ExclusiveLeads
         $pool = Lead::withoutPosSales()->whereNull('assigned_to')->unprocessed()->whereDate('listed_on', '<=', $day)
             ->whereNotIn('id', ExclusiveReservedLead::select('lead_id'))
             ->whereNotIn('id', ExclusivePageLead::select('lead_id'))
-            ->whereNotIn('id', $this->removedFrom($cra, $day))
-            ->orderBy('delivered_date')->orderBy('id');
+            ->whereNotIn('id', $this->removedFrom($cra, $day));
+        // A freshest-first CRA's held leads fill newest delivery first; everyone else's oldest first.
+        $pool = self::freshestFirst($cra) ? $pool->orderByDesc('delivered_date')->orderBy('id') : $pool->orderBy('delivered_date')->orderBy('id');
         $found = [];
 
         // Her own customers first (High AOV / VIP, handled, her FSA accounts' customers: nobody else gets those), then
@@ -591,7 +606,11 @@ class ExclusiveLeads
         // exclusive CRA, and the CRA's own untouched backlog of earlier days. The rest of the pool is read only by hold(),
         // a batch at a time: it holds tens of thousands of leads, too many for one run. A lead another CRA holds is never taken.
         // Only the first autoHold() of them (the oldest held): the day takes far fewer, and a month can hold thousands.
-        $held = ExclusiveReservedLead::where('user_id', $cra->id)->orderBy('id')->limit(max(self::autoHold(), 2 * $room))->pluck('lead_id')->all();
+        $heldLimit = max(self::autoHold(), 2 * $room);
+        $held = self::freshestFirst($cra)
+            ? Lead::whereIn('id', ExclusiveReservedLead::where('user_id', $cra->id)->select('lead_id'))
+                ->orderByDesc('delivered_date')->orderBy('id')->limit($heldLimit)->pluck('id')->all()
+            : ExclusiveReservedLead::where('user_id', $cra->id)->orderBy('id')->limit($heldLimit)->pluck('lead_id')->all();
         $waiting = Lead::withoutPosSales()->whereDate('listed_on', '<=', $day)
             ->whereNotIn('id', ExclusiveReservedLead::where('user_id', '!=', $cra->id)->select('lead_id'))
             ->whereNotIn('id', ExclusivePageLead::select('lead_id'))
@@ -605,6 +624,7 @@ class ExclusiveLeads
         $classify = $this->classifier($cra, $day, $waiting);
         $niches = NicheRules::current();
         $tiers = [self::HIGH_VALUE => [], self::HANDLED => [], self::FSA => [], self::RANDOM => []];
+        $sourceOf = [];
         $randomOff = self::fsdFromAccountsOnly($day);
 
         foreach ($waiting as $lead) {
@@ -616,6 +636,7 @@ class ExclusiveLeads
 
             if (! $skip) {
                 $tiers[$source][] = $lead;
+                $sourceOf[$lead->id] = $source;
             }
         }
 
@@ -626,12 +647,27 @@ class ExclusiveLeads
             $lead->id,
         ])->values();
 
+        // A freshest-first CRA (config exclusive_leads.freshest_first): their own customers, handled or a buddy's, newest
+        // delivery first as one group, with last_products at the end.
+        if (self::freshestFirst($cra)) {
+            $last = self::lastProducts();
+            $inOrder = fn (array $leads) => collect($leads)->sortBy(fn (Lead $lead) => [
+                isset($last[mb_strtolower(trim((string) $lead->product_name))]) ? 1 : 0,
+                -1 * $lead->delivered_date->getTimestamp(),
+                $lead->id,
+            ])->values();
+            $tiers[self::HANDLED] = [...$tiers[self::HANDLED], ...$tiers[self::FSA]];
+            $tiers[self::FSA] = [];
+        }
+
         $carried = $leftovers->map(fn (Lead $lead) => ['lead' => $lead, 'source' => self::LEFTOVER]);
-        // The day's share of the CRA's page leads first, within the day's room, so it never holds them for days ahead.
+        // The day's share of the CRA's set-aside leads first (a free buddy's split, a page's), within the day's room, so it
+        // never holds them for days ahead.
+        $shared = $this->sharedLeadIds($cra);
         $page = $this->pageLeads($cra, $day, min($room, self::pageDailyShare()), $listedThisMonth, $columns)
-            ->map(fn (Lead $lead) => ['lead' => $lead, 'source' => self::PAGE]);
+            ->map(fn (Lead $lead) => ['lead' => $lead, 'source' => isset($shared[$lead->id]) ? self::SHARED : self::PAGE]);
         $new = $page->concat(collect([self::HIGH_VALUE, self::HANDLED, self::FSA, self::RANDOM])
-            ->flatMap(fn (string $source) => $inOrder($tiers[$source])->map(fn (Lead $lead) => ['lead' => $lead, 'source' => $source])))
+            ->flatMap(fn (string $source) => $inOrder($tiers[$source])->map(fn (Lead $lead) => ['lead' => $lead, 'source' => $sourceOf[$lead->id] ?? $source])))
             ->values();
 
         if (! $isFlat) {
@@ -703,6 +739,119 @@ class ExclusiveLeads
     public static function pageDailyShare(): int
     {
         return max(0, (int) config('exclusive_leads.page_leads.daily_share'));
+    }
+
+    /**
+     * Whether the CRA's own customers come freshest first (config exclusive_leads.freshest_first.cras).
+     */
+    public static function freshestFirst(User $cra): bool
+    {
+        return in_array($cra->id, array_map('intval', (array) config('exclusive_leads.freshest_first.cras', [])), true);
+    }
+
+    /**
+     * Products a freshest-first CRA gets last, lower-cased for lookups.
+     *
+     * @return array<string, true>
+     */
+    public static function lastProducts(): array
+    {
+        return collect((array) config('exclusive_leads.freshest_first.last_products', []))
+            ->mapWithKeys(fn (string $name) => [mb_strtolower(trim($name)) => true])->all();
+    }
+
+    /**
+     * The CRA's set-aside leads from a free buddy's split.
+     *
+     * @return array<int, int> lead id => index, to look up with isset()
+     */
+    private function sharedLeadIds(User $cra): array
+    {
+        return ExclusivePageLead::where('user_id', $cra->id)->where('page_id', 'like', self::SHARED_PREFIX.'%')->pluck('lead_id')->flip()->all();
+    }
+
+    /**
+     * A freshest-first CRA's fresh customers swapped in for their oldest held leads, so the held pool (and the list it
+     * feeds) runs newest delivery first without growing: each pool lead of theirs (High AOV / VIP, handled, their buddy's
+     * customer) delivered in the last fresh_days, newer than their oldest held lead, is held in place of that one, up to
+     * swap_per_run a day. Only leads of this CRA's are read or written: a held lead let go is still theirs by the rules,
+     * so no other CRA can take it, and it can be held again later.
+     *
+     * @return int leads swapped in
+     */
+    public function swapInFresh(User $cra, CarbonImmutable $day): int
+    {
+        $most = (int) config('exclusive_leads.freshest_first.swap_per_run', 1000);
+        $heldOldest = fn () => ExclusiveReservedLead::where('exclusive_reserved_leads.user_id', $cra->id)
+            ->where('exclusive_reserved_leads.source', '!=', self::HIGH_VALUE)
+            ->join('leads', 'leads.id', '=', 'exclusive_reserved_leads.lead_id')
+            ->orderBy('leads.delivered_date')->orderBy('leads.id');
+        $oldest = $heldOldest()->value('leads.delivered_date');
+        if ($most <= 0 || $oldest === null) {
+            return 0;
+        }
+
+        $since = max(substr((string) $oldest, 0, 10), $day->subDays((int) config('exclusive_leads.freshest_first.fresh_days', 120))->toDateString());
+        $columns = ['id', 'assigned_to', 'phone_number', 'product_name', 'delivered_date', 'listed_on', 'est_out_of_stock_date', 'lead_type', 'customer_tag'];
+        $phoneOf = fn (Lead $lead) => LeadGenerator::normalizePhone((string) $lead->phone_number);
+        [$monthStart] = $this->leadDaysOfMonth($day);
+        $listedThisMonth = ExclusiveListLead::where('user_id', $cra->id)
+            ->whereDate('list_date', '>=', $monthStart)->whereDate('list_date', '<=', $day)->pluck('lead_id')->flip();
+        $pool = Lead::withoutPosSales()->whereNull('assigned_to')->unprocessed()->whereDate('listed_on', '<=', $day)
+            ->whereDate('delivered_date', '>', $since)
+            ->whereNotIn('id', ExclusiveReservedLead::select('lead_id'))
+            ->whereNotIn('id', ExclusivePageLead::select('lead_id'))
+            ->whereNotIn('id', $this->removedFrom($cra, $day))
+            ->orderByDesc('delivered_date')->orderBy('id');
+        $found = [];
+
+        for ($offset = 0; count($found) < $most; $offset += self::HOLD_BATCH) {
+            $batch = (clone $pool)->offset($offset)->limit(self::HOLD_BATCH)->get($columns);
+            $leads = app(BacklogFill::class)->withoutReordered($batch, $phoneOf);
+            $classify = $this->classifier($cra, $day, $leads);
+
+            foreach ($leads as $lead) {
+                ['owner' => $owner, 'source' => $source] = $classify($lead);
+                if ($owner === $cra->id && $source !== self::RANDOM && ! isset($listedThisMonth[$lead->id]) && count($found) < $most) {
+                    $found[$lead->id] = ['source' => $source, 'delivered' => $lead->delivered_date->toDateString()];
+                }
+            }
+
+            if ($batch->count() < self::HOLD_BATCH) {
+                break;
+            }
+        }
+
+        if ($found === []) {
+            return 0;
+        }
+
+        // The freshest found take the place of their oldest held leads, one for one, each only of a held lead delivered
+        // before it.
+        $freshIds = array_keys(collect($found)->sortByDesc('delivered')->all());
+        $oldestRows = $heldOldest()->limit(count($freshIds))->get(['exclusive_reserved_leads.id', 'leads.delivered_date'])->values();
+        $pairs = collect($freshIds)->take($oldestRows->count())->values()
+            ->filter(fn (int $leadId, int $i) => substr((string) $oldestRows[$i]->delivered_date, 0, 10) < $found[$leadId]['delivered']);
+        if ($pairs->isEmpty()) {
+            return 0;
+        }
+        $letGo = $pairs->keys()->map(fn (int $i) => $oldestRows[$i]);
+        $freshIds = $pairs->values()->all();
+        $swaps = count($freshIds);
+
+        $month = WorkingDate::realDayFor($day)->startOfMonth()->toDateString();
+        $now = now();
+        DB::transaction(function () use ($cra, $letGo, $freshIds, $found, $month, $now) {
+            ExclusiveReservedLead::where('user_id', $cra->id)->whereIn('id', $letGo->pluck('id')->all())->delete();
+            foreach (array_chunk($freshIds, 500) as $chunk) {
+                ExclusiveReservedLead::insertOrIgnore(array_map(fn (int $leadId) => [
+                    'user_id' => $cra->id, 'month' => $month, 'lead_id' => $leadId, 'source' => $found[$leadId]['source'], 'created_at' => $now, 'updated_at' => $now,
+                ], $chunk));
+            }
+        });
+        Log::info('Exclusive leads: fresh customers swapped in for the oldest held', ['user_id' => $cra->id, 'swapped' => $swaps, 'held' => $freshIds, 'let_go' => $letGo->pluck('id')->all()]);
+
+        return $swaps;
     }
 
     /**

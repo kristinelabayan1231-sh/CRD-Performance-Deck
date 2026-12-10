@@ -30,6 +30,13 @@ Schedule::command('leads:build-exclusive')
     ->timezone(config('segmentation.timezone'))
     ->withoutOverlapping(30);
 
+// Exclusive Lead Tracker: a free buddy's new customers (FRANCIS GONZALES) dealt out evenly to the CRAs once a night, before
+// the day's lists build. Does nothing until the first split was applied by hand.
+Schedule::command('leads:split-shared-buddy --apply --nightly')
+    ->dailyAt('00:40')
+    ->timezone(config('segmentation.timezone'))
+    ->withoutOverlapping(60);
+
 // Exclusive Lead Tracker: her leads and the CRD - ANNA (EXCLUSIVE LEADS) POS tag kept together. A lead a supervisor tags in
 // POS joins her list, one whose tag comes off leaves her (another takes its place), and her month's orders get the tag.
 Schedule::command('leads:sync-exclusive-tags')
