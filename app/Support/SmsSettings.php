@@ -39,6 +39,43 @@ class SmsSettings
         return $cra->isExclusiveOn(Lead::today()) ? $cra : null;
     }
 
+    /**
+     * Whether the texting pages sit under the Exclusive Lead Tracker (its header and sidebar item), else the
+     * Segmentation Tracker's. A CRA's do while they're exclusive today. Someone who sees every CRA's texts and isn't
+     * exclusive (a supervisor) is always on the Exclusive Lead Tracker, whatever CRA they pick, and with All CRAs.
+     */
+    public static function onExclusiveTracker(User $viewer): bool
+    {
+        if (! $viewer->can('exclusive_leads.view')) {
+            return false;
+        }
+
+        if ($viewer->can('sms_reminders.view_all') && ! $viewer->isExclusiveOn(Lead::today())) {
+            return true;
+        }
+
+        return self::exclusiveCra($viewer) !== null;
+    }
+
+    /**
+     * The CRA whose texts the page shows, for the Exclusive Lead Tracker's header: the one picked in ?cra= by someone
+     * who sees every CRA's texts (null for All CRAs), else the signed-in user.
+     */
+    public static function shownCra(User $viewer): ?User
+    {
+        if (! $viewer->can('sms_reminders.view_all')) {
+            return $viewer;
+        }
+
+        $picked = request('cra');
+        if (ctype_digit((string) $picked)) {
+            return User::find((int) $picked);
+        }
+
+        // No ?cra= at all (RememberTrackerCra fills it for supervisors): an exclusive CRA's own texts.
+        return ! request()->has('cra') && $viewer->isExclusiveOn(Lead::today()) ? $viewer : null;
+    }
+
     /** Off until a supervisor turns it on. */
     public static function enabled(): bool
     {

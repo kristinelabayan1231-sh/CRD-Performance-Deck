@@ -4,13 +4,13 @@
     $field = 'h-10 w-full rounded-[0.625rem] border border-[#d9d9d6] bg-[#fffdf3] px-3 text-sm focus:border-brand-500 focus:ring-2 focus:ring-brand-200 focus:outline-none';
     $tz = config('segmentation.timezone');
     $query = fn (array $extra) => array_filter([...request()->only(['cra', 'q']), ...$extra], fn ($value) => $value !== null && $value !== '');
-    $exclusiveHeaderCra = auth()->user()->can('exclusive_leads.view') ? \App\Support\SmsSettings::exclusiveCra(auth()->user()) : null;
+    $exclusiveHeaderCra = ($onExclusiveTracker = \App\Support\SmsSettings::onExclusiveTracker(auth()->user())) ? \App\Support\SmsSettings::shownCra(auth()->user()) : null;
     $peso = fn (int|float $amount) => '₱'.number_format($amount);
 @endphp
 
 <x-layouts.app title="Ready to order">
     <div class="space-y-4">
-        @if ($exclusiveHeaderCra)
+        @if ($onExclusiveTracker)
             @include('exclusive-leads._header', ['headerCra' => $exclusiveHeaderCra, 'tab' => 'ready', 'sub' => null, 'counts' => $counts])
         @else
             <header>

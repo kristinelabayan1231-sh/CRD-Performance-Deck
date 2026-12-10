@@ -2,7 +2,8 @@
      the right), the tabs under it (Leads and goals · Conversations · Opted out · Ready to order · Orders Confirmed · AI Performance), then the open tab's sub-tabs with the
      CRA picker. Pass $headerCra (the exclusive CRA shown), $tab ('leads' | 'conversations' | 'optedout' | 'ready' | 'confirmed' | 'ai' | 'none') and $sub ('day' | 'month' |
      'texts' | 'replies' | 'followups' | 'noresponse' | 'reasons' | 'simulation' | 'stop' | 'asked' | null); on the tracker page also $goalView and $readOnly, on
-     Conversations $counts (reply, follow_ups, no_response), on Opted out $optedOutCounts (all, stop, asked). --}}
+     Conversations $counts (reply, follow_ups, no_response), on Opted out $optedOutCounts (all, stop, asked). $headerCra is null for All CRAs;
+     pass $allCras on pages that can show every CRA at once. --}}
 @php
     $headerUser = auth()->user();
     $headerCra ??= null;
@@ -54,8 +55,13 @@
         default => [],
     };
 
-    // The CRA picker: every exclusive CRA on the tracker; on the texting pages only for those who see every CRA's texts.
-    $pickerCras = $headerCra && ($tab === 'leads' && $onTracker || $viewAllTexts) ? app(\App\Services\ExclusiveLeads::class)->cras() : collect();
+    // The CRA picker: every exclusive CRA on the tracker; on the texting pages only for those who see every CRA's texts,
+    // with All CRAs on the pages that show every CRA at once ($allCras), and a CRA picked who isn't exclusive kept in it.
+    $allCras = ($allCras ?? false) || ($viewAllTexts && ! $headerCra);
+    $pickerCras = $headerCra && $tab === 'leads' && $onTracker || $viewAllTexts ? app(\App\Services\ExclusiveLeads::class)->cras() : collect();
+    if ($headerCra && $pickerCras->isNotEmpty() && ! $pickerCras->contains($headerCra)) {
+        $pickerCras = $pickerCras->push($headerCra);
+    }
     // A CRA opens Settings for their own buddy accounts too.
     $canOpenSettings = $headerUser->can('exclusive_leads.manage') || $headerUser->can('exclusive_leads.limits') || $canSms
         || ($headerUser->is_active && $headerUser->role?->slug === \App\Models\Role::CRA && $headerUser->can('exclusive_leads.view'));
@@ -114,12 +120,15 @@
                 @endif
             @endforeach
         </nav>
-        @if ($headerCra)
-            <label class="mb-1.5 ml-auto flex h-9 items-center gap-2 rounded-lg border border-line bg-white pr-2 pl-1.5">
-                <x-avatar :user="$headerCra" class="size-6 text-[0.625rem]" />
+        @if ($headerCra || $pickerCras->isNotEmpty())
+            <label @class(['mb-1.5 ml-auto flex h-9 items-center gap-2 rounded-lg border border-line bg-white pr-2', 'pl-1.5' => $headerCra, 'pl-3' => ! $headerCra])>
+                @if ($headerCra)<x-avatar :user="$headerCra" class="size-6 text-[0.625rem]" />@endif
                 <span class="text-xs text-muted">CRA</span>
-                @if ($pickerCras->count() > 1)
+                @if ($pickerCras->count() > 1 || $allCras)
                     <select aria-label="CRA" onchange="window.location = this.value" class="border-0 bg-transparent py-0 pr-7 pl-0 text-sm font-semibold text-ink focus:ring-0">
+                        @if ($allCras)
+                            <option value="{{ request()->fullUrlWithQuery(['cra' => '', 'page' => null, 'processed_page' => null, 'phone' => null]) }}" @selected(! $headerCra)>All CRAs</option>
+                        @endif
                         @foreach ($pickerCras as $pickerCra)
                             <option value="{{ request()->fullUrlWithQuery(['cra' => $pickerCra->id, 'page' => null, 'processed_page' => null, 'phone' => null]) }}" @selected($pickerCra->is($headerCra))>{{ $pickerCra->displayName() }}{{ $pickerCra->is($headerUser) ? ' (you)' : '' }}</option>
                         @endforeach

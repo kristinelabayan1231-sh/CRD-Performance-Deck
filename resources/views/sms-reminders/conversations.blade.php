@@ -12,14 +12,14 @@
 <x-dynamic-component :component="request()->boolean('embed') ? 'layouts.bare' : 'layouts.app'" title="SMS Conversations">
     <div @class(['space-y-4', 'p-5' => request()->boolean('embed')])>
         {{-- The Exclusive Lead Tracker's own header for an exclusive CRA's texts; nothing inside its Settings (embed) --}}
-        @php($exclusiveHeaderCra = auth()->user()->can('exclusive_leads.view') ? \App\Support\SmsSettings::exclusiveCra(auth()->user()) : null)
+        @php($exclusiveHeaderCra = ($onExclusiveTracker = \App\Support\SmsSettings::onExclusiveTracker(auth()->user())) ? \App\Support\SmsSettings::shownCra(auth()->user()) : null)
         @if (request()->boolean('embed'))
-        @elseif ($exclusiveHeaderCra)
+        @elseif ($onExclusiveTracker)
             @include('exclusive-leads._header', ['headerCra' => $exclusiveHeaderCra, 'tab' => 'conversations', 'sub' => $box === 'follow-ups' ? 'followups' : ($box === 'no-response' ? 'noresponse' : 'replies'), 'counts' => $counts])
         @else
         <header class="flex flex-wrap items-end justify-between gap-4">
             <div>
-                <h1 class="text-xl font-semibold">{{ \App\Support\SmsSettings::exclusiveCra(auth()->user()) ? 'Exclusive Lead Tracker' : 'Segmentation Tracker' }} <span class="text-sm font-normal text-muted">· SMS Conversations</span></h1>
+                <h1 class="text-xl font-semibold">Segmentation Tracker <span class="text-sm font-normal text-muted">· SMS Conversations</span></h1>
                 <p class="text-sm text-muted">Answer replies, and see the follow-ups still to go and who never responded.</p>
             </div>
         </header>
@@ -37,7 +37,7 @@
             {{-- Customers --}}
             <section aria-label="Customers" class="min-w-0 border-b border-line lg:border-r lg:border-b-0">
                 {{-- On the Exclusive Lead Tracker the lists and the CRA are in its header --}}
-                @unless ($exclusiveHeaderCra)
+                @unless ($onExclusiveTracker)
                 <div class="grid gap-2 border-b border-line p-3">
                     <nav @class(['grid gap-1.5', 'grid-cols-3' => ! auth()->user()->canSimulateAi(), 'grid-cols-2' => auth()->user()->canSimulateAi()]) aria-label="Lists">
                         @foreach (['replies' => ['Replies', 'sms-reminders.conversations.index', $counts['reply']], 'follow-ups' => ['Follow-ups', 'sms-reminders.follow-ups.index', $counts['follow_ups']], 'no-response' => ['No response', 'sms-reminders.no-response', $counts['no_response']]] as $key => [$name, $route, $count])
@@ -67,7 +67,7 @@
                 @else
                 <form method="GET" action="{{ route('sms-reminders.conversations.index') }}" class="grid gap-2 border-b border-line p-3">
                     <input type="search" name="q" value="{{ request('q') }}" placeholder="Search name or number" aria-label="Search conversations" class="{{ $control }}">
-                    @if ($exclusiveHeaderCra)
+                    @if ($onExclusiveTracker)
                         <input type="hidden" name="cra" value="{{ request('cra') }}">
                     @else
                     @can('sms_reminders.view_all')

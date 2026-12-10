@@ -1,7 +1,7 @@
 {{-- Conversations → Reasons: why customers said they won't order (saved by the AI follow-up agent), for a month. --}}
 @php
     $control = 'h-9 rounded-lg border border-line bg-white px-2.5 text-sm focus:border-brand-500 focus:ring-2 focus:ring-brand-200 focus:outline-none';
-    $exclusiveHeaderCra = auth()->user()->can('exclusive_leads.view') ? \App\Support\SmsSettings::exclusiveCra(auth()->user()) : null;
+    $exclusiveHeaderCra = ($onExclusiveTracker = \App\Support\SmsSettings::onExclusiveTracker(auth()->user())) ? \App\Support\SmsSettings::shownCra(auth()->user()) : null;
     $labels = \App\Models\SmsDeclineReason::CATEGORIES;
     $most = max(1, (int) $byCategory->max());
     $tz = config('segmentation.timezone');
@@ -9,8 +9,8 @@
 
 <x-layouts.app title="Reasons for not ordering">
     <div class="space-y-4">
-        @if ($exclusiveHeaderCra)
-            @include('exclusive-leads._header', ['headerCra' => $exclusiveHeaderCra, 'tab' => 'conversations', 'sub' => 'reasons', 'counts' => []])
+        @if ($onExclusiveTracker)
+            @include('exclusive-leads._header', ['headerCra' => $exclusiveHeaderCra, 'tab' => 'conversations', 'sub' => 'reasons', 'allCras' => true, 'counts' => []])
         @else
             <header>
                 <h1 class="text-xl font-semibold">Reasons for not ordering</h1>
@@ -29,7 +29,10 @@
                     @endforeach
                 </select>
             </label>
-            @if ($cras->isNotEmpty())
+            {{-- On the Exclusive Lead Tracker its header picks the CRA (or All CRAs) --}}
+            @if ($onExclusiveTracker)
+                <input type="hidden" name="cra" value="{{ request('cra') }}">
+            @elseif ($cras->isNotEmpty())
                 <label class="grid gap-1 text-xs font-semibold">CRA
                     <select name="cra" class="{{ $control }}">
                         <option value="">All CRAs</option>

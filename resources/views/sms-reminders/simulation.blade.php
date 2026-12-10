@@ -1,16 +1,16 @@
 {{-- Conversations → Simulation (super admins and CRA supervisors): a made-up chat with the AI follow-up agent. Nothing is sent. --}}
 @php
     $control = 'h-10 w-full rounded-lg border border-line bg-white px-3 text-sm focus:border-brand-500 focus:ring-2 focus:ring-brand-200 focus:outline-none';
-    $exclusiveHeaderCra = auth()->user()->can('exclusive_leads.view') ? \App\Support\SmsSettings::exclusiveCra(auth()->user()) : null;
+    $exclusiveHeaderCra = ($onExclusiveTracker = \App\Support\SmsSettings::onExclusiveTracker(auth()->user())) ? \App\Support\SmsSettings::shownCra(auth()->user()) : null;
 @endphp
 
 <x-layouts.app title="AI Simulation">
     <div class="space-y-4">
-        @if ($exclusiveHeaderCra)
+        @if ($onExclusiveTracker)
             @include('exclusive-leads._header', ['headerCra' => $exclusiveHeaderCra, 'tab' => 'conversations', 'sub' => 'simulation', 'counts' => []])
         @else
             <header>
-                <h1 class="text-xl font-semibold">{{ \App\Support\SmsSettings::exclusiveCra(auth()->user()) ? 'Exclusive Lead Tracker' : 'Segmentation Tracker' }} <span class="text-sm font-normal text-muted">· AI Simulation</span></h1>
+                <h1 class="text-xl font-semibold">Segmentation Tracker <span class="text-sm font-normal text-muted">· AI Simulation</span></h1>
                 <p class="text-sm text-muted">Chat with the AI follow-up agent as a customer. Nothing is sent to anyone; each answer costs one AI call.</p>
             </header>
             @include('segmentation._tabs', ['openReplies' => null])

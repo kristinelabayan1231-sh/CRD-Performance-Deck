@@ -45,4 +45,30 @@ class RememberTrackerCraTest extends TestCase
     {
         $this->actingAs($this->supervisor)->get(route('sms-reminders.conversations.index'))->assertOk()->assertSee('Exclusive Lead Tracker');
     }
+
+    public function test_all_cras_or_a_cra_who_isnt_exclusive_stays_on_the_exclusive_tracker(): void
+    {
+        $mia = User::create(['email' => 'mia@example.com', 'display_name' => 'Mia', 'role_id' => Role::firstWhere('slug', Role::CRA)->id, 'is_active' => true, 'cra_order' => 3]);
+        $this->actingAs($this->supervisor);
+
+        // All CRAs, picked in the header (Reasons, Orders Confirmed and AI Performance show every CRA at once).
+        foreach (['sms-reminders.reasons.index', 'sms-reminders.orders-confirmed.index', 'sms-reminders.ai-performance.index', 'sms-reminders.conversations.index'] as $page) {
+            $this->get(route($page, ['cra' => '']))->assertOk()
+                ->assertSee('Exclusive Lead Tracker</h1>', false)->assertSee('All CRAs')->assertDontSee('Segmentation Tracker <span', false);
+        }
+
+        // A CRA on the Segmentation Tracker, picked from AI Performance's table.
+        foreach (['sms-reminders.conversations.index', 'sms-reminders.reasons.index', 'sms-reminders.index'] as $page) {
+            $this->get(route($page, ['cra' => $mia->id]))->assertOk()
+                ->assertSee('Exclusive Lead Tracker</h1>', false)->assertDontSee('Segmentation Tracker <span', false);
+        }
+    }
+
+    public function test_a_cra_on_the_segmentation_tracker_keeps_their_texts_there(): void
+    {
+        $mia = User::create(['email' => 'mia@example.com', 'display_name' => 'Mia', 'role_id' => Role::firstWhere('slug', Role::CRA)->id, 'is_active' => true, 'cra_order' => 3]);
+
+        $this->actingAs($mia)->get(route('sms-reminders.conversations.index'))->assertOk()
+            ->assertSee('Segmentation Tracker <span', false)->assertDontSee('Exclusive Lead Tracker</h1>', false);
+    }
 }

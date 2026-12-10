@@ -1,7 +1,7 @@
 {{-- Exclusive Lead Tracker → AI Performance: what the texts, follow-ups and the AI agent did per CRA and per day (SmsAiPerformance). --}}
 @php
     $control = 'h-9 rounded-lg border border-line bg-white px-2.5 text-sm focus:border-brand-500 focus:ring-2 focus:ring-brand-200 focus:outline-none';
-    $exclusiveHeaderCra = auth()->user()->can('exclusive_leads.view') ? \App\Support\SmsSettings::exclusiveCra(auth()->user()) : null;
+    $exclusiveHeaderCra = ($onExclusiveTracker = \App\Support\SmsSettings::onExclusiveTracker(auth()->user())) ? \App\Support\SmsSettings::shownCra(auth()->user()) : null;
     $peso = fn (float $amount) => '₱'.number_format($amount);
     $usd = fn (float $amount) => '$'.number_format($amount, 2);
     $pct = fn (int $part, int $whole) => $whole ? round($part / $whole * 100).'%' : '—';
@@ -18,8 +18,8 @@
 
 <x-layouts.app title="AI Performance">
     <div class="space-y-4">
-        @if ($exclusiveHeaderCra)
-            @include('exclusive-leads._header', ['headerCra' => $exclusiveHeaderCra, 'tab' => 'ai', 'sub' => null])
+        @if ($onExclusiveTracker)
+            @include('exclusive-leads._header', ['headerCra' => $exclusiveHeaderCra, 'tab' => 'ai', 'allCras' => true, 'sub' => null])
         @else
             <header><h1 class="text-xl font-semibold">AI Performance</h1></header>
         @endif
@@ -35,7 +35,10 @@
             <label class="grid gap-1 text-xs font-semibold">To
                 <input type="date" name="to" value="{{ $to->toDateString() }}" class="{{ $control }}">
             </label>
-            @if ($cras->isNotEmpty())
+            {{-- On the Exclusive Lead Tracker its header picks the CRA (or All CRAs) --}}
+            @if ($onExclusiveTracker)
+                <input type="hidden" name="cra" value="{{ request('cra') }}">
+            @elseif ($cras->isNotEmpty())
                 <label class="grid gap-1 text-xs font-semibold">CRA
                     <select name="cra" class="{{ $control }}">
                         <option value="">All CRAs</option>

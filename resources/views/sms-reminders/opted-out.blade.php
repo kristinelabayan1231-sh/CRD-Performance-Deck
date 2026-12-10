@@ -3,7 +3,7 @@
     $control = 'h-9 w-full rounded-lg border border-line bg-white px-2.5 text-sm focus:border-brand-500 focus:ring-2 focus:ring-brand-200 focus:outline-none';
     $tz = config('segmentation.timezone');
     $query = fn (array $extra) => array_filter([...request()->only(['cra', 'how', 'q']), ...$extra], fn ($value) => $value !== null && $value !== '');
-    $exclusiveHeaderCra = auth()->user()->can('exclusive_leads.view') ? \App\Support\SmsSettings::exclusiveCra(auth()->user()) : null;
+    $exclusiveHeaderCra = ($onExclusiveTracker = \App\Support\SmsSettings::onExclusiveTracker(auth()->user())) ? \App\Support\SmsSettings::shownCra(auth()->user()) : null;
     // The stop word they replied (HINTO, AYAW…), else STOP; their whole reply is in the chat.
     $stopWords = config('sms_reminders.stop_words');
     $badge = function (array $row) use ($stopWords): array {
@@ -18,7 +18,7 @@
 
 <x-layouts.app title="Opted out">
     <div class="space-y-4">
-        @if ($exclusiveHeaderCra)
+        @if ($onExclusiveTracker)
             @include('exclusive-leads._header', ['headerCra' => $exclusiveHeaderCra, 'tab' => 'optedout', 'sub' => $how, 'counts' => $counts, 'optedOutCounts' => $optedOutCounts])
         @else
             <header>
