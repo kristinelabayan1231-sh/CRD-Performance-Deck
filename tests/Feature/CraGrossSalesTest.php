@@ -3,12 +3,14 @@
 namespace Tests\Feature;
 
 use App\Models\ActualIncomeInput;
+use App\Models\ActualIncomeLock;
 use App\Models\ActualIncomeStatement;
-use App\Models\CraGrossSale;
+use App\Models\MonthlyCostRow;
 use App\Models\PancakeOrder;
 use App\Models\Role;
 use App\Models\User;
 use App\Services\ActualIncome;
+use App\Services\LeadGenerator;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -32,49 +34,110 @@ class CraGrossSalesTest extends TestCase
         ]);
     }
 
-    private function sale(string $month, User $cra, ?float $gross, ?float $net): void
+    /**
+     * A CRA's card on a month taken from the CRD Sales Report sheet.
+     */
+    private function sheet(string $month, User $cra, float $gross, float $net): void
     {
-        CraGrossSale::create(['month' => $month, 'user_id' => $cra->id, 'gross' => $gross, 'net' => $net]);
+        ActualIncomeStatement::create(['month' => $month, 'user_id' => $cra->id, 'figures' => ['gross' => $gross, 'net_income' => $net]]);
     }
 
-    public function test_each_month_shows_the_figures_typed_for_the_cra(): void
+    /**
+     * @return array<string, mixed>
+     */
+    private function page(array $query = []): array
+    {
+        $supervisor = User::firstWhere('email', 'sup@example.com') ?? $this->user('Sup', Role::CRA_SUPERVISOR);
+
+        return $this->actingAs($supervisor)
+            ->get(route('cra-gross-sales.index', ['year' => 2026, ...$query]))->assertOk()->viewData('data');
+    }
+
+    public function test_each_month_shows_the_cras_actual_income_card(): void
     {
         $joanna = $this->user('Joanna Rose', Role::CRA);
         $regina = $this->user('Regina', Role::CRA);
-        $this->sale('2026-01-01', $joanna, 733282, 292860.75);
-        $this->sale('2026-01-01', $regina, 689904, 100000);
-        $this->sale('2026-07-01', $joanna, 606647, -5000);
-        // Another year is left out.
-        $this->sale('2025-01-01', $joanna, 999999, 1);
-
-        $data = $this->actingAs($this->user('Sup', Role::CRA_SUPERVISOR))->get(route('cra-gross-sales.index', ['year' => 2026]))
-            ->assertSee('CRA Gross Sales &amp; IBSC', false)
-            ->viewData('data');
-
-        $joannaMonths = $data['cras'][$joanna->id]['months'];
-        $this->assertSame(['gross' => 733282.0, 'net' => 292860.75], $joannaMonths[0]);
-        $this->assertSame(['gross' => 606647.0, 'net' => -5000.0], $joannaMonths[6]);
-        $this->assertNull($joannaMonths[1]);
-        $this->assertNull($data['cras'][$regina->id]['months'][6]);
-        $this->assertNull($data['totals'][11]);
-        $this->assertSame(['gross' => 1339929.0, 'net' => 287860.75], $data['cras'][$joanna->id]['year']);
-        $this->assertSame(['gross' => 1423186.0, 'net' => 392860.75], $data['totals'][0]);
-        $this->assertSame(2029833.0, $data['year']['gross']);
-    }
-
-    public function test_a_cra_who_left_shows_for_the_months_they_have_figures(): void
-    {
-        $this->user('Joanna Rose', Role::CRA);
         $sharie = $this->user('Sharie', Role::CRA);
         $sharie->update(['is_active' => false]);
-        $this->sale('2026-06-01', $sharie, 116783, -85261.84);
+        $this->sheet('2026-01-01', $joanna, 733282, 292860.75);
+        $this->sheet('2026-01-01', $regina, 689904, 100000);
+        $this->sheet('2026-06-01', $sharie, 116783, -85261.84);
+        // October is filled from orders; a typed Gross on Joanna's card.
+        ActualIncomeInput::create(['month' => '2026-10-01', 'user_id' => $joanna->id, 'field' => 'gross', 'amount' => 500000]);
 
-        $data = $this->actingAs($this->user('Sup', Role::CRA_SUPERVISOR))->get(route('cra-gross-sales.index', ['year' => 2026]))
-            ->assertSee('Sharie')
-            ->viewData('data');
+        $data = $this->page();
 
+        $this->assertSame(['gross' => 733282.0, 'net' => 292860.75], $data['cras'][$joanna->id]['months'][0]);
         $this->assertSame(['gross' => 116783.0, 'net' => -85261.84], $data['cras'][$sharie->id]['months'][5]);
+        $october = app(ActualIncome::class)->month(LeadGenerator::crasOfMonth(CarbonImmutable::parse('2026-10-01')), CarbonImmutable::parse('2026-10-01'))['cras'][$joanna->id];
+        $this->assertSame(500000.0, $data['cras'][$joanna->id]['months'][9]['gross']);
+        $this->assertEqualsWithDelta($october['net_income'], $data['cras'][$joanna->id]['months'][9]['net'], 0.01);
+        // No card that month (February, before cards were filled from orders), or a month still to come.
+        $this->assertNull($data['cras'][$joanna->id]['months'][1]);
         $this->assertNull($data['cras'][$sharie->id]['months'][6]);
+        $this->assertNull($data['cras'][$joanna->id]['months'][11]);
+    }
+
+    public function test_a_locked_month_shows_its_locked_copy(): void
+    {
+        $joanna = $this->user('Joanna Rose', Role::CRA);
+        $this->sheet('2026-07-01', $joanna, 606647, 63214);
+        $july = CarbonImmutable::parse('2026-07-01');
+        ActualIncomeLock::create(['month' => $july, 'cards' => ActualIncome::snapshot(app(ActualIncome::class)->month(collect([$joanna]), $july))]);
+        ActualIncomeStatement::query()->update(['figures' => ['gross' => 1, 'net_income' => 1]]);
+
+        $this->assertSame(['gross' => 606647.0, 'net' => 63214.0], $this->page()['cras'][$joanna->id]['months'][6]);
+    }
+
+    public function test_net_income_and_acb_count_only_months_below_250k(): void
+    {
+        // Sheet months only: no month filled from orders this year.
+        config(['actual_income.filled_from' => '2027-01-01']);
+        $joanna = $this->user('Joanna Rose', Role::CRA);
+        $regina = $this->user('Regina', Role::CRA);
+        $this->sheet('2026-01-01', $joanna, 700000, 200000);
+        $this->sheet('2026-02-01', $joanna, 700000, 292860.75);
+        $this->sheet('2026-03-01', $joanna, 700000, -50000);
+        $this->sheet('2026-05-01', $joanna, 700000, 250000);
+        $this->sheet('2026-06-01', $joanna, 700000, 300000);
+        $this->sheet('2026-01-01', $regina, 500000, 100000);
+
+        $data = $this->page();
+
+        // Gross adds every month; Net Income only the months below 250k, negative ones too.
+        $this->assertSame(['gross' => 3500000.0, 'net' => 150000.0], $data['cras'][$joanna->id]['year']);
+        $this->assertSame([true, false, true, false, false, false], array_slice($data['counted'][$joanna->id], 0, 6));
+        $this->assertSame(2100.0, $data['acb'][$joanna->id]);
+        $this->assertSame(['gross' => 4000000.0, 'net' => 250000.0], $data['year']);
+        $this->assertSame(3500.0, $data['acbTotal']);
+    }
+
+    public function test_the_ai_engineer_supervisor_and_manager_get_the_department_net_income_times_their_rate(): void
+    {
+        // Sheet months only: no month filled from orders this year.
+        config(['actual_income.filled_from' => '2027-01-01']);
+        MonthlyCostRow::factory()->create(['position' => 'Junior AI Engineer - for Automation', 'name' => 'Kristine Labayan']);
+        MonthlyCostRow::factory()->create(['position' => 'Customer Retention Supervisor', 'name' => 'Joanne Karen Maclang']);
+        MonthlyCostRow::factory()->create(['position' => 'Customer Retention Manager', 'name' => 'Oliver Alejandro']);
+        $joanna = $this->user('Joanna Rose', Role::CRA);
+        foreach (['2026-01-01', '2026-02-01', '2026-03-01', '2026-04-01', '2026-05-01', '2026-06-01', '2026-07-01'] as $month) {
+            $this->sheet($month, $joanna, 600000, 249999);
+        }
+
+        // Below ₱2M: the AI Engineer at 0.35%.
+        $leaders = collect($this->page()['leaders'])->keyBy('title');
+        $this->assertSame(['name' => 'Kristine Labayan', 'title' => 'AI Engineer', 'rate' => 0.0035, 'acb' => round(1749993 * 0.0035, 2)], $leaders['AI Engineer']);
+        $this->assertSame([0.014, round(1749993 * 0.014, 2)], [$leaders['Supervisor']['rate'], $leaders['Supervisor']['acb']]);
+        $this->assertSame('Oliver Alejandro', $leaders['Manager']['name']);
+
+        // From ₱2M: 0.7%, and no higher.
+        $this->sheet('2026-08-01', $joanna, 600000, 249999);
+        $this->sheet('2026-09-01', $joanna, 600000, 249999);
+        $this->sheet('2026-10-01', $joanna, 600000, 249999);
+        $this->sheet('2026-11-01', $joanna, 600000, 249999);
+        $leaders = collect($this->page()['leaders'])->keyBy('title');
+        $this->assertSame([0.007, round(2749989 * 0.007, 2)], [$leaders['AI Engineer']['rate'], $leaders['AI Engineer']['acb']]);
+        $this->assertSame(0.014, $leaders['Manager']['rate']);
     }
 
     public function test_the_top_seller_is_the_cra_with_the_most_gross_sales_and_the_goal_is_250k_a_month(): void
@@ -82,37 +145,18 @@ class CraGrossSalesTest extends TestCase
         $joanna = $this->user('Joanna Rose', Role::CRA);
         $regina = $this->user('Regina', Role::CRA);
         // Regina sells more in February though Joanna keeps more Net Income.
-        $this->sale('2026-02-01', $joanna, 601167, 300000);
-        $this->sale('2026-02-01', $regina, 677181, 100000);
+        $this->sheet('2026-02-01', $joanna, 601167, 300000);
+        $this->sheet('2026-02-01', $regina, 677181, 100000);
+
+        // March: no Gross Sales at all, so no top seller.
+        $this->sheet('2026-03-01', $joanna, 0, -61464);
 
         $response = $this->actingAs($this->user('Sup', Role::CRA_SUPERVISOR))->get(route('cra-gross-sales.index', ['year' => 2026]));
 
         $this->assertSame($regina->id, $response->viewData('data')['top'][1]);
+        $this->assertNull($response->viewData('data')['top'][2]);
         $this->assertNull($response->viewData('data')['top'][0]);
         $this->assertSame(250000.0, $response->viewData('goal'));
-    }
-
-    public function test_running_acb_is_the_counted_net_income_times_1_4_percent(): void
-    {
-        $joanna = $this->user('Joanna Rose', Role::CRA);
-        $regina = $this->user('Regina', Role::CRA);
-        // January–May: only Net Income below 250k counts (February's 292,860.75 and May's 250,000 don't).
-        $this->sale('2026-01-01', $joanna, 700000, 200000);
-        $this->sale('2026-02-01', $joanna, 700000, 292860.75);
-        $this->sale('2026-03-01', $joanna, 700000, -50000);
-        $this->sale('2026-05-01', $joanna, 700000, 250000);
-        // June on: every month counts, 250k and up too.
-        $this->sale('2026-06-01', $joanna, 700000, 300000);
-        $this->sale('2026-08-01', $joanna, 700000, -67607.86);
-
-        $data = $this->actingAs($this->user('Sup', Role::CRA_SUPERVISOR))->get(route('cra-gross-sales.index', ['year' => 2026]))
-            ->assertSee('ACB</th>', false)
-            ->viewData('data');
-
-        $this->assertSame(round((200000 - 50000 + 300000 - 67607.86) * 0.014, 2), $data['acb'][$joanna->id]);
-        // A CRA with nothing typed has none; TOTAL adds up the CRAs.
-        $this->assertNull($data['acb'][$regina->id]);
-        $this->assertSame($data['acb'][$joanna->id], $data['acbTotal']);
     }
 
     private function order(string $id, string $seller, string $day, float $price, array $extra = []): void
@@ -147,69 +191,15 @@ class CraGrossSalesTest extends TestCase
         $this->assertSame(['orders' => 2, 'sales' => 1900.0], $data['pos'][$lhea->id]['year']);
         $this->assertSame(['orders' => 5, 'sales' => 4700.0], $data['posYear']);
         $this->assertNull($data['pos'][$july->id]['months'][3]);
-        $response->assertSee('Running AOV')->assertSee('933.33');
+        $this->get(route('cra-gross-sales.index', ['year' => 2026, 'show' => 'aov']))->assertSee('933.33');
     }
 
-    public function test_the_figures_are_copied_once_from_actual_income_and_no_longer_follow_it(): void
-    {
-        $joanna = $this->user('Joanna Rose', Role::CRA);
-        $sharie = $this->user('Sharie', Role::CRA);
-        $sharie->update(['is_active' => false]);
-        ActualIncomeInput::create(['month' => '2026-10-01', 'user_id' => $joanna->id, 'field' => 'gross', 'amount' => 500000]);
-        ActualIncomeInput::create(['month' => '2026-10-01', 'user_id' => $joanna->id, 'field' => 'delivered', 'amount' => 400000]);
-        ActualIncomeStatement::create(['month' => '2026-06-01', 'user_id' => $sharie->id, 'figures' => ['gross' => 116783, 'net_income' => -85261.84]]);
-
-        (require database_path('migrations/2026_11_14_045125_copy_cra_gross_sales_from_actual_income.php'))->up();
-
-        $october = app(ActualIncome::class)->month(collect([$joanna]), CarbonImmutable::parse('2026-10-01'))['cras'][$joanna->id];
-        $this->assertDatabaseCount('cra_gross_sales', 2);
-        $this->assertEqualsWithDelta($october['net_income'], CraGrossSale::where('user_id', $joanna->id)->value('net'), 0.01);
-        $this->assertSame(-85261.84, CraGrossSale::where('user_id', $sharie->id)->value('net'));
-
-        // A later Actual Income change leaves the page alone.
-        ActualIncomeInput::where('field', 'gross')->update(['amount' => 1]);
-        $data = $this->actingAs($this->user('Sup', Role::CRA_SUPERVISOR))->get(route('cra-gross-sales.index', ['year' => 2026]))->viewData('data');
-        $this->assertSame(500000.0, $data['cras'][$joanna->id]['months'][9]['gross']);
-    }
-
-    public function test_a_supervisor_edits_the_figures_in_edit_mode(): void
-    {
-        $joanna = $this->user('Joanna Rose', Role::CRA);
-        $supervisor = $this->user('Sup', Role::CRA_SUPERVISOR);
-
-        $this->actingAs($supervisor)->get(route('cra-gross-sales.index', ['year' => 2026]))
-            ->assertViewHas('canEdit', false)->assertSee('>Edit</a>', false)->assertDontSee('data-cra-gross-sales-input', false);
-        $this->get(route('cra-gross-sales.index', ['year' => 2026, 'edit' => 1]))
-            ->assertViewHas('canEdit', true)->assertSee('data-cra-gross-sales-input', false);
-        // Only Gross & NI has boxes; Orders and AOV come from POS.
-        $this->get(route('cra-gross-sales.index', ['year' => 2026, 'edit' => 1, 'show' => 'orders']))
-            ->assertDontSee('data-cra-gross-sales-input', false);
-
-        $put = fn (string $field, $value) => $this->actingAs($supervisor)
-            ->putJson(route('cra-gross-sales.update'), ['month' => '2026-03', 'cra' => $joanna->id, 'field' => $field, 'value' => $value]);
-        $put('gross', 700000)->assertOk();
-        $put('net', -1200.5)->assertOk();
-        $put('gross', 710000)->assertOk();
-
-        $this->assertDatabaseCount('cra_gross_sales', 1);
-        $sale = CraGrossSale::first();
-        $this->assertSame([710000.0, -1200.5, $supervisor->id], [$sale->gross, $sale->net, $sale->updated_by]);
-
-        // Emptying both clears the month.
-        $put('gross', null)->assertOk();
-        $put('net', null)->assertOk();
-        $this->assertDatabaseCount('cra_gross_sales', 0);
-
-        $put('orders', 1)->assertUnprocessable();
-    }
-
-    public function test_a_cra_cannot_see_or_edit_it(): void
+    public function test_the_page_is_read_only_and_a_cra_cannot_see_it(): void
     {
         $joanna = $this->user('Joanna Rose', Role::CRA);
 
+        $this->actingAs($this->user('Sup', Role::CRA_SUPERVISOR))->get(route('cra-gross-sales.index', ['year' => 2026]))
+            ->assertOk()->assertDontSee('>Edit</a>', false);
         $this->actingAs($joanna)->get(route('cra-gross-sales.index'))->assertForbidden();
-        $this->actingAs($joanna)->putJson(route('cra-gross-sales.update'), ['month' => '2026-03', 'cra' => $joanna->id, 'field' => 'gross', 'value' => 1])
-            ->assertForbidden();
-        $this->assertDatabaseCount('cra_gross_sales', 0);
     }
 }

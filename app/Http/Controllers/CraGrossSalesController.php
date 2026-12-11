@@ -2,23 +2,19 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\CraGrossSale;
-use App\Models\User;
 use App\Services\CraGrossSales;
 use App\Services\LeadGenerator;
 use App\Support\SalesGoals;
 use App\Support\WorkingDate;
 use Carbon\CarbonImmutable;
-use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
 /**
- * CRA Gross Sales & IBSC: the year so far per CRA (Gross, Net Income, running orders and AOV, ACB) and the months, one
- * figure at a time (?show: Gross above Net Income, POS orders or AOV). The page opens read-only; anyone
- * with cra_gross_sales.manage (CRA Supervisor, Team Lead) clicks Edit (?edit=1) to type the figures, which save as they
- * change.
+ * CRA Gross Sales & IBSC: the year so far per CRA (Running # of Orders, Gross, Net Income, rate, ACB), the leadership's
+ * ACB, and the months, one figure at a time (?show: Gross above Net Income, POS orders or AOV). Gross and Net Income
+ * come from Actual Income, read-only here: a figure is changed on its Actual Income card.
  */
 class CraGrossSalesController extends Controller
 {
@@ -33,49 +29,18 @@ class CraGrossSalesController extends Controller
         ]);
         $year = (int) ($filters['year'] ?? WorkingDate::realToday()->year);
         $data = $sales->year(LeadGenerator::crasBetween(CarbonImmutable::create($year), CarbonImmutable::create($year, 12, 31)), $year);
-        $canManage = $request->user()->can('cra_gross_sales.manage');
 
-        // The table alone, re-drawn after a figure is saved.
-        $view = $request->header('X-Cra-Gross-Sales-Table') ? 'cra-gross-sales._table' : 'cra-gross-sales.index';
-
-        return view($view, [
+        return view('cra-gross-sales.index', [
             'year' => $year,
             'cras' => $data['rows'],
             'data' => $data,
-            'canManage' => $canManage,
-            'canEdit' => $canManage && $request->boolean('edit'),
             // The months show Gross above Net Income, the POS orders or the AOV.
             'show' => $filters['show'] ?? 'sales',
             'shows' => self::SHOWS,
-            // Each CRA's monthly Net Income goal: a month under it shows red.
+            // Each CRA's monthly Net Income goal: a month under it shows amber.
             'goal' => SalesGoals::craNetIncomeMonthly(),
+            'cap' => (float) config('segmentation.acb.cap'),
+            'rate' => (float) config('segmentation.acb.rate'),
         ]);
-    }
-
-    /**
-     * Save one CRA's Gross or Net for a month. Empty clears it; a month with both cleared shows —.
-     */
-    public function update(Request $request): JsonResponse
-    {
-        $data = $request->validate([
-            'month' => ['required', 'date_format:Y-m'],
-            'cra' => ['required', 'integer', Rule::exists(User::class, 'id')],
-            'field' => ['required', Rule::in(['gross', 'net'])],
-            'value' => ['present', 'nullable', 'numeric', 'min:-1000000000', 'max:1000000000'],
-        ]);
-
-        $sale = CraGrossSale::whereDate('month', $data['month'].'-01')->where('user_id', $data['cra'])->first()
-            ?? new CraGrossSale(['month' => $data['month'].'-01', 'user_id' => (int) $data['cra']]);
-        $sale->fill([$data['field'] => $data['value'], 'updated_by' => $request->user()->id]);
-
-        if ($sale->gross === null && $sale->net === null) {
-            if ($sale->exists) {
-                $sale->delete();
-            }
-        } else {
-            $sale->save();
-        }
-
-        return response()->json(['ok' => true]);
     }
 }
