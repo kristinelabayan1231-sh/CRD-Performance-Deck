@@ -118,7 +118,6 @@ $modules = [
     ],
     'CRA Gross Sales & IBSC' => [
         'cra_gross_sales.view' => 'View CRA Gross Sales & IBSC (each CRA\'s Gross Sales and Net Income per month of a year)',
-        'cra_gross_sales.manage' => 'Type in CRA Gross Sales & IBSC (each CRA\'s Gross Sales and Net Income per month)',
     ],
     'Monthly MNI' => [
         'mni.view' => 'View the Monthly MNI (each CRA\'s monthly targets and target income statement)',

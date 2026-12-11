@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\ActualIncomeInput;
 use App\Models\ActualIncomeLock;
 use App\Models\ActualIncomeStatement;
+use App\Models\CraGrossSale;
 use App\Models\MonthlyCostRow;
 use App\Models\PancakeOrder;
 use App\Models\Role;
@@ -76,6 +77,26 @@ class CraGrossSalesTest extends TestCase
         $this->assertNull($data['cras'][$joanna->id]['months'][1]);
         $this->assertNull($data['cras'][$sharie->id]['months'][6]);
         $this->assertNull($data['cras'][$joanna->id]['months'][11]);
+    }
+
+    public function test_a_sheet_month_keeps_the_figures_typed_on_the_page(): void
+    {
+        $joanna = $this->user('Joanna Rose', Role::CRA);
+        $lhea = $this->user('Lhea', Role::CRA);
+        $this->sheet('2026-06-01', $joanna, 630014, 157290);
+        $this->sheet('2026-06-01', $lhea, 3000, 2169);
+        CraGrossSale::create(['month' => '2026-06-01', 'user_id' => $joanna->id, 'gross' => 630014, 'net' => 238525]);
+        // Only Gross typed: Net Income stays the card's.
+        CraGrossSale::create(['month' => '2026-06-01', 'user_id' => $lhea->id, 'gross' => 83399, 'net' => null]);
+        // A month filled from orders follows Actual Income, not what was typed.
+        ActualIncomeInput::create(['month' => '2026-10-01', 'user_id' => $joanna->id, 'field' => 'gross', 'amount' => 500000]);
+        CraGrossSale::create(['month' => '2026-10-01', 'user_id' => $joanna->id, 'gross' => 1, 'net' => 1]);
+
+        $data = $this->page();
+
+        $this->assertSame(['gross' => 630014.0, 'net' => 238525.0], $data['cras'][$joanna->id]['months'][5]);
+        $this->assertSame(['gross' => 83399.0, 'net' => 2169.0], $data['cras'][$lhea->id]['months'][5]);
+        $this->assertSame(500000.0, $data['cras'][$joanna->id]['months'][9]['gross']);
     }
 
     public function test_a_locked_month_shows_its_locked_copy(): void

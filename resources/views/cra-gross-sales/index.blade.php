@@ -17,7 +17,7 @@
         <details class="hint">
             <summary>How it works</summary>
         <div role="note" class="rounded-lg border border-[#e0b400]/60 bg-[#fff6d6] px-4 py-2 text-sm text-[#473821]">
-            <span class="font-semibold">How it fills in:</span> Gross and Net Income come from each CRA's Actual Income card (a locked month from its locked copy); to change one, change it on Actual Income.
+            <span class="font-semibold">How it fills in:</span> Gross and Net Income come from each CRA's Actual Income card (a locked month from its locked copy); to change one, change it on Actual Income. The months Actual Income took from the CRD Sales Report sheet (January–August 2026) keep the figures once typed on this page.
             Only a month with Net Income below ₱{{ number_format($cap) }} counts (yellow), positive or negative: the year's Net Income adds up only those months, Gross adds up every month.
             A CRA's ACB = their Net Income × {{ rtrim(rtrim(number_format($rate * 100, 2), '0'), '.') }}%. The AI Engineer, Supervisor and Manager get the department's Net Income (TOTAL) × their rate.
             Orders and AOV come from Pancake POS by themselves, up to today: every order on the CRA's accounts from their CRD start, canceled included, deleted left out.

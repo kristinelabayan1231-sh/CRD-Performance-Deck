@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\CraGrossSale;
 use App\Models\CvrOrderEntry;
 use App\Models\MonthlyCostRow;
 use App\Models\PancakeEngagement;
@@ -15,7 +16,8 @@ use Illuminate\Support\Facades\Cache;
 
 /**
  * CRA Gross Sales & IBSC: each CRA's Gross Sales and Net Income per month of a year, from their Actual Income card
- * (ActualIncome::month: a locked month's saved copy, a sheet month's cards, a live month's cards). A CRA's month is
+ * (ActualIncome::month: a locked month's saved copy, a sheet month's cards, a live month's cards). A month Actual Income
+ * took from the CRD Sales Report sheet keeps the figures once typed on this page (cra_gross_sales) where there are any. A CRA's month is
  * empty (null) when Actual Income has no card for them, or nothing on it (a month before Actual Income was filled from
  * orders with nothing typed). Months after the current one are empty. Each month's top seller is the CRA with the most
  * Gross Sales.
@@ -112,15 +114,26 @@ class CraGrossSales
         $found = [];
         $cardedIds = [];
         $current = WorkingDate::realToday()->startOfMonth();
+        $typed = CraGrossSale::whereYear('month', $months[0]->year)
+            ->where(fn ($query) => $query->whereNotNull('gross')->orWhereNotNull('net'))->get(['month', 'user_id', 'gross', 'net']);
         foreach ($months as $index => $month) {
             if ($month->gt($current)) {
                 continue;
             }
             // A month filled from orders takes a few hundred queries: kept for ten minutes, as Actual Income keeps its
             // order lines. Locked and sheet months are read straight away.
-            $cards = ActualIncome::isFilled($month) && ! ActualIncome::isLocked($month)
+            ['fromSheet' => $fromSheet, 'cards' => $cards] = ActualIncome::isFilled($month) && ! ActualIncome::isLocked($month)
                 ? Cache::remember('cra_gross_sales.actual_income.'.$month->format('Y-m'), now()->addMinutes(10), fn () => $this->cardsOf($month))
                 : $this->cardsOf($month);
+            // A month taken from the sheet keeps the figures typed on this page (a CRA's own Gross or Net Income).
+            if ($fromSheet) {
+                foreach ($typed->filter(fn (CraGrossSale $sale) => $sale->month->month === $month->month) as $sale) {
+                    $cards[$sale->user_id] = [
+                        'gross' => $sale->gross ?? $cards[$sale->user_id]['gross'] ?? 0.0,
+                        'net' => $sale->net ?? $cards[$sale->user_id]['net'] ?? 0.0,
+                    ];
+                }
+            }
             foreach ($cards as $craId => $figures) {
                 $found[$craId][$index] = $figures;
                 $cardedIds[$craId] = true;
@@ -135,7 +148,7 @@ class CraGrossSales
      * Each CRA's Gross Sales and Net Income on their Actual Income card for $month (CRA id => figures): only CRAs whose
      * card has figures (a sheet or locked month, a month filled from orders, or something typed on it).
      *
-     * @return array<int, array{gross: float, net: float}>
+     * @return array{fromSheet: bool, cards: array<int, array{gross: float, net: float}>}
      */
     private function cardsOf(CarbonImmutable $month): array
     {
@@ -149,7 +162,7 @@ class CraGrossSales
             }
         }
 
-        return $cards;
+        return ['fromSheet' => (bool) $data['fromSheet'], 'cards' => $cards];
     }
 
     /**
