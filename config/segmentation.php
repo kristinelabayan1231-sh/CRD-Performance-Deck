@@ -50,19 +50,24 @@ return [
     'sales_goals' => [
         'cra_daily' => 77000,
         'crd_monthly' => 1000000,
-        // Each CRA's Net Income goal for a month (CRA Gross Sales & IBSC shows a positive Net Income under it in red).
+        // Each CRA's Net Income goal for a month (CRA Gross Sales & IBSC shows a positive Net Income under it in amber).
         'cra_net_income_monthly' => 250000,
         // Monthly customer goals: % of all the leads delivered in the dates picked.
         'retained_rate' => 30,
         'repeat_rate' => 30,
     ],
 
-    // CRA Gross Sales & IBSC's ACB: (the year's positive + negative Net Income) × rate. A month before
-    // capped_until only counts when its Net Income is below cap; from capped_until on every month counts.
+    // CRA Gross Sales & IBSC's ACB. Only a month whose Net Income is below cap counts (positive or negative); a CRA's ACB =
+    // their counted Net Income × rate. leadership: CRD - MC rows (by position) whose ACB = the department's counted Net
+    // Income (the CRAs' added up) × their rate, or the highest tier the department's counted Net Income has reached.
     'acb' => [
         'rate' => 0.014,
         'cap' => 250000,
-        'capped_until' => '2026-06-01',
+        'leadership' => [
+            ['position' => 'Junior AI Engineer - for Automation', 'title' => 'AI Engineer', 'rate' => 0.0035, 'tiers' => [2000000 => 0.007]],
+            ['position' => 'Customer Retention Supervisor', 'title' => 'Supervisor', 'rate' => 0.014],
+            ['position' => 'Customer Retention Manager', 'title' => 'Manager', 'rate' => 0.014],
+        ],
     ],
 
     // Lead type normally comes from Shecom (CRD- or FSD-delivered order). Only

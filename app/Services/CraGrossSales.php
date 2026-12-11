@@ -4,60 +4,72 @@ namespace App\Services;
 
 use App\Models\CraGrossSale;
 use App\Models\CvrOrderEntry;
+use App\Models\MonthlyCostRow;
 use App\Models\PancakeEngagement;
 use App\Models\PancakeOrder;
 use App\Models\User;
 use App\Support\PancakeAccounts;
+use App\Support\WorkingDate;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 
 /**
- * CRA Gross Sales & IBSC: each CRA's Gross Sales and Net Income per month of a year, typed in on the page
- * (cra_gross_sales; copied once from the Actual Income cards on 2026-11-14, no longer taken from them). A CRA's month is
- * empty (null) until something is typed for it; TOTAL adds up the CRAs shown. Each month's top seller is the CRA with
- * the most Gross Sales.
+ * CRA Gross Sales & IBSC: each CRA's Gross Sales and Net Income per month of a year, from their Actual Income card
+ * (ActualIncome::month: a locked month's saved copy, a sheet month's cards, a live month's cards). A month Actual Income
+ * took from the CRD Sales Report sheet keeps the figures once typed on this page (cra_gross_sales) where there are any. A CRA's month is
+ * empty (null) when Actual Income has no card for them, or nothing on it (a month before Actual Income was filled from
+ * orders with nothing typed). Months after the current one are empty. Each month's top seller is the CRA with the most
+ * Gross Sales.
+ *
+ * Only a month whose Net Income is below the cap (segmentation.acb.cap, ₱250,000) counts, positive or negative. The
+ * year's Net Income (a CRA's and TOTAL's) adds up only those months; Gross adds up every month. A CRA's ACB = their
+ * counted Net Income × 1.4%. The leadership (segmentation.acb.leadership: AI Engineer, Supervisor, Manager, by their
+ * CRD - MC position) get the department's counted Net Income (TOTAL) × their rate.
  *
  * Orders and AOV come from Pancake POS: every order on a CRA's accounts (their own and their other accounts) that
  * counts in CRA sales, canceled included, deleted left out, from the day the account was CRD's (Lhea Gatdula from
  * 2026-07-29); an order the CVR Tracker counts for another CRA is theirs. AOV = the orders' sales before Pancake's
  * discount (Shecom's amount, else Pancake's) ÷ orders, as on Order Database → CRA's Performance.
- *
- * ACB = (the year's positive + negative Net Income so far) × 1.4% (segmentation.acb). Before June 2026 a month
- * only counts when its Net Income is below ₱250,000; from June 2026 every month counts.
  */
 class CraGrossSales
 {
+    public function __construct(private ActualIncome $income) {}
+
     /**
-     * Rows: $cras (the active CRAs) and anyone else with figures that year (a CRA who has left).
+     * Rows: $cras (the active CRAs) and anyone else with an Actual Income card that year (a CRA who has left).
      *
      * @param  Collection<int, User>  $cras
-     * @return array{months: list<CarbonImmutable>, rows: Collection<int, User>, top: array<int, int|null>, cras: array<int, array{months: array<int, array{gross: float, net: float}|null>, year: array{gross: float, net: float}|null}>, typed: array<int, array<int, array{gross: float|null, net: float|null}>>, acb: array<int, float|null>, acbTotal: float|null, pos: array<int, array{months: array<int, array{orders: int, sales: float}|null>, year: array{orders: int, sales: float}|null}>, posTotals: array<int, array{orders: int, sales: float}|null>, posYear: array{orders: int, sales: float}|null, totals: array<int, array{gross: float, net: float}|null>, year: array{gross: float, net: float}|null}
+     * @return array{months: list<CarbonImmutable>, rows: Collection<int, User>, top: array<int, int|null>, cras: array<int, array{months: array<int, array{gross: float, net: float}|null>, year: array{gross: float, net: float}|null}>, counted: array<int, array<int, bool>>, acb: array<int, float|null>, acbTotal: float|null, leaders: list<array{name: string, title: string, rate: float, acb: float|null}>, pos: array<int, array{months: array<int, array{orders: int, sales: float}|null>, year: array{orders: int, sales: float}|null}>, posTotals: array<int, array{orders: int, sales: float}|null>, posYear: array{orders: int, sales: float}|null, totals: array<int, array{gross: float, net: float}|null>, year: array{gross: float, net: float}|null}
      */
     public function year(Collection $cras, int $year): array
     {
         $months = array_map(fn (int $month) => CarbonImmutable::create($year, $month, 1), range(1, 12));
-        $saved = CraGrossSale::whereYear('month', $year)->get(['month', 'user_id', 'gross', 'net']);
-        $others = User::whereIn('id', $saved->pluck('user_id')->unique()->diff($cras->pluck('id')))->get();
-        $rows = $cras->concat($others)->unique('id')->sortBy(fn (User $user) => $user->craSortKey())->values();
+        [$found, $carded] = $this->actualIncome($months);
+        $rows = $cras->concat($carded)->unique('id')->sortBy(fn (User $user) => $user->craSortKey())->values();
 
+        $cap = (float) config('segmentation.acb.cap');
         $cells = [];
-        $typed = [];
+        $counted = [];
         foreach ($rows as $cra) {
-            foreach ($months as $index => $month) {
-                $figures = $saved->first(fn (CraGrossSale $sale) => $sale->user_id === $cra->id && $sale->month->month === $month->month);
-                $filled = $figures !== null && ($figures->gross !== null || $figures->net !== null);
-                $cells[$cra->id][$index] = $filled ? ['gross' => (float) $figures->gross, 'net' => (float) $figures->net] : null;
-                $typed[$cra->id][$index] = ['gross' => $figures?->gross, 'net' => $figures?->net];
+            foreach (array_keys($months) as $index) {
+                $cells[$cra->id][$index] = $found[$cra->id][$index] ?? null;
+                $counted[$cra->id][$index] = $cells[$cra->id][$index] !== null && $cells[$cra->id][$index]['net'] < $cap;
             }
         }
 
         $totals = array_map(fn (int $index) => self::add(array_column($cells, $index)), array_keys($months));
-        $acb = array_map(fn (array $row) => self::acb($row, $months), $cells);
-        // The month's top seller: the CRA with the most Gross Sales (the first in CRA order on a tie).
+        $years = array_map(fn (int $craId) => self::yearOf($cells[$craId], $counted[$craId]), array_combine(array_keys($cells), array_keys($cells)));
+        $rate = (float) config('segmentation.acb.rate');
+        $acb = array_map(fn (?array $figures) => $figures === null ? null : round($figures['net'] * $rate, 2), $years);
+        $filledYears = array_filter($years);
+        $yearFigures = $filledYears === [] ? null : ['gross' => (float) array_sum(array_column($filledYears, 'gross')), 'net' => (float) array_sum(array_column($filledYears, 'net'))];
+
+        // The month's top seller: the CRA with the most Gross Sales (the first in CRA order on a tie); none without any.
         $top = array_map(function (int $index) use ($cells): ?int {
             $best = null;
             foreach ($cells as $craId => $row) {
-                if ($row[$index] !== null && ($best === null || $row[$index]['gross'] > $cells[$best][$index]['gross'])) {
+                if ($row[$index] !== null && $row[$index]['gross'] > 0 && ($best === null || $row[$index]['gross'] > $cells[$best][$index]['gross'])) {
                     $best = $craId;
                 }
             }
@@ -79,14 +91,126 @@ class CraGrossSales
             'pos' => $posCells,
             'posTotals' => $posTotals,
             'posYear' => self::addOrders($posTotals),
-            'cras' => array_map(fn (array $row) => ['months' => $row, 'year' => self::add($row)], $cells),
-            'typed' => $typed,
+            'cras' => array_map(fn (int $craId) => ['months' => $cells[$craId], 'year' => $years[$craId]], array_combine(array_keys($cells), array_keys($cells))),
+            'counted' => $counted,
             'acb' => $acb,
             'acbTotal' => array_filter($acb, fn (?float $value) => $value !== null) === [] ? null : (float) array_sum($acb),
+            'leaders' => self::leaders($yearFigures['net'] ?? null),
             'totals' => $totals,
             'top' => $top,
-            'year' => self::add($totals),
+            'year' => $yearFigures,
         ];
+    }
+
+    /**
+     * Each CRA's Gross Sales and Net Income per month from their Actual Income card (CRA id => month index => figures),
+     * and the CRAs with a card that year.
+     *
+     * @param  list<CarbonImmutable>  $months
+     * @return array{0: array<int, array<int, array{gross: float, net: float}>>, 1: Collection<int, User>}
+     */
+    private function actualIncome(array $months): array
+    {
+        $found = [];
+        $cardedIds = [];
+        $current = WorkingDate::realToday()->startOfMonth();
+        $typed = CraGrossSale::whereYear('month', $months[0]->year)
+            ->where(fn ($query) => $query->whereNotNull('gross')->orWhereNotNull('net'))->get(['month', 'user_id', 'gross', 'net']);
+        foreach ($months as $index => $month) {
+            if ($month->gt($current)) {
+                continue;
+            }
+            // A month filled from orders takes a few hundred queries: kept for ten minutes, as Actual Income keeps its
+            // order lines. Locked and sheet months are read straight away.
+            ['fromSheet' => $fromSheet, 'cards' => $cards] = ActualIncome::isFilled($month) && ! ActualIncome::isLocked($month)
+                ? Cache::remember('cra_gross_sales.actual_income.'.$month->format('Y-m'), now()->addMinutes(10), fn () => $this->cardsOf($month))
+                : $this->cardsOf($month);
+            // A month taken from the sheet keeps the figures typed on this page (a CRA's own Gross or Net Income).
+            if ($fromSheet) {
+                foreach ($typed->filter(fn (CraGrossSale $sale) => $sale->month->month === $month->month) as $sale) {
+                    $cards[$sale->user_id] = [
+                        'gross' => $sale->gross ?? $cards[$sale->user_id]['gross'] ?? 0.0,
+                        'net' => $sale->net ?? $cards[$sale->user_id]['net'] ?? 0.0,
+                    ];
+                }
+            }
+            foreach ($cards as $craId => $figures) {
+                $found[$craId][$index] = $figures;
+                $cardedIds[$craId] = true;
+            }
+        }
+        $carded = User::whereIn('id', array_keys($cardedIds))->get();
+
+        return [$found, $carded];
+    }
+
+    /**
+     * Each CRA's Gross Sales and Net Income on their Actual Income card for $month (CRA id => figures): only CRAs whose
+     * card has figures (a sheet or locked month, a month filled from orders, or something typed on it).
+     *
+     * @return array{fromSheet: bool, cards: array<int, array{gross: float, net: float}>}
+     */
+    private function cardsOf(CarbonImmutable $month): array
+    {
+        $data = $this->income->month(LeadGenerator::crasOfMonth($month), $month);
+        $cards = [];
+        foreach ($data['shown'] as $cra) {
+            $card = $data['cras'][$cra->id] ?? null;
+            $hasFigures = $data['fromSheet'] || ActualIncome::isFilled($month) || ($data['typed']['cras'][$cra->id] ?? []) !== [];
+            if ($card !== null && $hasFigures) {
+                $cards[$cra->id] = ['gross' => (float) ($card['gross'] ?? 0), 'net' => (float) ($card['net_income'] ?? 0)];
+            }
+        }
+
+        return ['fromSheet' => (bool) $data['fromSheet'], 'cards' => $cards];
+    }
+
+    /**
+     * A CRA's year: Gross of every month, Net Income of the counted months only; null without any month.
+     *
+     * @param  array<int, array{gross: float, net: float}|null>  $cells
+     * @param  array<int, bool>  $counted
+     * @return array{gross: float, net: float}|null
+     */
+    private static function yearOf(array $cells, array $counted): ?array
+    {
+        $filled = array_filter($cells);
+        if ($filled === []) {
+            return null;
+        }
+
+        return [
+            'gross' => (float) array_sum(array_column($filled, 'gross')),
+            'net' => (float) array_sum(array_map(fn (int $index) => $filled[$index]['net'], array_keys(array_filter(array_intersect_key($counted, $filled))))),
+        ];
+    }
+
+    /**
+     * The leadership's ACB from the department's counted Net Income: each one's name (their CRD - MC row), title, rate
+     * and ACB (null without any counted month).
+     *
+     * @return list<array{name: string, title: string, rate: float, acb: float|null}>
+     */
+    private static function leaders(?float $departmentNet): array
+    {
+        $people = MonthlyCostRow::query()->orderBy('sort_order')->orderBy('id')->get(['position', 'name'])
+            ->keyBy(fn (MonthlyCostRow $row) => mb_strtolower(trim((string) $row->position)));
+
+        return array_map(function (array $leader) use ($people, $departmentNet): array {
+            $rate = (float) $leader['rate'];
+            foreach ($leader['tiers'] ?? [] as $from => $tierRate) {
+                if ($departmentNet !== null && $departmentNet >= $from) {
+                    $rate = max($rate, (float) $tierRate);
+                }
+            }
+
+            return [
+                'name' => (string) ($people[mb_strtolower(trim($leader['position']))]->name ?? $leader['title']),
+                'title' => $leader['title'],
+                'rate' => $rate,
+                'acb' => $departmentNet === null ? null : round($departmentNet * $rate, 2),
+            ];
+        }, config('segmentation.acb.leadership'));
     }
 
     /**
@@ -164,26 +288,6 @@ class CraGrossSales
             'orders' => (int) array_sum(array_column($filled, 'orders')),
             'sales' => (float) array_sum(array_column($filled, 'sales')),
         ];
-    }
-
-    /**
-     * A CRA's ACB for the year: the Net Income of the months that count × the rate; null without any.
-     *
-     * @param  array<int, array{gross: float, net: float}|null>  $row
-     * @param  list<CarbonImmutable>  $months
-     */
-    private static function acb(array $row, array $months): ?float
-    {
-        $cap = (float) config('segmentation.acb.cap');
-        $cappedUntil = CarbonImmutable::parse(config('segmentation.acb.capped_until'));
-        $counted = [];
-        foreach ($row as $index => $cell) {
-            if ($cell !== null && ($months[$index]->gte($cappedUntil) || $cell['net'] < $cap)) {
-                $counted[] = $cell['net'];
-            }
-        }
-
-        return $counted === [] ? null : round(array_sum($counted) * (float) config('segmentation.acb.rate'), 2);
     }
 
     /**
