@@ -128,6 +128,23 @@ class ReportSummaryQuickViewTest extends TestCase
             ->assertViewHas('quickWeeks', fn (array $weeks) => $weeks[0]['label'] === 'Week 4 · Sep 22–28' && $weeks[3]['disabled'] === true);
     }
 
+    public function test_quick_view_has_no_date_filter_of_its_own_and_follows_the_sections(): void
+    {
+        // Opens on today vs yesterday and this week vs last week, with no picker of its own.
+        $this->actingAs($this->supervisor)->get(route('report-summary.index'))->assertOk()
+            ->assertSee('<input type="hidden" data-qv-field="a" value="2026-10-09">', false)
+            ->assertSee('<input type="hidden" data-qv-field="b" value="2026-10-08">', false)
+            ->assertSee('<input type="hidden" data-qv-field="a" value="2026-10-08">', false)
+            ->assertSee('<input type="hidden" data-qv-field="b" value="2026-10-01">', false)
+            ->assertDontSee('<select data-qv-field', false)
+            ->assertDontSee('type="date" data-qv-field', false);
+
+        // A picked day, or the last day of a range, against the day before it.
+        $this->actingAs($this->supervisor)->get(route('report-summary.index', ['date' => '2026-10-01', 'to' => '2026-10-03']))->assertOk()
+            ->assertSee('<input type="hidden" data-qv-field="a" value="2026-10-03">', false)
+            ->assertSee('<input type="hidden" data-qv-field="b" value="2026-10-02">', false);
+    }
+
     public function test_days_after_today_are_refused(): void
     {
         $this->actingAs($this->supervisor)

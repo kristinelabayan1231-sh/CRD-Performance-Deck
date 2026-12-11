@@ -8,6 +8,8 @@
         ->concat($cras->map(fn ($cra) => ['title' => $cra->displayName(), 'sub' => 'CRA', 'cra' => $cra->id, 'staff' => null, 'figures' => $data['cras'][$cra->id], 'typed' => $data['typed']['cras'][$cra->id] ?? [], 'filled' => $data['fromOrders'][$cra->id] ?? [], 'department' => false]))
         // Staff cards (config actual_income.staff): their CRD - MC name and position
         ->concat($data['staff']->map(fn ($row) => ['title' => $row->name ?: $row->position, 'sub' => $row->position, 'cra' => null, 'staff' => $row->id, 'figures' => $data['staffCards'][$row->id], 'typed' => $data['typed']['staff'][$row->id] ?? [], 'filled' => [], 'department' => false]));
+    // Until the month is locked its Gross Sales can still move (orders, typed amounts), so that line is highlighted on every card.
+    $unlocked = ! $data['locked'];
     $box = 'h-7 w-full rounded-md border border-line bg-white px-1.5 text-right text-[0.8125rem] font-semibold tabular-nums placeholder:font-normal placeholder:text-muted/60 focus:border-brand-400 focus:bg-white focus:ring-2 focus:ring-brand-200 focus:outline-none';
 @endphp
 
@@ -59,13 +61,14 @@
                         @endphp
                         <tr data-line="{{ $key }}" data-kind="{{ $kind }}" data-value="{{ $value }}" data-crd-source="{{ $crdSource }}" data-cra-source="{{ $craSource }}" @class([
                             'font-semibold text-ink' => $isKpi || $key === 'gross',
+                            'bg-[#fff6d6] shadow-[inset_3px_0_0_#e0b400]' => $key === 'gross' && $unlocked,
                             'text-[#5f5b6b]' => $kind === 'money' && ! $isKpi && $key !== 'gross',
                             'border-y-[1.5px] border-ink font-bold' => $kind === 'subtotal',
                             'border-t-[1.5px] border-ink font-bold' => $kind === 'total',
                             'border-y-[3px] border-double border-ink font-bold' => $kind === 'net',
                             'text-coral-700' => $kind === 'net' && $value < 0,
                         ])>
-                            <td class="truncate py-0.5 pr-1.5 pl-3" title="{{ $label }}">{{ $label }}</td>
+                            <td class="truncate py-0.5 pr-1.5 pl-3" title="{{ $key === 'gross' && $unlocked ? $label.': not locked yet, so it can still change' : $label }}">{{ $label }}@if ($key === 'gross' && $unlocked)<span class="sr-only"> (not locked yet)</span>@endif</td>
                             @if ($typable)
                                 <td class="py-0.5 pr-1.5">
                                     <input type="text" inputmode="decimal" data-actual-income-input data-cra="{{ $card['cra'] }}" data-staff="{{ $card['staff'] }}" data-field="{{ $key }}"

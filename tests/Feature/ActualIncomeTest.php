@@ -274,6 +274,10 @@ class ActualIncomeTest extends TestCase
         $data = fn () => $this->actingAs($supervisor)->get(route('actual-income.index', ['month' => '2026-11']))->viewData('data');
         $before = $data();
 
+        // Not locked yet: Gross Sales is highlighted, as it can still change.
+        $this->actingAs($supervisor)->get(route('actual-income.index', ['month' => '2026-11']))
+            ->assertSee("isn't locked yet", false)->assertSee('(not locked yet)');
+
         // Only the Supervisor (or Team Lead) locks.
         $this->actingAs($joanna)->post(route('actual-income.lock'), ['month' => '2026-11'])->assertForbidden();
         $this->actingAs($supervisor)->post(route('actual-income.lock'), ['month' => '2026-11'])->assertRedirect(route('actual-income.index', ['month' => '2026-11']));
@@ -287,7 +291,8 @@ class ActualIncomeTest extends TestCase
         $this->assertSame($before['shown']->pluck('id')->all(), $locked['shown']->pluck('id')->all());
         $this->assertSame('Sup', $locked['locked']['by']);
         $this->get(route('actual-income.index', ['month' => '2026-11', 'edit' => 1]))
-            ->assertViewHas('canEdit', false)->assertSee('Unlock')->assertDontSee('>Edit</a>', false)->assertDontSee('data-actual-income-input', false);
+            ->assertViewHas('canEdit', false)->assertSee('Unlock')->assertDontSee('>Edit</a>', false)->assertDontSee('data-actual-income-input', false)
+            ->assertDontSee("isn't locked yet", false)->assertDontSee('(not locked yet)');
         $this->putJson(route('actual-income.update'), ['month' => '2026-11', 'cra' => $joanna->id, 'field' => 'orders', 'value' => 1])->assertStatus(423);
 
         // Unlocked, it's worked out again.
