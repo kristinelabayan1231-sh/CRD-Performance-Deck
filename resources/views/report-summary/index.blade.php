@@ -114,13 +114,16 @@
                     @if ($isCapped) Showing the first {{ \App\Http\Controllers\ReportSummaryController::MAX_RANGE_DAYS }} days. @endif
                 </p>
                 <div id="rs-shot-day" class="overflow-x-auto overscroll-x-contain rounded-b-2xl bg-white" tabindex="0" aria-label="Daily tables, scroll sideways">
-                    <div class="flex w-max divide-x-4 divide-canvas">
+                    {{-- Each day is its own card on a grey gap, with a tinted date bar, so where one day ends and the next starts is plain. --}}
+                    <div class="flex w-max gap-4 bg-canvas p-3">
                         @foreach ($dayReports as $entry)
-                            <section class="w-[93.5rem] shrink-0" aria-labelledby="day-{{ $entry['day']->toDateString() }}">
-                                <h3 id="day-{{ $entry['day']->toDateString() }}" class="sticky left-0 inline-block px-4 py-2 text-sm font-semibold">
-                                    {{ $entry['day']->format('D, M j') }}
-                                    @if ($entry['day']->equalTo($today)) <span class="ml-1 rounded-full bg-[#ebf7fc] px-2 py-0.5 text-xs font-semibold text-[#156c8c]">Today</span> @endif
-                                </h3>
+                            <section class="w-[93.5rem] shrink-0 rounded-xl border border-[#9fd3e8] bg-white shadow-sm" aria-labelledby="day-{{ $entry['day']->toDateString() }}">
+                                <div class="rounded-t-xl border-b border-[#9fd3e8] bg-[#ebf7fc]">
+                                    <h3 id="day-{{ $entry['day']->toDateString() }}" class="sticky left-0 inline-block px-4 py-2 text-sm font-bold text-[#156c8c]">
+                                        {{ $entry['day']->format('D, M j') }}
+                                        @if ($entry['day']->equalTo($today)) <span class="ml-1 rounded-full bg-white px-2 py-0.5 text-xs font-semibold text-[#156c8c]">Today</span> @endif
+                                    </h3>
+                                </div>
                                 @include('report-summary._table', ['report' => $entry['report'], 'perCra' => true, 'scroll' => false])
                             </section>
                         @endforeach
@@ -132,7 +135,7 @@
                     @include('report-summary._table', ['report' => $dayReport, 'perCra' => true])
                 </div>
             @endif
-            @include('report-summary._quick-view', ['qvMode' => 'daily', 'qvA' => $day->toDateString(), 'qvB' => $day->subDay()->toDateString()])
+            @include('report-summary._quick-view', ['qvMode' => 'daily', 'qvA' => $rangeEnd->toDateString(), 'qvB' => $rangeEnd->subDay()->toDateString()])
         </x-panel>
 
         <noscript><button type="submit" form="report-filters" class="h-9 rounded-lg bg-brand-600 px-4 text-sm font-semibold text-white">Apply</button></noscript>

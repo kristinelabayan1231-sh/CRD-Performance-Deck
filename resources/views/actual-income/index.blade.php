@@ -95,6 +95,13 @@
         </details>
 
 
+        @unless ($data['locked'])
+            <p class="flex items-center gap-2 text-xs text-muted">
+                <span aria-hidden="true" class="inline-block h-3 w-5 rounded-sm bg-[#fff6d6] shadow-[inset_3px_0_0_#e0b400]"></span>
+                {{ $month->format('F Y') }} isn't locked yet, so each card's Gross Sales (highlighted) can still change.
+            </p>
+        @endunless
+
         <div data-actual-income-cards>
             @include('actual-income._cards')
         </div>
