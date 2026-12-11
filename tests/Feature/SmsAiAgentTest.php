@@ -394,6 +394,26 @@ class SmsAiAgentTest extends TestCase
         $this->assertSame(1, OrderDraft::count());
     }
 
+    public function test_two_quiet_customers_each_get_their_next_follow_up_in_the_same_run(): void
+    {
+        $this->text('09170000001');
+        $this->text('09170000002');
+        $this->promos();
+        $this->lastOrder();
+        $this->brain->says('ready_to_order', [], 'ready_to_order', []);
+        $this->reply('09170000001', 'order po');
+        $this->reply('09170000002', 'order po');
+
+        $this->travelTo(CarbonImmutable::parse('2026-11-20 12:30', 'Asia/Manila'));
+        $this->artisan('reminders:send')->assertSuccessful();
+        $this->assertSame([1, 1], SmsAiFlow::orderBy('id')->pluck('follow_ups')->all());
+
+        // Next morning both are on follow-up 2: the first one's check doesn't stop the run at the second.
+        $this->travelTo(CarbonImmutable::parse('2026-11-21 09:30', 'Asia/Manila'));
+        $this->artisan('reminders:send')->assertSuccessful();
+        $this->assertSame([2, 2], SmsAiFlow::orderBy('id')->pluck('follow_ups')->all());
+    }
+
     public function test_a_customer_who_answers_after_follow_up_1_starts_the_follow_ups_over(): void
     {
         $this->text('09170000001');
