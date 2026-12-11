@@ -29,7 +29,7 @@ class SmsAiFlowSettings
         'delivery_days' => 'Delivery days line',
         'confirmed' => 'Thank you',
         'hand_over' => 'Hand to the CRA (mid-order)',
-        'hand_over_other' => 'Hand to the CRA (a question)',
+        'hand_over_other' => 'Hand to the CRA (they asked for a call)',
         'ask_why' => 'Ask why',
         'thanks_reason' => 'Thanks for the reason',
         'later' => 'Later',

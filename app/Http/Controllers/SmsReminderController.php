@@ -5,11 +5,11 @@ namespace App\Http\Controllers;
 use App\Models\DoNotText;
 use App\Models\RestockReminder;
 use App\Models\SmsMessage;
-use App\Models\SmsReply;
 use App\Models\SmsTemplate;
 use App\Models\User;
 use App\Services\LeadGenerator;
 use App\Services\RestockReminders;
+use App\Services\SmsConversations;
 use App\Services\SmsSender;
 use App\Support\SmsSettings;
 use App\Support\WorkingDate;
@@ -88,8 +88,7 @@ class SmsReminderController extends Controller
             'perPageOptions' => self::PER_PAGE,
             'lastTexted' => $lastTexted,
             'counts' => $reminders->dayCounts($day, $craId),
-            'replies' => SmsReply::needsAnswer()
-                ->when($craId, fn (Builder $query) => $query->where('user_id', $craId))->count(),
+            'replies' => app(SmsConversations::class)->toAnswerCount($craId),
             'enabled' => SmsSettings::enabled(),
             // Ready once the phone link is set and the phone has confirmed a text went out.
             'phoneReady' => $craForActions ? SmsSender::linkFor($craForActions) !== null && $craForActions->sms_confirmed_at !== null : null,

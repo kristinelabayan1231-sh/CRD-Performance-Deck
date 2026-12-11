@@ -13,9 +13,7 @@
     $craQuery = $headerCra && ! $headerCra->is($headerUser) ? ['cra' => $headerCra->id] : [];
     $canSms = $headerUser->can('sms_reminders.view') && ! ($readOnly ?? false)
         && (! $headerCra || $headerCra->is($headerUser) || $viewAllTexts);
-    $toAnswer = $canSms ? ($counts['reply'] ?? \App\Models\SmsReply::needsAnswer()
-        ->when(! $viewAllTexts ? $headerUser->id : $headerCra?->id, fn ($query, $id) => $query->where('user_id', $id))
-        ->distinct()->count('phone_key')) : 0;
+    $toAnswer = $canSms ? ($counts['reply'] ?? app(\App\Services\SmsConversations::class)->toAnswerCount(! $viewAllTexts ? $headerUser->id : $headerCra?->id)) : 0;
 
     $tabs = [
         ['Leads and goals', route('exclusive-leads.index', $craQuery), $tab === 'leads', null, 'M12 3l2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 16.8l-5.4 2.9 1.1-6.1-4.5-4.2 6.1-.8z'],

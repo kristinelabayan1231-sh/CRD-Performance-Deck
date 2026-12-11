@@ -140,7 +140,7 @@ class SmsAiFlowCanvas
         $this->node('f3', 'end', $c2, 8, 'Opted out', '1) → back in 3 days', true);
         $this->node('g1', 'sms', $c1, 9, 'Sorry text', self::excerpt($texts['wrong_number']));
         $this->node('g2', 'end', $c2, 9, 'Opted out', 'Never texted again', true);
-        $this->node('h1', 'sms', $c1, 10, 'Hand to the CRA', self::excerpt($texts['hand_over_other']));
+        $this->node('h1', 'sms', $c1, 10, 'Hand to the CRA', 'No text · “Call me” only: '.self::excerpt($texts['hand_over_other']));
         $this->node('h2', 'end', $c2, 10, 'The CRA', 'Needs an answer · AI stops', true);
         $nudge = $this->flow['nudge'];
         $this->node('t2', 'trigger', self::ROUTER_X, 11.5, $nudge['on'] ? 'Every day, '.SmsAiSettings::timeLabel($nudge['at']) : 'Nudge: off', 'Said YES yesterday, no order');
