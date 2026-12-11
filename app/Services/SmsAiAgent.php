@@ -375,13 +375,13 @@ class SmsAiAgent
             }
 
             $since = CarbonImmutable::parse($flow->updated_at);
-            $quiet = $flow->cra && $flow->reminder
+            $stillQuiet = $flow->cra && $flow->reminder
                 && ! DoNotText::has($flow->phone_key) && ! SmsAiTakeover::has($flow->phone_key) && ! self::chatTouchedByCra($flow->phone_key)
                 && ! SmsReply::where('phone_key', $flow->phone_key)->where('received_at', '>', $since)->exists()
                 && ! PancakeOrder::counted()->where('phone_key', $flow->phone_key)
                     ->where('ordered_on', '>=', CarbonImmutable::parse($flow->created_at)->timezone($tz)->toDateString())->exists();
             $body = SmsAiFlowSettings::quietTexts($flow->stage)[$flow->follow_ups] ?? null;
-            if (! $quiet || ! is_string($body)) {
+            if (! $stillQuiet || ! is_string($body)) {
                 continue;
             }
 
