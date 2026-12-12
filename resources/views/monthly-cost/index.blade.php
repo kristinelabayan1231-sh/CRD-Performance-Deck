@@ -1,4 +1,6 @@
 @php
+    $monthKey = $month->format('Y-m');
+    $link = fn (\Carbon\CarbonImmutable $m) => route('monthly-cost.index', ['month' => $m->format('Y-m')]);
     $money = fn (float $value) => '₱'.number_format($value, 2);
     $plain = fn (float $value) => number_format($value, 2);
     $payTypes = config('monthly_cost.pay_types');
@@ -23,14 +25,37 @@
             <div>
                 <h1 class="text-xl font-semibold">CRD - MC</h1>
                 <p class="text-xs text-muted">
-                    What the Customer Retention Dept. costs each month.
+                    What the Customer Retention Dept. costs in {{ $month->format('F Y') }}.
                     @if ($lastChange?->editor)
                         Last edited by {{ $lastChange->editor->displayName() }} · {{ $lastChange->updated_at->timezone(config('segmentation.timezone'))->format('M j, g:i A') }}
                     @endif
                 </p>
             </div>
-            <button type="button" data-cost-add-open class="h-10 rounded-lg bg-brand-600 px-4 text-sm font-semibold text-white hover:bg-brand-700">+ Add person</button>
+            <div class="flex items-center gap-2">
+                {{-- Each month keeps its own CRD - MC; a new month starts as a copy of the month before --}}
+                <form method="GET" action="{{ route('monthly-cost.index') }}" class="flex h-10 items-center rounded-lg border border-line bg-white text-sm">
+                    @if ($monthKey > $firstMonth)
+                        <a href="{{ $link($month->subMonth()) }}" class="grid h-full w-8 place-items-center rounded-l-lg text-muted hover:text-brand-600" aria-label="Previous month">‹</a>
+                    @else
+                        <span class="grid h-full w-8 place-items-center text-line" aria-hidden="true">‹</span>
+                    @endif
+                    <input type="month" name="month" value="{{ $monthKey }}" min="{{ $firstMonth }}" max="{{ $currentMonth }}" required onchange="this.value && this.form.submit()"
+                           aria-label="Month" class="h-full border-0 bg-transparent px-1 text-sm font-semibold text-ink focus:ring-2 focus:ring-brand-200 focus:outline-none">
+                    @if (! $isCurrentMonth)
+                        <a href="{{ $link($month->addMonth()) }}" class="grid h-full w-8 place-items-center rounded-r-lg text-muted hover:text-brand-600" aria-label="Next month">›</a>
+                    @else
+                        <span class="grid h-full w-8 place-items-center text-line" aria-hidden="true">›</span>
+                    @endif
+                </form>
+                <button type="button" data-cost-add-open class="h-10 rounded-lg bg-brand-600 px-4 text-sm font-semibold text-white hover:bg-brand-700">+ Add person</button>
+            </div>
         </header>
+
+        @unless ($isCurrentMonth)
+            <div class="rounded-lg border border-line bg-white px-4 py-3 text-sm text-muted">
+                <span class="font-semibold text-ink">{{ $month->format('F Y') }}:</span> changes here are this month's only. Actual Income, Monthly MNI and the Daily I.S. read each month's own CRD - MC.
+            </div>
+        @endunless
 
         @if ($errors->any())
             <div role="alert" class="rounded-lg border border-coral/60 bg-coral/10 px-4 py-3 text-sm text-coral-700">{{ $errors->first() }}</div>
@@ -123,7 +148,7 @@
                                         <button type="button" data-cost-edit="{{ $row->id }}" aria-label="Edit {{ $row->name ?: $row->position }}" class="rounded-lg p-2 text-muted hover:bg-brand-50 hover:text-brand-600">
                                             <svg class="size-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M4 20h4L19 9l-4-4L4 16v4Zm9-13 4 4"/></svg>
                                         </button>
-                                        <form method="POST" action="{{ route('monthly-cost.destroy', $row) }}" class="inline" onsubmit="return confirm('Remove {{ e(addslashes($row->name ?: $row->position)) }}\'s row? It stops counting from today; earlier days keep it.')">
+                                        <form method="POST" action="{{ route('monthly-cost.destroy', $row) }}" class="inline" onsubmit="return confirm('Remove {{ e(addslashes($row->name ?: $row->position)) }}\'s row from {{ $month->format('F Y') }}? {{ $isCurrentMonth ? 'It stops counting from today; earlier days keep it.' : 'It leaves the whole month; other months keep theirs.' }}')">
                                             @csrf
                                             @method('DELETE')
                                             <button type="submit" aria-label="Delete {{ $row->name ?: $row->position }}" class="rounded-lg p-2 text-coral-700 hover:bg-coral/10">
@@ -192,12 +217,12 @@
                 </div>
 
                 {{-- One form per row; the inputs in the table point to it --}}
-                <form id="cost-row-new" method="POST" action="{{ route('monthly-cost.store') }}">@csrf<input type="hidden" name="editing" value="new"></form>
+                <form id="cost-row-new" method="POST" action="{{ route('monthly-cost.store', ['month' => $monthKey]) }}">@csrf<input type="hidden" name="editing" value="new"></form>
                 @foreach ($rows as $row)
                     <form id="cost-row-{{ $row->id }}" method="POST" action="{{ route('monthly-cost.update', $row) }}">@csrf @method('PATCH')<input type="hidden" name="editing" value="{{ $row->id }}"></form>
                 @endforeach
                 @foreach ($shared as $part)
-                    <form id="cost-shared-{{ $part['key'] }}" method="POST" action="{{ route('monthly-cost.settings') }}">@csrf @method('PUT')<input type="hidden" name="editing" value="shared-{{ $part['key'] }}"></form>
+                    <form id="cost-shared-{{ $part['key'] }}" method="POST" action="{{ route('monthly-cost.settings', ['month' => $monthKey]) }}">@csrf @method('PUT')<input type="hidden" name="editing" value="shared-{{ $part['key'] }}"></form>
                 @endforeach
             </x-panel>
 
@@ -213,7 +238,7 @@
                     @endforeach
                 </section>
                 {{-- Editable in place: saves only PHIC, HDMF and SSS --}}
-                <form method="POST" action="{{ route('monthly-cost.settings') }}" class="rounded-xl bg-white p-4 shadow-sm">
+                <form method="POST" action="{{ route('monthly-cost.settings', ['month' => $monthKey]) }}" class="rounded-xl bg-white p-4 shadow-sm">
                     @csrf
                     @method('PUT')
                     <h2 class="mb-2 font-bold">Gov. benefits per person</h2>
@@ -257,7 +282,7 @@
     {{-- Settings pop-up --}}
     <dialog id="cost-settings" aria-labelledby="cost-settings-title" @if (old('settings')) data-open @endif
             class="m-auto max-h-[90dvh] w-[min(44rem,calc(100%-2rem))] overflow-hidden rounded-xl p-0 shadow-2xl backdrop:bg-ink/40">
-        <form method="POST" action="{{ route('monthly-cost.settings') }}" class="flex max-h-[90dvh] flex-col">
+        <form method="POST" action="{{ route('monthly-cost.settings', ['month' => $monthKey]) }}" class="flex max-h-[90dvh] flex-col">
             @csrf
             @method('PUT')
             <input type="hidden" name="settings" value="1">

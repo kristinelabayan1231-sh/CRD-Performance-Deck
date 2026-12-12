@@ -10,9 +10,9 @@ use Carbon\CarbonImmutable;
 /**
  * The MC / salaries API (GET /api/external/v1/crd/mc/summary and /roster): CRD - MC's payroll for a month.
  *
- * Figures come from CRD - MC as typed in, and are saved for the month they were read in (record()). The current month
- * follows every change in CRD - MC; a past month keeps what it was when it ended, and a month before the first save
- * has none. Salaries = the named rows' monthly salaries + the shared salaries (Sales Manager, VP of Internal Affairs,
+ * Figures come from CRD - MC as typed in for the month (CRD - MC is kept per month), and are saved for that month
+ * (record()). The current month follows every change in CRD - MC; a past month keeps what it was when it ended, unless
+ * that month's own CRD - MC is changed; a month before the first save has none. Salaries = the named rows' monthly salaries + the shared salaries (Sales Manager, VP of Internal Affairs,
  * CEO) at CRD's share. Headcount = the named rows; a vacant row costs nothing. 13th Month = salaries ÷ 12, SIL =
  * salaries × 12 ÷ 313, Gov. Benefits = (PHIC + HDMF + SSS) per person × headcount: the same as CRD - MC's totals.
  */
@@ -44,13 +44,21 @@ class McPayroll
     }
 
     /**
-     * Save CRD - MC's figures as this month's; changed_at moves only when they differ from what was saved.
+     * Save CRD - MC's figures for $month (default this month, which gets its own rows first); changed_at moves only when
+     * they differ from what was saved.
      */
-    public function record(): MonthlyCostSnapshot
+    public function record(?string $month = null): MonthlyCostSnapshot
     {
-        $month = self::currentMonth();
-        $summary = $this->summary();
-        $roster = $this->roster();
+        $month ??= self::currentMonth();
+        if ($month === self::currentMonth()) {
+            MonthlyCostRow::ensureMonth($month);
+        }
+        // This month counts the rows as of today; a past month as of its last day.
+        $day = $month === self::currentMonth() ? null
+            : CarbonImmutable::parse($month.'-01', config('segmentation.timezone'))->endOfMonth()->startOfDay();
+        $cost = $this->cost->forMonth($month);
+        $summary = $this->summary($cost, $day);
+        $roster = $this->roster($cost, $day);
         $hash = hash('sha256', json_encode([$summary, $roster]));
         $snapshot = MonthlyCostSnapshot::firstWhere('month', $month);
 
@@ -96,9 +104,9 @@ class McPayroll
     /**
      * @return array{headcount: int, salaries: float, thirteenthMonth: float, sil: float, govBenefits: float, govBreakdown: array{phic: float, hdmf: float, sss: float}}
      */
-    private function summary(): array
+    private function summary(MonthlyCost $cost, ?CarbonImmutable $day): array
     {
-        $totals = $this->cost->totals(MonthlyCostRow::countingOn());
+        $totals = $cost->totals(MonthlyCostRow::countingOn($day));
         $people = $totals['people'];
 
         return [
@@ -108,9 +116,9 @@ class McPayroll
             'sil' => $totals['sil'],
             'govBenefits' => $totals['gov_benefits'],
             'govBreakdown' => [
-                'phic' => round($this->cost->setting('phic') * $people, 2),
-                'hdmf' => round($this->cost->setting('hdmf') * $people, 2),
-                'sss' => round($this->cost->setting('sss') * $people, 2),
+                'phic' => round($cost->setting('phic') * $people, 2),
+                'hdmf' => round($cost->setting('hdmf') * $people, 2),
+                'sss' => round($cost->setting('sss') * $people, 2),
             ],
         ];
     }
@@ -121,9 +129,9 @@ class McPayroll
      *
      * @return list<array{position: string, name: ?string, group: string, monthlySalary: float, allocationPct: float, status: string, startDate: null, endDate: null}>
      */
-    private function roster(): array
+    private function roster(MonthlyCost $cost, ?CarbonImmutable $day): array
     {
-        $team = MonthlyCostRow::countingOn()
+        $team = MonthlyCostRow::countingOn($day)
             ->filter(fn (MonthlyCostRow $row) => $row->isFilled())
             ->map(fn (MonthlyCostRow $row) => [
                 'position' => $row->position,
@@ -136,7 +144,7 @@ class McPayroll
                 'endDate' => null,
             ]);
 
-        $shared = collect($this->cost->shared())
+        $shared = collect($cost->shared())
             ->filter(fn (array $row) => $row['salary'] > 0 && $row['share'] > 0)
             ->map(fn (array $row) => [
                 'position' => $row['label'],

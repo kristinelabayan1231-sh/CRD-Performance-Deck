@@ -8,6 +8,7 @@ use App\Models\Setting;
 use App\Models\User;
 use App\Services\McPayroll;
 use App\Support\MonthlyCost;
+use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -131,11 +132,11 @@ class MonthlyCostTest extends TestCase
         $this->actingAs($this->supervisor)->put(route('monthly-cost.settings'), ['phic' => 622.70, 'hdmf' => 400, 'sss' => 1878.10])
             ->assertSessionHasNoErrors();
         $this->assertSame(2900.8, (new MonthlyCost)->govBenefitsPerPerson());
-        $this->assertSame('50', Setting::value(MonthlyCost::PREFIX.'ceo_share'));
+        $this->assertSame('50', Setting::value(MonthlyCost::monthPrefix(now('Asia/Manila')->format('Y-m')).'ceo_share'));
 
         $this->actingAs($this->supervisor)->put(route('monthly-cost.settings'), [...$settings, 'ceo_share' => 120])
             ->assertSessionHasErrors('ceo_share');
-        $this->assertSame('50', Setting::value(MonthlyCost::PREFIX.'ceo_share'));
+        $this->assertSame('50', Setting::value(MonthlyCost::monthPrefix(now('Asia/Manila')->format('Y-m')).'ceo_share'));
     }
 
     public function test_a_row_is_linked_to_its_cra(): void
@@ -159,6 +160,41 @@ class MonthlyCostTest extends TestCase
         $this->actingAs($this->supervisor)->put(route('monthly-cost.settings'), ['editing' => 'shared-vp', 'vp_salary' => 50000, 'vp_share' => 20])
             ->assertSessionHasNoErrors();
         $this->assertSame(10000.0, (new MonthlyCost)->shared()[1]['amount']);
-        $this->assertNull(Setting::value(MonthlyCost::PREFIX.'ceo_salary'));
+        $this->assertNull(Setting::value(MonthlyCost::monthPrefix(now('Asia/Manila')->format('Y-m')).'ceo_salary'));
+    }
+
+    public function test_each_month_keeps_its_own_crd_mc(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-11-10 10:00', 'Asia/Manila'));
+        $regina = MonthlyCostRow::factory()->fixed(19500)->create(['name' => 'Regina']);
+        MonthlyCostRow::factory()->fixed(30000)->create(['position' => 'Junior AI Engineer', 'name' => 'Kristine']);
+        $this->actingAs($this->supervisor)->put(route('monthly-cost.settings', ['month' => '2026-11']), ['editing' => 'shared-ceo', 'ceo_salary' => 132300.32, 'ceo_share' => 33.33])
+            ->assertSessionHasNoErrors();
+
+        // December opens as a copy of November, its settings included.
+        $this->travelTo(CarbonImmutable::parse('2026-12-02 09:00', 'Asia/Manila'));
+        $this->actingAs($this->supervisor)->get(route('monthly-cost.index'))->assertOk()
+            ->assertViewHas('rows', fn ($rows) => $rows->pluck('name')->all() === ['Regina', 'Kristine'] && $rows->every(fn ($row) => $row->month === '2026-12'))
+            ->assertViewHas('totals', fn (array $t) => $t['team'] === 49500.0 && $t['shared'] === 64093.70);
+
+        // A change to November stays in November.
+        $this->actingAs($this->supervisor)->patch(route('monthly-cost.update', $regina), ['position' => $regina->position, 'name' => 'Regina', 'salary' => 25000])
+            ->assertSessionHasNoErrors();
+        $this->actingAs($this->supervisor)->delete(route('monthly-cost.destroy', MonthlyCostRow::where('month', '2026-11')->where('name', 'Kristine')->sole()))
+            ->assertSessionHas('status', 'Row removed from November 2026.');
+        $this->actingAs($this->supervisor)->put(route('monthly-cost.settings', ['month' => '2026-11']), ['editing' => 'shared-ceo', 'ceo_salary' => 0, 'ceo_share' => 33.33]);
+
+        $this->actingAs($this->supervisor)->get(route('monthly-cost.index', ['month' => '2026-11']))
+            ->assertViewHas('totals', fn (array $t) => $t['team'] === 25000.0 && $t['people'] === 1 && $t['shared'] === 19998.0);
+        $this->actingAs($this->supervisor)->get(route('monthly-cost.index'))
+            ->assertViewHas('totals', fn (array $t) => $t['team'] === 49500.0 && $t['people'] === 2 && $t['shared'] === 64093.70);
+
+        // Monthly MNI and the Daily I.S. read each month's rows and settings.
+        $this->assertSame(25000.0, MonthlyCostRow::countingOn(CarbonImmutable::parse('2026-11-30'))->sum(fn ($row) => $row->monthlySalary()));
+        $this->assertSame(49500.0, MonthlyCostRow::countingOn(CarbonImmutable::parse('2026-12-02'))->sum(fn ($row) => $row->monthlySalary()));
+        $this->assertSame(0.0, (new MonthlyCost)->forMonth('2026-11')->shared()[2]['amount']);
+
+        // A month not started yet can't be opened.
+        $this->actingAs($this->supervisor)->get(route('monthly-cost.index', ['month' => '2027-01']))->assertSessionHasErrors('month');
     }
 }

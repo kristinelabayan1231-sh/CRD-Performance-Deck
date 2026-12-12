@@ -123,7 +123,8 @@ class MonthlyMni
 
         // CRD - MC: each CRA's own row, and the rest of TOTAL SALARY OF CRD shared evenly.
         $rows = $costRows ?? MonthlyCostRow::countingOn($month->endOfMonth()->startOfDay());
-        $costs = $this->cost->totals($rows);
+        $cost = $this->cost->forMonth($month);
+        $costs = $cost->totals($rows);
         $own = $rows->whereIn('user_id', $cras->pluck('id'))->groupBy('user_id')
             ->map(fn (Collection $mine) => $mine->sum(fn (MonthlyCostRow $row) => $row->monthlySalary()));
         $sharedSalary = ($costs['customer_retention'] - $own->sum()) / $craCount;

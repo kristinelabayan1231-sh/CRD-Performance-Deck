@@ -134,8 +134,8 @@ class ActualIncome
     public function __construct(private MonthlyMni $mni, private DailyIncomeStatement $dailyIs) {}
 
     /**
-     * Every CRD - MC row that is a staff card (config actual_income.staff, by position), deleted ones too, with the month
-     * its card starts.
+     * Every CRD - MC row that is a staff card (config actual_income.staff, by position), every month's, deleted ones too,
+     * with the month its card starts.
      *
      * @return Collection<int, MonthlyCostRow>
      */
@@ -150,13 +150,17 @@ class ActualIncome
     }
 
     /**
-     * The staff cards shown in $month: onboarded by then and still counting on its last day.
+     * The staff cards shown in $month: its CRD - MC rows' (MonthlyCostRow::monthFor), onboarded by then and still counting
+     * on its last day.
      *
      * @return Collection<int, MonthlyCostRow>
      */
     public static function staffOf(CarbonImmutable $month): Collection
     {
-        return self::staffRows()->filter(fn (MonthlyCostRow $row) => $month->startOfMonth()->toDateString() >= $row->card_from
+        $rowsMonth = MonthlyCostRow::monthFor($month);
+
+        return self::staffRows()->filter(fn (MonthlyCostRow $row) => $row->month === $rowsMonth
+            && $month->startOfMonth()->toDateString() >= $row->card_from
             && $row->countsOn($month->endOfMonth()->startOfDay()))->values();
     }
 
