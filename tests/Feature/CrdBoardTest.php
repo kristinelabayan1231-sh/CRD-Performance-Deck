@@ -8,6 +8,7 @@ use App\Models\Role;
 use App\Models\User;
 use App\Services\DailyIncomeStatement;
 use App\Services\LeadGenerator;
+use App\Services\RunningSales;
 use App\Support\ProductGroups;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -49,13 +50,13 @@ class CrdBoardTest extends TestCase
         ]);
     }
 
-    private function order(User $cra, string $day, string $page, float $amount): void
+    private function order(User $cra, string $day, string $page, float $amount, ?string $type = PancakeOrder::SEGMENTATION): void
     {
         $this->seq++;
         PancakeOrder::create([
             'pancake_order_id' => (string) (1375000 + $this->seq), 'ordered_on' => $day, 'ordered_at' => $day.' 02:00:00',
             'seller_name' => strtoupper($cra->pancake_name), 'customer_name' => 'Buyer', 'status' => 3, 'total_price' => $amount,
-            'page_name' => $page, 'tags' => [], 'non_crd' => false,
+            'page_name' => $page, 'tags' => [], 'non_crd' => false, 'conversion_type' => $type,
         ]);
     }
 
@@ -74,7 +75,7 @@ class CrdBoardTest extends TestCase
             ->assertDontSee('July Ann')
             ->viewData('today');
 
-        // Gross Sales and Net Income are the Daily I.S. department totals for each day.
+        // Gross Sales are Running Sales'; Net Income is the Daily I.S. department total for each day.
         $statement = fn (string $day) => app(DailyIncomeStatement::class)->day(LeadGenerator::cras(), CarbonImmutable::parse($day))['department']['total'];
         $this->assertEqualsWithDelta(700, $board['gross'], 0.001);
         $this->assertEqualsWithDelta($statement('2026-10-16')['net_income'], $board['net'], 0.001);
@@ -103,9 +104,10 @@ class CrdBoardTest extends TestCase
         $this->assertEqualsWithDelta(2300, $board->viewData('days')[1]['gross'], 0.001);
         $this->assertEqualsWithDelta(700, $board->viewData('today')['gross'], 0.001);
 
-        // Enabled again: she counts from then on.
+        // Enabled again: she counts from then on, from the next Running Sales snapshot.
         $roseAn->update(['is_active' => true]);
         $this->assertNull($roseAn->fresh()->deactivated_at);
+        app(RunningSales::class)->refresh();
         $this->assertEqualsWithDelta(1600, $this->get(route('dashboard.board'))->viewData('today')['gross'], 0.001);
     }
 
@@ -160,5 +162,25 @@ class CrdBoardTest extends TestCase
         $this->actingAs($cra)->get(route('dashboard.board'))->assertForbidden();
         $this->actingAs($cra)->get(route('dashboard'))->assertOk()->assertDontSee('data-poster-open', false);
         $this->actingAs($this->user('Sup', Role::CRA_SUPERVISOR))->get(route('dashboard'))->assertOk()->assertSee('data-poster-open', false);
+    }
+
+    public function test_gross_sales_follow_running_sales_unpublished_pages_included_untagged_left_out(): void
+    {
+        $regina = $this->user('Regina', Role::CRA, 'CRD Rej Vergara');
+        $this->order($regina, '2026-10-15', 'Clear Sight Eye Relief PH', 1200);
+        $this->order($regina, '2026-10-16', 'Sinuxyl Nasal Spray', 700);
+        // A page in no product group (unpublished): on Running Sales, so on the board.
+        $this->order($regina, '2026-10-16', 'Clear Sight Eye Relief PH', 1500);
+        // Untagged: not on Running Sales, so not on the board.
+        $this->order($regina, '2026-10-16', 'Sinuxyl Nasal Spray', 400, null);
+
+        $sup = $this->user('Sup', Role::CRA_SUPERVISOR);
+        $running = $this->actingAs($sup)->get(route('running-sales.index'))->viewData('snapshot')['team']['sales'];
+        $board = $this->get(route('dashboard.board'))->assertOk();
+
+        $this->assertEqualsWithDelta(2200, $running, 0.001);
+        $this->assertEqualsWithDelta($running, $board->viewData('today')['gross'], 0.001);
+        $this->assertEqualsWithDelta(2200, $board->viewData('topSeller')['gross'], 0.001);
+        $this->assertEqualsWithDelta(1200, $board->viewData('days')[1]['gross'], 0.001);
     }
 }

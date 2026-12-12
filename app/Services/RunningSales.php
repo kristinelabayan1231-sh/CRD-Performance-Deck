@@ -9,6 +9,7 @@ use App\Support\DutyGoals;
 use App\Support\MonthWeeks;
 use App\Support\WorkingDate;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 
 /**
@@ -165,6 +166,32 @@ class RunningSales
                 'orders' => (int) array_sum(array_column($rows, 'orders')),
             ],
         ];
+    }
+
+    /**
+     * Each CRA's gross sales on $day, counted as build() counts them (tagged orders on any page, unpublished ones
+     * included), for $cras: the CRD Board's figures for days before today.
+     *
+     * @param  Collection<int, User>  $cras
+     * @return array<int, float> cra id => gross sales
+     */
+    public static function grossByCra(Collection $cras, CarbonImmutable $day): array
+    {
+        $accounts = ConversionBreakdown::accounts($cras);
+        $gross = $cras->mapWithKeys(fn (User $cra) => [$cra->id => 0.0])->all();
+        if ($accounts->isEmpty()) {
+            return $gross;
+        }
+
+        ConversionBreakdown::taggedOrders($accounts, $day, $day)->get()
+            ->each(function (PancakeOrder $order) use ($accounts, &$gross) {
+                $cra = ConversionBreakdown::craFor($order, $accounts);
+                if ($cra !== null) {
+                    $gross[$cra] = ($gross[$cra] ?? 0.0) + $order->sales();
+                }
+            });
+
+        return $gross;
     }
 
     /**

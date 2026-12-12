@@ -3,20 +3,25 @@
 namespace App\Services;
 
 use App\Models\User;
+use App\Support\WorkingDate;
 use Carbon\CarbonImmutable;
 
 /**
- * CRD Board (dashboard): the department's figures from the Daily I.S., every CRA active on each day. The day's Gross Sales and Net
- * Income (today: running so far), the same for the two days before, and the same day's top seller and top product: the
- * CRA and the product card with the highest Net Income among those with sales. The top product shows its photo from the
- * Drive "Product Photos" folder when it has one.
+ * CRD Board (dashboard): the department's figures, every CRA active on each day. The day's Gross Sales and Net Income
+ * (today: running so far), the same for the two days before, and the same day's top seller and top product: the CRA and
+ * the product card with the highest Net Income among those with sales. The top product shows its photo from the Drive
+ * "Product Photos" folder when it has one.
+ *
+ * Gross Sales (department and top seller) are Running Sales' (tagged orders on any page, unpublished pages included):
+ * today the Running Sales snapshot itself, so the two pages always agree; the days before worked out the same way. Net
+ * Income and the top product stay the Daily I.S.'s.
  */
 class CrdBoard
 {
-    public function __construct(private DailyIncomeStatement $statement, private ProductPhotos $photos) {}
+    public function __construct(private DailyIncomeStatement $statement, private ProductPhotos $photos, private RunningSales $runningSales) {}
 
     /**
-     * @return array{today: array{day: CarbonImmutable, gross: float, net: float}, days: list<array{day: CarbonImmutable, gross: float, net: float}>, topSeller: ?array{user: User, gross: float, net: float}, topProduct: ?array{name: string, image: ?string, gross: float, net: float}, topDay: CarbonImmutable}
+     * @return array{today: array{day: CarbonImmutable, gross: float, net: float}, days: list<array{day: CarbonImmutable, gross: float, net: float}>, topSeller: ?array{user: User, gross: float, net: float}, topProduct: ?array{name: string, image: ?string, gross: float, net: float}, topDay: CarbonImmutable, fetchedAt: ?CarbonImmutable}
      */
     public function for(CarbonImmutable $today): array
     {
@@ -26,8 +31,23 @@ class CrdBoard
         $statements = collect([2, 1, 0])->mapWithKeys(fn (int $back) => [$back => $this->statement->day($cras, $today->subDays($back))]);
         $shown = $statements[0];
 
+        // Running Sales' gross per CRA for each day: today's from its snapshot.
+        $fetchedAt = null;
+        $gross = collect([2, 1, 0])->mapWithKeys(function (int $back) use ($today, &$fetchedAt) {
+            $day = $today->subDays($back);
+            if ($day->isSameDay(WorkingDate::realToday())) {
+                $snapshot = $this->runningSales->snapshot('today');
+                $fetchedAt = CarbonImmutable::parse($snapshot['fetched_at']);
+
+                return [$back => array_column($snapshot['cras'], 'sales', 'id')];
+            }
+
+            return [$back => RunningSales::grossByCra(LeadGenerator::crasOn($day), $day)];
+        });
+        $departmentGross = fn (int $back) => (float) array_sum($gross[$back]);
+
         $topSeller = collect($shown['cras'])
-            ->map(fn (array $statement, int $craId) => ['user' => $cras->firstWhere('id', $craId), ...$figures($statement['total'])])
+            ->map(fn (array $statement, int $craId) => ['user' => $cras->firstWhere('id', $craId), ...$figures($statement['total']), 'gross' => (float) ($gross[0][$craId] ?? 0)])
             ->filter(fn (array $row) => $row['gross'] > 0)
             ->sortByDesc('net')->first();
 
@@ -38,11 +58,12 @@ class CrdBoard
             ->sortByDesc('net')->first();
 
         return [
-            'today' => ['day' => $today, ...$figures($statements[0]['department']['total'])],
-            'days' => array_map(fn (int $back) => ['day' => $today->subDays($back), ...$figures($statements[$back]['department']['total'])], [2, 1]),
+            'today' => ['day' => $today, ...$figures($statements[0]['department']['total']), 'gross' => $departmentGross(0)],
+            'days' => array_map(fn (int $back) => ['day' => $today->subDays($back), ...$figures($statements[$back]['department']['total']), 'gross' => $departmentGross($back)], [2, 1]),
             'topSeller' => $topSeller,
             'topProduct' => $topProduct,
             'topDay' => $today,
+            'fetchedAt' => $fetchedAt,
         ];
     }
 }
