@@ -125,8 +125,8 @@ class DailyIncomeStatement
     /** @var array<string, array<int, array<string, float|int>>> month (Y-m), CRAs and CRD - MC rows => the 1M Monthly MNI per CRA */
     private array $mniByMonth = [];
 
-    /** @var Collection<int, MonthlyCostRow>|null every CRD - MC row, deleted ones too, read once */
-    private ?Collection $costRows = null;
+    /** @var array<string, Collection<int, MonthlyCostRow>> each month's CRD - MC rows, deleted ones too, read once */
+    private array $costRows = [];
 
     public function __construct(private PageOrders $pageOrders, private MonthlyMni $mni, private ProductCatalog $catalog) {}
 
@@ -376,7 +376,7 @@ class DailyIncomeStatement
         // they're disabled), with CRD - MC's rows that count that day (a deleted row or a disabled CRA's own row drops out
         // from that day). Worked out once per set of CRAs and rows: the Report Summary adds up every day of a month.
         $dayCras = LeadGenerator::crasOn($day);
-        $costRows = MonthlyCostRow::countingOn($day, $this->costRows ??= MonthlyCostRow::withTrashed()->with('cra')->get());
+        $costRows = MonthlyCostRow::countingOn($day, $this->costRows[$day->format('Y-m')] ??= MonthlyCostRow::ofMonth($day));
         $key = $day->format('Y-m').':'.$dayCras->pluck('id')->implode(',').':'.$costRows->pluck('id')->implode(',');
         $mni = $this->mniByMonth[$key] ??= $this->mni->for($dayCras, $day->startOfMonth(), '1m', $costRows)['cras'];
 

@@ -16,6 +16,7 @@ class MonthlyCostRowFactory extends Factory
     public function definition(): array
     {
         return [
+            'month' => now(config('segmentation.timezone'))->format('Y-m'),
             'position' => 'Customer Retention Associate',
             'name' => fake()->name(),
             'pay_type' => MonthlyCostRow::FIXED,

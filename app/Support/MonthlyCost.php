@@ -4,6 +4,7 @@ namespace App\Support;
 
 use App\Models\MonthlyCostRow;
 use App\Models\Setting;
+use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
 
 /**
@@ -14,14 +15,48 @@ use Illuminate\Support\Collection;
  * Retention ÷ 12; SIL = Customer Retention × 12 ÷ 313; Gov. Benefits = (PHIC + HDMF + SSS) ×
  * the people (rows with a name). Total = the four added up before rounding, as in the sheet, so the
  * parts shown (rounded to centavos) can be a centavo off the total.
+ *
+ * Settings are kept per month (forMonth): a month's own saved value (monthly_cost@<Y-m>.<key>), else the value saved
+ * before CRD - MC was kept per month (monthly_cost.<key>), else the default. A new month copies the month before's
+ * (MonthlyCostRow::ensureMonth).
  */
 class MonthlyCost
 {
     /** Settings key prefix; each setting is stored as monthly_cost.<key>. */
     public const PREFIX = 'monthly_cost.';
 
+    /** Settings key prefix of a month's own settings: monthly_cost@<Y-m>.<key>. */
+    public const MONTH_PREFIX = 'monthly_cost@';
+
     /** @var array<string, float>|null */
     private ?array $settings = null;
+
+    /** The month (Y-m) whose settings are read; null = this month. */
+    private ?string $month = null;
+
+    public static function monthPrefix(string $month): string
+    {
+        return self::MONTH_PREFIX.$month.'.';
+    }
+
+    /**
+     * The settings of $month (Y-m, or a date in it): its own when it has some, else the month it reads its rows from.
+     */
+    public function forMonth(string|CarbonInterface $month): static
+    {
+        $copy = new static;
+        $copy->month = MonthlyCostRow::monthFor($month) ?? MonthlyCostRow::monthKey($month);
+
+        return $copy;
+    }
+
+    /**
+     * The month whose settings are read (Y-m).
+     */
+    public function month(): string
+    {
+        return $this->month ??= MonthlyCostRow::monthFor(now(config('segmentation.timezone'))) ?? now(config('segmentation.timezone'))->format('Y-m');
+    }
 
     /**
      * Every setting, saved value or its default.
@@ -31,9 +66,10 @@ class MonthlyCost
     public function settings(): array
     {
         if ($this->settings === null) {
-            $saved = Setting::where('key', 'like', self::PREFIX.'%')->pluck('value', 'key');
+            $monthPrefix = self::monthPrefix($this->month());
+            $saved = Setting::where('key', 'like', self::PREFIX.'%')->orWhere('key', 'like', $monthPrefix.'%')->pluck('value', 'key');
             $this->settings = collect(config('monthly_cost.defaults'))
-                ->map(fn ($default, string $key) => (float) ($saved[self::PREFIX.$key] ?? $default))->all();
+                ->map(fn ($default, string $key) => (float) ($saved[$monthPrefix.$key] ?? $saved[self::PREFIX.$key] ?? $default))->all();
         }
 
         return $this->settings;

@@ -193,7 +193,8 @@ class CraGrossSales
      */
     private static function leaders(?float $departmentNet): array
     {
-        $people = MonthlyCostRow::query()->orderBy('sort_order')->orderBy('id')->get(['position', 'name'])
+        $people = MonthlyCostRow::where('month', MonthlyCostRow::monthFor(now(config('segmentation.timezone'))))
+            ->orderBy('sort_order')->orderBy('id')->get(['position', 'name'])
             ->keyBy(fn (MonthlyCostRow $row) => mb_strtolower(trim((string) $row->position)));
 
         return array_map(function (array $leader) use ($people, $departmentNet): array {
