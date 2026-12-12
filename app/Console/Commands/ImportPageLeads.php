@@ -10,7 +10,8 @@ class ImportPageLeads extends Command
 {
     protected $signature = 'leads:import-page
         {page : Pancake page id, as listed in exclusive_leads.page_leads.pages}
-        {--apply : Save the leads and the split. Without it, only reports.}';
+        {--apply : Save the leads and the split. Without it, only reports.}
+        {--fill-page-ids : First fill in the page ID on its orders saved without one, from Pancake}';
 
     protected $description = "Add an unpublished page's old customers as leads in the pool, split evenly across the exclusive CRAs (a daily share of each CRA's list)";
 
@@ -19,6 +20,10 @@ class ImportPageLeads extends Command
         $pageId = (string) $this->argument('page');
 
         try {
+            if ($this->option('fill-page-ids')) {
+                $this->info('Filled the page ID on '.$import->fillPageIds($pageId).' orders.');
+            }
+
             $plan = $import->plan($pageId);
         } catch (Throwable $e) {
             $this->error($e->getMessage());

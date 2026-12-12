@@ -26,7 +26,35 @@ use RuntimeException;
  */
 class PageLeadImport
 {
-    public function __construct(private HighValueCustomers $highValue, private CustomerOwners $owners) {}
+    /** The first month the deck holds Pancake orders for. */
+    private const FIRST_ORDER_MONTH = '2025-03';
+
+    public function __construct(private HighValueCustomers $highValue, private CustomerOwners $owners, private PancakeClient $client) {}
+
+    /**
+     * Fill in the page ID of the page's orders saved without one, from Pancake's order list for the page, a month at a
+     * time from the first month the deck holds. Only empty page IDs are written.
+     *
+     * @return int orders filled
+     */
+    public function fillPageIds(string $pageId): int
+    {
+        if (! isset(config('exclusive_leads.page_leads.pages')[$pageId])) {
+            throw new RuntimeException("Page {$pageId} isn't in exclusive_leads.page_leads.pages.");
+        }
+
+        $filled = 0;
+        $lastMonth = CarbonImmutable::now(config('segmentation.timezone'))->startOfMonth();
+
+        for ($month = CarbonImmutable::parse(self::FIRST_ORDER_MONTH.'-01'); $month->lessThanOrEqualTo($lastMonth); $month = $month->addMonth()) {
+            foreach (array_chunk($this->client->orderNumbersOnPage($pageId, $month), 500) as $numbers) {
+                // Not through the model: updated_at says when the order last changed in Pancake's sync.
+                $filled += PancakeOrder::query()->toBase()->whereIn('pancake_order_id', $numbers)->whereNull('page_id')->update(['page_id' => $pageId]);
+            }
+        }
+
+        return $filled;
+    }
 
     /**
      * What an import would add, without writing anything.

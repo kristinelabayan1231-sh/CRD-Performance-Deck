@@ -70,6 +70,7 @@ return [
         // Pancake page id => name. Orders saved without a page id are matched by the name.
         'pages' => [
             '261292867075132' => 'Clear Eye Sight',
+            '686749144520441' => 'Clear Sight Eye Relief PH',
         ],
     ],
 

@@ -12,6 +12,7 @@ use App\Models\Role;
 use App\Models\User;
 use App\Services\ExclusiveLeads;
 use App\Services\LeadGenerator;
+use App\Services\PancakeClient;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -168,6 +169,24 @@ class PageLeadsTest extends TestCase
 
         $this->assertSame(1, Lead::count());
         $this->assertSame(1, ExclusivePageLead::count());
+    }
+
+    public function test_fill_page_ids_takes_in_the_pages_orders_saved_without_a_page_id(): void
+    {
+        $unsaved = $this->pageOrder('9170000001', extra: ['page_id' => null, 'page_name' => null]);
+        $otherPage = $this->pageOrder('9170000002', extra: ['page_id' => '999', 'page_name' => 'Clear Sight Hub']);
+        $this->mock(PancakeClient::class)->shouldReceive('orderNumbersOnPage')
+            ->andReturnUsing(fn (string $pageId, CarbonImmutable $month) => $month->format('Y-m') === '2025-04'
+                ? [$unsaved->pancake_order_id, $otherPage->pancake_order_id]
+                : []);
+
+        $this->artisan('leads:import-page', ['page' => self::PAGE, '--fill-page-ids' => true, '--apply' => true])
+            ->expectsOutputToContain('Filled the page ID on 1 orders.')
+            ->assertSuccessful();
+
+        $this->assertSame(self::PAGE, $unsaved->fresh()->page_id);
+        $this->assertSame('999', $otherPage->fresh()->page_id);
+        $this->assertTrue(Lead::where('order_id', $unsaved->pancake_order_id)->exists());
     }
 
     public function test_an_unknown_page_is_refused(): void
