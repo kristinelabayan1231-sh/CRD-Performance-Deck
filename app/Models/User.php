@@ -15,7 +15,7 @@ use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Illuminate\Support\Str;
 
-#[Fillable(['name', 'display_name', 'sms_name', 'cra_order', 'pancake_name', 'exclusive_from', 'exclusive_until', 'exclusive_tag_id', 'exclusive_tag_name', 'daily_sales_goal', 'show_product_qty', 'email', 'password', 'google_id', 'avatar', 'role_id', 'is_active', 'deactivated_at', 'granted_by', 'last_login_at', 'sms_ai_enabled', 'sms_ai_on_at', 'shift_start', 'shift_end'])]
+#[Fillable(['name', 'display_name', 'sms_name', 'cra_order', 'pancake_name', 'sells_as_cra_from', 'exclusive_from', 'exclusive_until', 'exclusive_tag_id', 'exclusive_tag_name', 'daily_sales_goal', 'show_product_qty', 'email', 'password', 'google_id', 'avatar', 'role_id', 'is_active', 'deactivated_at', 'granted_by', 'last_login_at', 'sms_ai_enabled', 'sms_ai_on_at', 'shift_start', 'shift_end'])]
 #[Hidden(['password', 'remember_token', 'recording_token', 'call_webhook_url'])]
 class User extends Authenticatable
 {
@@ -33,6 +33,7 @@ class User extends Authenticatable
             'email_verified_at' => 'datetime',
             'last_login_at' => 'datetime',
             'exclusive_from' => 'immutable_date',
+            'sells_as_cra_from' => 'immutable_date',
             'exclusive_until' => 'immutable_date',
             'recording_token_created_at' => 'datetime',
             'call_webhook_url' => 'encrypted',
@@ -71,6 +72,17 @@ class User extends Authenticatable
         return $this->is_active
             || ($this->deactivated_at !== null
                 && $this->deactivated_at->copy()->timezone(config('segmentation.timezone'))->toDateString() > $day->toDateString());
+    }
+
+    /**
+     * A supervisor (any role but CRA) who also sells, counted as a CRA in the sales figures on $day: from their
+     * "Sells as CRA from" day (User Access) on, while active. They get no leads.
+     */
+    public function sellsAsCraOn(CarbonImmutable $day): bool
+    {
+        return $this->sells_as_cra_from !== null
+            && $this->sells_as_cra_from->toDateString() <= $day->toDateString()
+            && $this->wasActiveOn($day);
     }
 
     /**

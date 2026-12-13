@@ -606,6 +606,22 @@ class LeadGenerator
     }
 
     /**
+     * Whose sales count as CRA sales on $day (Running Sales, CRD Board): the CRAs active that day (crasOn()) and the
+     * supervisors who sell as a CRA by then (User::sellsAsCraOn()), in CRA order. Leads only ever go to crasOn().
+     *
+     * @return Collection<int, User>
+     */
+    public static function salesCrasOn(CarbonImmutable $day): Collection
+    {
+        $sellers = User::whereNotNull('sells_as_cra_from')
+            ->whereDoesntHave('role', fn ($q) => $q->where('slug', Role::CRA))
+            ->get()
+            ->filter(fn (User $user) => $user->sellsAsCraOn($day));
+
+        return self::crasOn($day)->concat($sellers)->sortBy(fn (User $user) => $user->craSortKey())->values();
+    }
+
+    /**
      * The CRAs of the Segmentation Tracker on $day (default today): active CRAs not moved to the Exclusive Lead Tracker by then.
      *
      * @return Collection<int, User>
