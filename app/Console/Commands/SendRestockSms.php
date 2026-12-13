@@ -17,6 +17,7 @@ use App\Support\WorkingDate;
 use Carbon\CarbonImmutable;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Cache;
+use Throwable;
 
 class SendRestockSms extends Command
 {
@@ -48,11 +49,12 @@ class SendRestockSms extends Command
 
         // Replies that came in overnight are answered first once its hours start (a few a minute); customers quiet
         // mid-order get their follow-ups; then a YES with no order by the next day gets its one nudge.
-        $this->answerWaitingReplies($agent, $aiCras->all());
-        $agent->followUpQuietOrders($aiCras->all(), self::WAITING_PER_RUN);
+        // Each step on its own: one that fails is reported and the rest still run, so the phones keep getting their texts.
+        $this->guarded(fn () => $this->answerWaitingReplies($agent, $aiCras->all()));
+        $this->guarded(fn () => $agent->followUpQuietOrders($aiCras->all(), self::WAITING_PER_RUN));
         $nudge = SmsAiFlowSettings::nudge();
         if ($nudge['on'] && $now->format('H:i') >= $nudge['at']) {
-            $agent->nudgeQuietYeses($aiCras->all(), self::WAITING_PER_RUN);
+            $this->guarded(fn () => $agent->nudgeQuietYeses($aiCras->all(), self::WAITING_PER_RUN));
         }
 
         // Never more queued than the day's limit left (RestockReminders::queueFor): today's texts first, follow-ups before
@@ -168,6 +170,16 @@ class SendRestockSms extends Command
      *
      * @param  list<int>  $craIds
      */
+    /** Runs an AI step; a failure is reported (logs) instead of stopping the run before any text is handed to a phone. */
+    private function guarded(callable $step): void
+    {
+        try {
+            $step();
+        } catch (Throwable $e) {
+            report($e);
+        }
+    }
+
     private function answerWaitingReplies(SmsAiAgent $agent, array $craIds): void
     {
         if ($craIds === []) {
