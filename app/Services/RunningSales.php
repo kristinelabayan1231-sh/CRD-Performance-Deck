@@ -111,14 +111,19 @@ class RunningSales
             default => $today,
         };
         $days = (int) $from->diffInDays($today) + 1;
-        $cras = LeadGenerator::cras();
+        $cras = LeadGenerator::salesCrasOn($today);
         $accounts = ConversionBreakdown::accounts($cras);
+        // A supervisor selling as a CRA counts only from their "Sells as CRA from" day.
+        $countsFrom = $cras->filter(fn (User $cra) => $cra->sells_as_cra_from !== null)->mapWithKeys(fn (User $cra) => [$cra->id => $cra->sells_as_cra_from->toDateString()]);
 
         $tally = [];
         if ($accounts->isNotEmpty()) {
             ConversionBreakdown::taggedOrders($accounts, $from, $today)->get()
-                ->each(function (PancakeOrder $order) use ($accounts, &$tally) {
+                ->each(function (PancakeOrder $order) use ($accounts, $countsFrom, &$tally) {
                     $cra = ConversionBreakdown::craFor($order, $accounts);
+                    if (isset($countsFrom[$cra]) && $order->ordered_on->toDateString() < $countsFrom[$cra]) {
+                        return;
+                    }
                     $tally[$cra]['sales'] = ($tally[$cra]['sales'] ?? 0) + $order->sales();
                     $tally[$cra]['orders'] = ($tally[$cra]['orders'] ?? 0) + 1;
 

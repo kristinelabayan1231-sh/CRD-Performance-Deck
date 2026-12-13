@@ -155,6 +155,25 @@ class UserAccessTest extends TestCase
             ->assertUnprocessable();
     }
 
+    public function test_a_supervisor_can_be_set_to_sell_as_a_cra_from_a_day_but_a_cra_cannot(): void
+    {
+        $supervisor = $this->makeUser('sup@gmail.com', Role::firstWhere('slug', Role::CRA_SUPERVISOR));
+        $cra = $this->makeUser('cra@gmail.com', Role::firstWhere('slug', Role::CRA));
+
+        $this->actingAs($this->owner)->get('/user-access')->assertOk()->assertSee('Sells as CRA from, for sup@gmail.com')
+            ->assertDontSee('Sells as CRA from, for cra@gmail.com');
+
+        $this->actingAs($this->owner)->patchJson("/user-access/{$supervisor->id}/sells-as-cra", ['sells_as_cra_from' => '2026-12-13'])->assertOk();
+        $this->assertSame('2026-12-13', $supervisor->fresh()->sells_as_cra_from->toDateString());
+        // Her Pancake account can now be set too.
+        $this->actingAs($this->owner)->get('/user-access')->assertSee('Pancake account for sup@gmail.com');
+
+        $this->actingAs($this->owner)->patchJson("/user-access/{$supervisor->id}/sells-as-cra", ['sells_as_cra_from' => ''])->assertOk();
+        $this->assertNull($supervisor->fresh()->sells_as_cra_from);
+
+        $this->actingAs($this->owner)->patchJson("/user-access/{$cra->id}/sells-as-cra", ['sells_as_cra_from' => '2026-12-13'])->assertUnprocessable();
+    }
+
     public function test_super_admin_can_rename_self_but_managers_cannot_rename_super_admins(): void
     {
         $this->actingAs($this->owner)->patchJson("/user-access/{$this->owner->id}/display-name", ['display_name' => 'Kristine'])->assertOk();

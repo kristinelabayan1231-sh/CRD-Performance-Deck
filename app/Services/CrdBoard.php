@@ -42,7 +42,7 @@ class CrdBoard
                 return [$back => array_column($snapshot['cras'], 'sales', 'id')];
             }
 
-            return [$back => RunningSales::grossByCra(LeadGenerator::crasOn($day), $day)];
+            return [$back => RunningSales::grossByCra(LeadGenerator::salesCrasOn($day), $day)];
         });
         $departmentGross = fn (int $back) => (float) array_sum($gross[$back]);
 

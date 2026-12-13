@@ -10,6 +10,7 @@ use App\Support\PancakeAccounts;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
@@ -110,6 +111,27 @@ class UserAccessController extends Controller
         }
 
         return back()->with('status', "Pancake account updated for {$user->email}.");
+    }
+
+    /**
+     * The day a supervisor (any role but CRA) starts counting as a CRA in the sales figures; blank stops it.
+     */
+    public function updateSellsAsCra(Request $request, User $user): RedirectResponse|JsonResponse
+    {
+        abort_if($user->role?->slug === Role::CRA, 422, 'CRAs already count as CRAs.');
+
+        $data = $request->validate(['sells_as_cra_from' => ['present', 'nullable', 'date']]);
+
+        $user->update(['sells_as_cra_from' => $data['sells_as_cra_from']]);
+        Cache::forget('running-sales.today');
+        Cache::forget('running-sales.week');
+        Cache::forget('running-sales.month');
+
+        if ($request->expectsJson()) {
+            return response()->json(['saved' => true]);
+        }
+
+        return back()->with('status', "Sales as a CRA updated for {$user->email}.");
     }
 
     public function destroy(Request $request, User $user): RedirectResponse

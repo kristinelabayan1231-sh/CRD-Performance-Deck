@@ -8,6 +8,7 @@ use App\Models\PancakeOrder;
 use App\Models\Product;
 use App\Models\Role;
 use App\Models\User;
+use App\Services\LeadGenerator;
 use App\Services\PancakeSync;
 use App\Services\RunningSales;
 use Carbon\CarbonImmutable;
@@ -101,6 +102,43 @@ class RunningSalesTest extends TestCase
 
         $this->actingAs($this->supervisor)->get(route('running-sales.index', ['period' => 'month']))->assertOk()
             ->assertViewHas('snapshot', fn (array $month) => $month['days'] === 9 && $month['cras'][0]['sales'] === 13000.0 && $month['cras'][0]['goal'] === 45000.0);
+    }
+
+    public function test_a_supervisor_selling_as_a_cra_counts_from_her_day_on_with_no_goal_and_no_leads(): void
+    {
+        $joanne = User::create([
+            'email' => 'joanne@example.com', 'display_name' => 'Joanne', 'pancake_name' => 'CRD Joanne Maclang', 'daily_sales_goal' => 10000,
+            'sells_as_cra_from' => '2026-10-08', 'role_id' => Role::firstWhere('slug', Role::CRA_SUPERVISOR)->id, 'is_active' => true,
+        ]);
+        $this->order('CRD JOANNE MACLANG', 3000, [['name' => 'CanPro', 'qty' => 1]]);
+        $this->order('CRD JOANNE MACLANG', 2000, [['name' => 'CanPro', 'qty' => 1]], day: '2026-10-08');
+        // Before her day: not counted.
+        $this->order('CRD JOANNE MACLANG', 7000, [['name' => 'CanPro', 'qty' => 1]], day: '2026-10-07');
+        $this->order('CRD LHEI', 6000, [['name' => 'Sinuxyl', 'qty' => 3]]);
+
+        $this->actingAs($this->supervisor)->get(route('running-sales.index', ['period' => 'month']))->assertOk()
+            ->assertViewHas('snapshot', function (array $month) use ($joanne) {
+                $row = collect($month['cras'])->firstWhere('id', $joanne->id);
+
+                return [$row['sales'], $row['orders'], $row['goal']] === [5000.0, 2, 0.0]
+                    && $month['team']['sales'] === 11000.0
+                    // Regina and Lhea keep their own goals: none of Joanne's is shared.
+                    && $month['team']['goal'] === 225000.0;
+            });
+
+        $this->assertFalse(LeadGenerator::cras()->contains('id', $joanne->id));
+    }
+
+    public function test_a_supervisor_not_selling_as_a_cra_is_left_out(): void
+    {
+        $joanne = User::create([
+            'email' => 'joanne@example.com', 'pancake_name' => 'CRD Joanne Maclang', 'sells_as_cra_from' => '2026-10-10',
+            'role_id' => Role::firstWhere('slug', Role::CRA_SUPERVISOR)->id, 'is_active' => true,
+        ]);
+        $this->order('CRD JOANNE MACLANG', 3000, [['name' => 'CanPro', 'qty' => 1]]);
+
+        $this->actingAs($this->supervisor)->get(route('running-sales.index'))->assertOk()
+            ->assertViewHas('snapshot', fn (array $today) => ! collect($today['cras'])->contains('id', $joanne->id) && $today['team']['sales'] === 0.0);
     }
 
     public function test_a_cra_not_on_duty_today_has_no_goal_and_their_goal_is_split_with_those_on_duty(): void

@@ -98,7 +98,21 @@
                                 @else
                                     <span @class(['text-muted' => ! $account->display_name])>{{ $account->display_name ?: '—' }}</span>
                                 @endif
-                                @if ($account->role?->slug === \App\Models\Role::CRA)
+                                @php($isCra = $account->role?->slug === \App\Models\Role::CRA)
+                                @if (! $isCra && ! $account->isSuperAdmin() && $canManage)
+                                    <form method="POST" action="{{ route('user-access.sells-as-cra', $account) }}" data-autosave class="mt-2">
+                                        @csrf @method('PATCH')
+                                        <label class="flex flex-col gap-1 text-xs text-muted">
+                                            Sells as CRA from
+                                            <input type="date" name="sells_as_cra_from" value="{{ $account->sells_as_cra_from?->toDateString() }}"
+                                                   aria-label="Sells as CRA from, for {{ $account->email }}"
+                                                   class="h-8 w-44 rounded-lg border border-line bg-white px-3 text-sm text-ink focus:border-brand-500 focus:ring-2 focus:ring-brand-200 focus:outline-none">
+                                        </label>
+                                    </form>
+                                @elseif (! $isCra && $account->sells_as_cra_from)
+                                    <p class="mt-1 text-xs text-muted">Sells as CRA from {{ $account->sells_as_cra_from->format('M j, Y') }}</p>
+                                @endif
+                                @if ($isCra || $account->sells_as_cra_from)
                                     @if ($canManage)
                                         <form method="POST" action="{{ route('user-access.pancake-account', $account) }}" data-autosave class="mt-2">
                                             @csrf @method('PATCH')

@@ -128,6 +128,7 @@ Route::middleware(['auth', EnsureUserIsActive::class])->group(function () {
                 Route::patch('/{user}', [UserAccessController::class, 'update'])->name('update');
                 Route::patch('/{user}/display-name', [UserAccessController::class, 'updateDisplayName'])->name('display-name');
                 Route::patch('/{user}/pancake-account', [UserAccessController::class, 'updatePancakeAccount'])->name('pancake-account');
+                Route::patch('/{user}/sells-as-cra', [UserAccessController::class, 'updateSellsAsCra'])->name('sells-as-cra');
                 Route::delete('/{user}', [UserAccessController::class, 'destroy'])->name('destroy');
             });
         });
