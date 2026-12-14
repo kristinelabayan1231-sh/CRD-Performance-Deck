@@ -76,7 +76,7 @@ class ExclusiveLeadController extends Controller
             'to' => ['nullable', 'date_format:Y-m-d'],
             'type' => ['nullable', Rule::in(array_keys(Lead::TYPES))],
             'product' => ['nullable', 'string', 'max:255'],
-            'show' => ['nullable', Rule::in(['all', 'unprocessed', 'processed'])],
+            'show' => ['nullable', Rule::in(['all', 'unprocessed', 'processed', 'claimed'])],
             'full' => ['nullable', 'boolean'],
             'q' => ['nullable', 'string', 'max:100'],
             'view' => ['nullable', Rule::in(['day', 'month'])],
@@ -148,6 +148,15 @@ class ExclusiveLeadController extends Controller
         $perPage = $full ? self::FULL_PER_PAGE : self::PER_PAGE;
         $unprocessed = in_array($show, ['all', 'unprocessed'], true) ? (clone $scope)->unprocessed()->paginate($perPage)->withQueryString() : null;
         $processed = in_array($show, ['all', 'processed'], true) ? (clone $scope)->processed()->paginate($perPage, ['*'], 'processed_page')->withQueryString() : null;
+        // Claimed: the customers the CRA claimed, from any day (the day, range and month don't narrow it; a search does).
+        $claimed = null;
+        $claimedLeads = [];
+        if (in_array($show, ['all', 'claimed'], true)) {
+            ['leads' => $claimedScope, 'claims' => $claimedLeads] = $exclusive->claimed($cra);
+            $claimed = $this->narrowed($claimedScope, $filters)->when($search, fn (Builder $q, string $term) => $q->search($term))
+                ->with(['assignee', 'notesAuthor', 'callRecordings', 'attempts.user'])->orderByDesc('delivered_date')->orderBy('customer_name')
+                ->paginate($perPage, ['*'], 'claimed_page')->withQueryString();
+        }
 
         $shared = $data + [
             'search' => $search,
@@ -181,6 +190,7 @@ class ExclusiveLeadController extends Controller
             'day' => $day,
             'leadDay' => WorkingDate::lagDays() > 0 ? $leadDay : null,
             'show' => $show,
+            'claimedLeads' => $claimedLeads,
             // Month view: the month's whole list under the calendar and goals, the first MONTH_LIST_FIRST at once.
             'monthList' => $request->query('goals') === 'month' && $search === null
                 ? $this->monthPreview($exclusive, $cra, $month, max(self::MONTH_LIST_FIRST, (int) ($filters['shown'] ?? 0)), $filters)
@@ -189,7 +199,7 @@ class ExclusiveLeadController extends Controller
 
         if ($full) {
             return view('exclusive-leads.full', $shared + [
-                'leads' => $unprocessed ?? $processed,
+                'leads' => $unprocessed ?? $processed ?? $claimed,
                 ...($show === 'unprocessed' ? $this->followUps($cra, $filters) : []),
             ]);
         }
@@ -203,6 +213,7 @@ class ExclusiveLeadController extends Controller
             'quotaNote' => $this->quotaNote($metrics),
             'unprocessed' => $unprocessed,
             'processed' => $processed,
+            'claimed' => $claimed,
             'prevMonth' => $month->subMonth()->format('Y-m'),
             'nextMonth' => $month->addMonth()->startOfMonth()->lessThanOrEqualTo($today) ? $month->addMonth()->format('Y-m') : null,
             'canPrev' => $month->startOfMonth()->greaterThan($first->startOfMonth()),

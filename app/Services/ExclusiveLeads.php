@@ -3,6 +3,8 @@
 namespace App\Services;
 
 use App\Models\BacklogHandout;
+use App\Models\CustomerClaim;
+use App\Models\CustomerLink;
 use App\Models\ExclusiveLeadTag;
 use App\Models\ExclusiveListLead;
 use App\Models\ExclusivePageLead;
@@ -1582,6 +1584,60 @@ class ExclusiveLeads
      * The CRA's leads matching $term (name, contact # or order #) on any day: only leads they still hold, so one moved
      * to another CRA no longer turns up.
      */
+    /**
+     * The Claimed tab: the customers the CRA claimed (CustomerReassignment::claim), each with their leads that are the
+     * CRA's. A customer the claim moved no lead of (one their CRA already worked stays theirs) shows with their latest
+     * lead, so the CRA still sees and calls them. POS sales stay out, as in the claim.
+     *
+     * @return array{leads: Builder, claims: array<int, array{claimed_at: CarbonImmutable, from: ?string}>} claims by lead id
+     */
+    public function claimed(User $cra): array
+    {
+        $claims = CustomerClaim::where('user_id', $cra->id)->get(['phone_key', 'previous_cra_id', 'claimed_at'])->keyBy('phone_key');
+        if ($claims->isEmpty()) {
+            return ['leads' => Lead::whereRaw('1 = 0'), 'claims' => []];
+        }
+
+        $primaryOf = $claims->keys()->mapWithKeys(fn ($key) => [(string) $key => (string) $key])->all();
+        foreach (CustomerLink::whereIn('primary_phone_key', $claims->keys())->get(['phone_key', 'primary_phone_key']) as $link) {
+            $primaryOf[(string) $link->phone_key] = (string) $link->primary_phone_key;
+        }
+
+        $leads = collect();
+        foreach (array_chunk(array_keys($primaryOf), 500) as $chunk) {
+            $variants = collect($chunk)->flatMap(fn (string $key) => [$key, '0'.$key, '63'.$key, '+63'.$key])->all();
+            $leads = $leads->concat(Lead::whereIn('phone_number', $variants)->withoutPosSales()->toBase()
+                ->get(['id', 'phone_number', 'assigned_to', 'delivered_date']));
+        }
+
+        $names = User::whereIn('id', $claims->pluck('previous_cra_id')->filter()->unique())->get()->mapWithKeys(fn (User $user) => [$user->id => $user->displayName()]);
+        $byLead = [];
+        foreach ($leads->groupBy(fn (object $lead) => $primaryOf[LeadGenerator::normalizePhone((string) $lead->phone_number)] ?? '') as $primary => $customerLeads) {
+            $claim = $claims->get($primary);
+            if ($claim === null) {
+                continue;
+            }
+
+            $own = $customerLeads->where('assigned_to', $cra->id);
+            $shown = $own->isNotEmpty() ? $own : $customerLeads->sortByDesc('delivered_date')->take(1);
+            foreach ($shown as $lead) {
+                $byLead[(int) $lead->id] = ['claimed_at' => $claim->claimed_at, 'from' => $names[$claim->previous_cra_id] ?? null];
+            }
+        }
+
+        return ['leads' => Lead::whereIn('id', array_keys($byLead) ?: [0]), 'claims' => $byLead];
+    }
+
+    /**
+     * Whether $user claimed the customer of this number (any of their merged numbers).
+     */
+    public static function claimedBy(User $user, string $phoneNumber): bool
+    {
+        $phoneKey = LeadGenerator::normalizePhone($phoneNumber);
+
+        return $phoneKey !== '' && CustomerClaim::where('user_id', $user->id)->where('phone_key', CustomerLink::primaryFor($phoneKey))->exists();
+    }
+
     public function search(User $cra, string $term): Builder
     {
         return Lead::where('assigned_to', $cra->id)->search($term);

@@ -55,7 +55,7 @@
 </td>
 <td data-col="actions" class="px-3 py-2.5">
     <span class="flex items-center gap-1.5">
-        @if (($canEditRow ?? false) && ($canDial ?? false))
+        @if (($canCallRow ?? $canEditRow ?? false) && ($canDial ?? false))
             {{-- Dials on the CRA's own phone (MacroDroid), so the call and its recording come back to this lead --}}
             <button type="button" data-call-url="{{ route('segmentation.call', $lead) }}" aria-label="Call {{ $lead->customer_name }} from your phone" title="Call from your phone"
                     class="{{ $iconButton }} select-none disabled:opacity-60">

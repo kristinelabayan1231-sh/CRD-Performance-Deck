@@ -1,6 +1,9 @@
 {{-- One lead row. Expects $lead plus the parent's $canManage, $cras, $visibleOptional, $canTransfer; pass backlogRow => true for carried-over leads. --}}
 @php($readOnly = $readOnly ?? false)
 @php($canEdit = ! $readOnly && ($canManage || $lead->assigned_to === auth()->id()))
+{{-- Claimed tab: the claim (when, from whom); the CRA who claimed a customer may call them even on a lead another CRA worked --}}
+@php($claim = $claimedLeads[$lead->id] ?? null)
+@php($canCall = $canEdit || (! $readOnly && $claim !== null && ($cra->id ?? null) === auth()->id()))
 @php($transferable = ($backlogRow ?? false) && $canTransfer && $lead->carriesOver() && $lead->assigned_to)
 {{-- Right-click opens Copy name / Copy mobile number, Mark as catered / Unmark catered and, on a Pending row, Transfer to the CRA
      of the customer's latest order (segmentation.js) for leads this user can edit.
@@ -105,6 +108,9 @@
             <p data-note-meta class="mt-2 text-xs text-muted">{{ \App\Http\Controllers\SegmentationController::notesMeta($lead) }}</p>
         </div>
         <template data-note-value>{{ $lead->notes }}</template>
+        @if ($claim && ($id ?? null) === 'claimed')
+            <span class="mt-1 inline-block rounded-full bg-brand-100 px-2 py-0.5 text-[0.6875rem] font-semibold text-ink">Claimed {{ $claim['claimed_at']->timezone(config('segmentation.timezone'))->format('M j') }}{{ $claim['from'] ? ' · from '.$claim['from'] : '' }}</span>
+        @endif
         @if ($backlogRow ?? false)
             <span @class([
                 'mt-1 inline-block rounded-full px-2 py-0.5 text-[0.6875rem] font-semibold',
@@ -117,9 +123,9 @@
         @endif
     </td>
     @can('sms_reminders.view')
-        @include('segmentation._sms-cell', ['canEditRow' => $canEdit])
+        @include('segmentation._sms-cell', ['canEditRow' => $canEdit, 'canCallRow' => $canCall])
     @else
-        @include('segmentation._sms-cell', ['canEditRow' => $canEdit, 'smsBadge' => null])
+        @include('segmentation._sms-cell', ['canEditRow' => $canEdit, 'canCallRow' => $canCall, 'smsBadge' => null])
     @endcan
     <td class="px-4 py-3">
         <span class="flex items-center gap-2">
