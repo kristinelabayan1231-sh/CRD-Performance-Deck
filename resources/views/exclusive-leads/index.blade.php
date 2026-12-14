@@ -287,7 +287,7 @@
             @endif
 
             @php($lockAssignee = true)
-            @php($switch = $unprocessed && $processed ? ['unprocessed' => $unprocessed->total(), 'processed' => $processed->total()] : null)
+            @php($switch = $unprocessed && $processed ? ['unprocessed' => $unprocessed->total(), 'processed' => $processed->total()] + ($claimed ? ['claimed' => $claimed->total()] : []) : null)
             {{-- The list, with the customer panel beside it once a customer is open (wide screens), as on the Segmentation Tracker --}}
             <div class="flex-col gap-3 [&:not([hidden])]:flex lg:items-start lg:[&:not([hidden])]:grid lg:has-[>[data-spiels-panel]:not([hidden])]:grid-cols-[minmax(0,1fr)_22rem]" data-goal-panel="day" @if ($goalView !== 'day') hidden @endif>
             <div class="flex min-w-0 flex-col gap-3">
@@ -303,6 +303,13 @@
                         'leads' => $processed, 'id' => 'processed', 'title' => 'Catered',
                         'hint' => 'Status or contact date set, or marked as catered. Right-click a row to unmark it.',
                         'empty' => $search ? 'No catered leads match this search.' : ($filters['type'] || $filters['product'] ? 'No catered customers for this filter yet.' : ($range ? 'No catered customers on these days\' lists yet.' : ($wholeMonth ? 'No catered customers on this month\'s lists yet.' : 'No catered customers for this day yet.'))),
+                    ])
+                @endif
+                @if ($claimed)
+                    @include('segmentation._section', [
+                        'leads' => $claimed, 'id' => 'claimed', 'title' => 'Claimed', 'accent' => 'brand', 'icon' => 'users',
+                        'hint' => 'Customers this CRA claimed, from any day. A claimed customer whose lead another CRA already worked shows with that lead: call them, their next lead is this CRA\'s.',
+                        'empty' => $search || $filters['type'] || $filters['product'] ? 'No claimed customers match this filter.' : 'No claimed customers yet. Claim one on My dashboard.',
                     ])
                 @endif
             </div>

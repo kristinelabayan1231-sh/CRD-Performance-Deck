@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\CustomerAccount;
+use App\Models\CustomerClaim;
 use App\Models\DutySchedule;
 use App\Models\ExclusiveListLead;
 use App\Models\ExclusiveReservedLead;
@@ -117,6 +118,31 @@ class ExclusiveLeadTrackerTest extends TestCase
     private function dayOf(string $date): array
     {
         return collect(app(ExclusiveLeads::class)->month($this->joanna->fresh(), CarbonImmutable::parse($date))['days'])->firstWhere('date', $date);
+    }
+
+    public function test_the_claimed_tab_lists_the_cras_claimed_customers_and_she_may_call_them(): void
+    {
+        $moved = $this->lead('2026-11-06', $this->joanna, ['customer_name' => 'Moved Lead Cx']);
+        $workedByRegina = $this->lead('2026-11-01', $this->regina, ['customer_name' => 'Worked Lead Cx', 'status' => 'pjr_drop_call']);
+        $notClaimed = $this->lead('2026-11-06', $this->regina, ['customer_name' => 'Regina Own Cx']);
+        $this->lead('2026-11-06', $this->joanna, ['customer_name' => 'Joanna Own Cx']);
+        foreach ([$moved, $workedByRegina] as $lead) {
+            CustomerClaim::create(['phone_key' => $this->phoneKey($lead), 'user_id' => $this->joanna->id, 'previous_cra_id' => $this->regina->id, 'claimed_at' => '2026-11-06 12:20:00']);
+        }
+
+        $this->actingAs($this->joanna)->get(route('exclusive-leads.index', ['cra' => $this->joanna->id, 'show' => 'claimed', 'full' => 1]))->assertOk()
+            ->assertSee('Moved Lead Cx')->assertSee('Worked Lead Cx')->assertSee('Claimed Nov 6 · from Regina')
+            ->assertDontSee('Joanna Own Cx')->assertDontSee('Regina Own Cx');
+        $this->actingAs($this->joanna)->get(route('exclusive-leads.index', ['cra' => $this->joanna->id]))->assertOk()
+            ->assertSee('data-show-list="claimed"', false);
+
+        // She calls the customer she claimed even on Regina's worked lead, which stays Regina's and isn't marked contacted.
+        $this->joanna->forceFill(['call_webhook_url' => 'https://trigger.macrodroid.com/joanna-phone/call'])->save();
+        Http::preventStrayRequests();
+        Http::fake(['trigger.macrodroid.com/*' => Http::response('ok')]);
+        $this->actingAs($this->joanna)->postJson(route('segmentation.call', $workedByRegina))->assertOk();
+        $this->actingAs($this->joanna)->postJson(route('segmentation.call', $notClaimed))->assertForbidden();
+        $this->assertSame([$this->regina->id, null], [$workedByRegina->fresh()->assigned_to, $workedByRegina->fresh()->contact_date]);
     }
 
     public function test_november_plans_what_the_days_left_can_reach_against_the_7000_target_and_the_goals(): void

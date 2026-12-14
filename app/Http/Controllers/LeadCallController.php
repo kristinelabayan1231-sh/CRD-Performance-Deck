@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Lead;
+use App\Services\ExclusiveLeads;
 use App\Services\PhoneDialer;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
@@ -12,6 +13,7 @@ use Illuminate\Http\Request;
  * The tracker's Call button: sends the lead's number to the signed-in CRA's own phone (their MacroDroid webhook link in
  * Settings → Call Recordings), which dials it on its SIM. The lead goes along so the recording comes back to it.
  * Once the phone is dialling, the lead's own CRA calling counts as contacting it: Date and Time of contact follow.
+ * The CRA who claimed the customer may call them on another CRA's lead too (the Claimed tab); that lead isn't marked contacted.
  */
 class LeadCallController extends Controller
 {
@@ -22,7 +24,8 @@ class LeadCallController extends Controller
     {
         $user = $request->user();
 
-        abort_unless($lead->assigned_to === $user->id || $user->can('segmentation.manage'), 403);
+        abort_unless($lead->assigned_to === $user->id || $user->can('segmentation.manage')
+            || ExclusiveLeads::claimedBy($user, (string) $lead->phone_number), 403);
 
         $response = $dialer->dial($user, $lead->phone_number, $lead->id, $lead->customer_name);
 

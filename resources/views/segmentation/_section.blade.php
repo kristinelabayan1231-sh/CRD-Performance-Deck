@@ -1,11 +1,11 @@
-{{-- One list of leads (Pending or Catered), 30 per page with 10 in view and the rest by scrolling (headers stay put). Pending has a coral header, Catered a teal one. --}}
+{{-- One list of leads (Pending, Catered or the Exclusive Lead Tracker's Claimed), 30 per page with 10 in view and the rest by scrolling (headers stay put). Pending has a coral header, Catered a teal one. --}}
 @php $visibleOptional = collect($optionalColumns)->reject(fn ($c) => $c['coming_soon'] ?? false); @endphp
 @php $pending = $id === 'unprocessed'; @endphp
 {{-- A Call button on the rows this user may edit, when their phone is linked (Settings → Call Recordings) --}}
 @php $canDial = filled(auth()->user()->call_webhook_url); @endphp
 {{-- $switch (both lists' totals): Pending and Catered one at a time, with the buttons that switch them (segmentation.js) --}}
 @php $switch = request()->boolean('full') ? null : ($switch ?? null); @endphp
-@php $shownList = request()->has('processed_page') ? 'processed' : 'unprocessed'; @endphp
+@php $shownList = request()->has('claimed_page') ? 'claimed' : (request()->has('processed_page') ? 'processed' : 'unprocessed'); @endphp
 {{-- The Exclusive Lead Tracker leaves out what shows twice: the follow-up lists (tabs in Full view), the All chip with
      Pending's own count, and the row count above the table (the pager says it) --}}
 @php $trimmed = request()->routeIs('exclusive-leads.*'); @endphp
@@ -21,11 +21,11 @@
             <header class="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 pt-3 pb-2">
                 <h2 id="{{ $id }}-title" class="sr-only">{{ $title }}</h2>
                 <div class="flex items-center gap-1" role="group" aria-label="Lists">
-                    @foreach (['unprocessed' => 'Pending', 'processed' => 'Catered'] as $listId => $listLabel)
+                    @foreach (collect(['unprocessed' => 'Pending', 'processed' => 'Catered', 'claimed' => 'Claimed'])->only(array_keys($switch)) as $listId => $listLabel)
                         <button type="button" data-show-list="{{ $listId }}" aria-pressed="{{ $listId === $id ? 'true' : 'false' }}" @if ($listId === $id) title="{{ $hint }}" @endif
                                 class="flex h-10 items-center gap-2 rounded-full px-2.5 text-[0.9375rem] font-bold text-muted hover:text-ink aria-pressed:text-ink">
                             {{ $listLabel }}
-                            <em @class(['rounded-[0.625rem] px-2 text-xs leading-5 font-bold text-white not-italic tabular-nums', 'bg-coral-700' => $listId === 'unprocessed', 'bg-brand-600' => $listId !== 'unprocessed'])>{{ number_format($switch[$listId]) }}</em>
+                            <em @class(['rounded-[0.625rem] px-2 text-xs leading-5 font-bold text-white not-italic tabular-nums', 'bg-coral-700' => $listId === 'unprocessed', 'bg-brand-600' => $listId === 'processed', 'bg-brand-500 !text-ink' => $listId === 'claimed'])>{{ number_format($switch[$listId]) }}</em>
                         </button>
                     @endforeach
                 </div>
@@ -75,7 +75,7 @@
                     <p class="hidden flex-1 text-xs text-muted xl:block">{{ $hint }}</p>
                 @endif
                 <button type="button" title="Full view" aria-label="Open {{ $title }} in full view"
-                        data-expand-title="{{ $title }}" data-expand-src="{{ request()->fullUrlWithQuery(['show' => $id, 'full' => 1, 'page' => null, 'processed_page' => null]) }}"
+                        data-expand-title="{{ $title }}" data-expand-src="{{ request()->fullUrlWithQuery(['show' => $id, 'full' => 1, 'page' => null, 'processed_page' => null, 'claimed_page' => null]) }}"
                         @class(['ml-auto flex h-10 shrink-0 items-center justify-center gap-2 rounded-full bg-canvas text-ink hover:bg-brand-600 hover:text-white',
                             'px-4 text-[0.8125rem] font-semibold' => $trimmed && $pending, 'w-10' => ! ($trimmed && $pending)])>
                     <svg class="size-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/></svg>
