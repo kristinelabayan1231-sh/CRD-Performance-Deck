@@ -183,4 +183,22 @@ class CrdBoardTest extends TestCase
         $this->assertEqualsWithDelta(2200, $board->viewData('topSeller')['gross'], 0.001);
         $this->assertEqualsWithDelta(1200, $board->viewData('days')[1]['gross'], 0.001);
     }
+
+    public function test_a_supervisor_who_sells_counts_in_net_income_as_in_gross_sales(): void
+    {
+        $regina = $this->user('Regina', Role::CRA, 'CRD Rej Vergara');
+        $joanne = $this->user('Joanne', Role::CRA_SUPERVISOR, 'CRD Joanne Maclang');
+        $joanne->update(['sells_as_cra_from' => '2026-10-15']);
+        $this->order($regina, '2026-10-15', 'Sinuxyl Nasal Spray', 300);
+        $this->order($joanne, '2026-10-15', 'Sinuxyl Nasal Spray', 2000);
+
+        $days = $this->actingAs($this->user('Sup', Role::CRA_SUPERVISOR))->get(route('dashboard.board'))->assertOk()->viewData('days');
+
+        // The Daily I.S. page's department total for the day: Joanne's sales and her net (no costs but product cost) included.
+        $statement = app(DailyIncomeStatement::class)->day(LeadGenerator::salesCrasOn(CarbonImmutable::parse('2026-10-15')), CarbonImmutable::parse('2026-10-15'))['department']['total'];
+        $withoutJoanne = app(DailyIncomeStatement::class)->day(LeadGenerator::cras(), CarbonImmutable::parse('2026-10-15'))['department']['total'];
+        $this->assertEqualsWithDelta(2300, $days[1]['gross'], 0.001);
+        $this->assertEqualsWithDelta($statement['net_income'], $days[1]['net'], 0.001);
+        $this->assertGreaterThan($withoutJoanne['net_income'], $days[1]['net']);
+    }
 }

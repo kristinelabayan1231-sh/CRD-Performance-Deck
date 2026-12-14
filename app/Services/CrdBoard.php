@@ -25,10 +25,11 @@ class CrdBoard
      */
     public function for(CarbonImmutable $today): array
     {
-        // Each day counts the CRAs active that day: a CRA disabled today still counts on the days before.
-        $cras = LeadGenerator::crasBetween($today->subDays(2), $today);
+        // Each day counts whose sales count that day, as the Daily I.S. page does (a selling supervisor too, so Net Income
+        // matches Gross Sales); a CRA disabled today still counts on the days before.
+        $cras = LeadGenerator::salesCrasBetween($today->subDays(2), $today);
         $figures = fn (array $total) => ['gross' => (float) $total['gross'], 'net' => (float) $total['net_income']];
-        $statements = collect([2, 1, 0])->mapWithKeys(fn (int $back) => [$back => $this->statement->day($cras, $today->subDays($back))]);
+        $statements = collect([2, 1, 0])->mapWithKeys(fn (int $back) => [$back => $this->statement->day(LeadGenerator::salesCrasOn($today->subDays($back)), $today->subDays($back))]);
         $shown = $statements[0];
 
         // Running Sales' gross per CRA for each day: today's from its snapshot.
