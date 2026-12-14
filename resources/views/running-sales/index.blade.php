@@ -40,13 +40,15 @@
                 <span class="text-muted">· fetches every {{ \App\Services\RunningSales::EVERY_HOURS }} hours · next at {{ $nextFetch->format('g:i A') }}</span>
             </div>
             @can('running_sales.refresh')
-                <form method="POST" action="{{ route('running-sales.refresh') }}">
+                {{-- Fetching Pancake's new orders takes a few seconds: the button turns off so a second click doesn't refresh again --}}
+                <form method="POST" action="{{ route('running-sales.refresh') }}"
+                      onsubmit="const button = this.querySelector('button'); button.disabled = true; button.lastElementChild.textContent = 'Refreshing…';">
                 @csrf
                 <input type="hidden" name="period" value="{{ $period }}">
                 <input type="hidden" name="show" value="{{ $show }}">
-                <button type="submit" class="flex h-10 items-center gap-2 rounded-lg border border-brand-200 bg-brand-50 px-4 font-semibold text-brand-700 hover:border-brand-400">
+                <button type="submit" class="flex h-10 items-center gap-2 rounded-lg border border-brand-200 bg-brand-50 px-4 font-semibold text-brand-700 hover:border-brand-400 disabled:cursor-wait disabled:opacity-60">
                     <svg aria-hidden="true" class="size-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 4v5h-5"/></svg>
-                    Refresh now
+                    <span>Refresh now</span>
                 </button>
             </form>
             @endcan
