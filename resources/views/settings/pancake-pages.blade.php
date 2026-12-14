@@ -4,7 +4,7 @@
     {{-- Add page --}}
     <section class="mb-4 rounded-xl bg-white p-4 shadow-sm">
         <h2 class="text-base font-semibold">Add page</h2>
-        <p class="text-sm text-muted">Facebook pages whose Pancake chat engagements count toward Segmentation Productivity. Get the page access token in Pancake → the page's Settings → Tools.</p>
+        <p class="text-sm text-muted">Facebook pages whose Pancake chat engagements count toward Segmentation Productivity. Get the page access token in Pancake → the page's Settings → Tools. An unpublished page has no token: leave it blank and the page is added off, counting its orders only.</p>
         <form method="POST" action="{{ route('settings.pancake-pages.store') }}" class="mt-4 grid gap-4 md:grid-cols-[1fr_1fr_1.4fr_auto] md:items-end">
             @csrf
             <label>
@@ -17,7 +17,7 @@
             </label>
             <label>
                 <span class="mb-1 block text-sm font-medium">Page access token</span>
-                <input type="password" name="access_token" required maxlength="2000" autocomplete="off" placeholder="Paste the token" class="{{ $input }}">
+                <input type="password" name="access_token" maxlength="2000" autocomplete="off" placeholder="Paste the token (blank if unpublished)" class="{{ $input }}">
             </label>
             <button type="submit" class="h-11 rounded-lg bg-brand-600 px-5 font-semibold text-white shadow-sm transition hover:bg-brand-700">
                 Add page
@@ -89,7 +89,9 @@
                                     </label>
                                 </td>
                                 <td class="min-w-40 px-4 py-3 text-xs">
-                                    @if ($page->checked_at === null)
+                                    @if (blank($page->access_token))
+                                        <span class="rounded-full bg-canvas px-2 py-0.5 font-semibold text-muted" title="Unpublished page: no access token. Its orders count in the PC Report and Daily I.S.; its engagements aren't read.">Orders only</span>
+                                    @elseif ($page->checked_at === null)
                                         <span class="text-muted">Not tested</span>
                                     @elseif ($page->check_ok)
                                         <span class="rounded-full bg-teal/15 px-2 py-0.5 font-semibold text-teal-700">✓ Connected</span>
@@ -105,10 +107,12 @@
                                             @csrf @method('PATCH')
                                             <button type="submit" class="h-10 rounded-lg border border-line px-3 font-medium hover:border-brand-400 hover:text-brand-600">Save</button>
                                         </form>
-                                        <form method="POST" action="{{ route('settings.pancake-pages.test', $page) }}">
-                                            @csrf
-                                            <button type="submit" class="h-10 rounded-lg border border-line px-3 font-medium hover:border-brand-400 hover:text-brand-600">Test</button>
-                                        </form>
+                                        @if (filled($page->access_token))
+                                            <form method="POST" action="{{ route('settings.pancake-pages.test', $page) }}">
+                                                @csrf
+                                                <button type="submit" class="h-10 rounded-lg border border-line px-3 font-medium hover:border-brand-400 hover:text-brand-600">Test</button>
+                                            </form>
+                                        @endif
                                         <form method="POST" action="{{ route('settings.pancake-pages.destroy', $page) }}"
                                               data-confirm="Remove {{ $page->name }}? Its engagements stop counting." onsubmit="return confirm(this.dataset.confirm)">
                                             @csrf @method('DELETE')
