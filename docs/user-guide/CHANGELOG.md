@@ -6,6 +6,7 @@ never needs to re-read the whole PDF. Newest first.
 ## Pending (in the app, not yet in the guide)
 
 <!-- Add one line per user-facing change: `- YYYY-MM-DD · <Module> · <what changed> · shots: <screenshot names>` -->
+- 2026-12-14 · Running Sales · Refresh now turns off and says "Refreshing…" while it fetches Pancake's new orders; past 6 refreshes a minute the page says "Just refreshed. Try again in N seconds" instead of a 429 error page · shots: none
 - 2026-12-14 · CRD Board · Net Income now includes a supervisor who sells as a CRA (Joanne), as Gross Sales already did, so it matches the Daily I.S. page's department total · shots: none
 - 2026-12-14 · Exclusive Lead Tracker · A third tab beside Pending and Catered: Claimed, the customers the CRA claimed on My dashboard (any day), with the same columns and actions as Pending and a "Claimed Dec 14 · from Lhea" tag. A claimed customer whose lead another CRA already worked shows with that lead: its status stays read-only, but the CRA can call them · shots: exclusive-tracker
 - 2026-12-14 · Daily I.S. · A supervisor selling as a CRA (Joanne) now has Product Cost on her card ("sells as CRA · sales and product cost only"); Shipping, COD Fee, Fulfillment, Tax Allocation and operating costs stay ₱0, so her NET INCOME = Projected Delivered − Product Cost · shots: daily-is

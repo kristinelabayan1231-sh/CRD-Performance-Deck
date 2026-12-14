@@ -222,6 +222,21 @@ class RunningSalesTest extends TestCase
             ->assertViewHas('snapshot', fn (array $snapshot) => $snapshot['team']['sales'] === 6000.0);
     }
 
+    public function test_past_six_refreshes_a_minute_the_page_says_to_wait_instead_of_a_429(): void
+    {
+        $this->mock(PancakeSync::class)->shouldReceive('syncNewOrders')->times(7)->andReturn(0);
+
+        foreach (range(1, 6) as $refresh) {
+            $this->actingAs($this->supervisor)->post(route('running-sales.refresh'))->assertSessionHas('status', 'Running sales refreshed.');
+        }
+        $this->actingAs($this->supervisor)->post(route('running-sales.refresh'), ['period' => 'week'])
+            ->assertRedirect(route('running-sales.index', ['period' => 'week', 'show' => 'sales']))
+            ->assertSessionHas('status', fn (string $status) => str_starts_with($status, 'Just refreshed. Try again in '));
+
+        $this->travel(61)->seconds();
+        $this->actingAs($this->supervisor)->post(route('running-sales.refresh'))->assertSessionHas('status', 'Running sales refreshed.');
+    }
+
     public function test_the_scheduled_command_takes_the_snapshot_again(): void
     {
         $this->actingAs($this->supervisor)->get(route('running-sales.index'));

@@ -9,12 +9,16 @@ use App\Services\RunningSales;
 use App\Support\WorkingDate;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 use Throwable;
 
 class RunningSalesController extends Controller
 {
+    /** Refreshes a person may start a minute (each one asks Pancake for today's new orders). */
+    public const REFRESHES_PER_MINUTE = 6;
+
     public function index(Request $request, RunningSales $runningSales): View
     {
         $filters = $this->filters($request);
@@ -31,10 +35,18 @@ class RunningSalesController extends Controller
     }
 
     /**
-     * Fetch today's new Pancake orders, then take every period's snapshot again.
+     * Fetch today's new Pancake orders, then take every period's snapshot again. Past REFRESHES_PER_MINUTE a minute it
+     * goes back to the page with a note to wait, not a "429 Too Many Requests" page.
      */
     public function refresh(Request $request, RunningSales $runningSales, PancakeSync $pancake): RedirectResponse
     {
+        $key = 'running-sales-refresh:'.$request->user()->id;
+        if (RateLimiter::tooManyAttempts($key, self::REFRESHES_PER_MINUTE)) {
+            return redirect()->route('running-sales.index', $this->filters($request))
+                ->with('status', 'Just refreshed. Try again in '.RateLimiter::availableIn($key).' seconds.');
+        }
+        RateLimiter::hit($key, 60);
+
         $status = 'Running sales refreshed.';
 
         try {
