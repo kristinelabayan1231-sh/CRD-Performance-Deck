@@ -35,6 +35,10 @@ class PancakePage extends Model
      */
     public function maskedToken(): string
     {
+        if (blank($this->access_token)) {
+            return 'No token';
+        }
+
         return '••••'.substr((string) $this->access_token, -4);
     }
 }

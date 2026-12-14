@@ -34,6 +34,14 @@ class PancakePageController extends Controller
 
         // Counts from today: its orders on earlier days stay out of the PC Report and the Daily I.S.
         $page = PancakePage::create([...$data, 'counts_from' => WorkingDate::realToday()->toDateString()]);
+
+        // An unpublished page has no token: it is kept off and only its orders count.
+        if (blank($page->access_token)) {
+            $page->update(['access_token' => null, 'is_active' => false]);
+
+            return back()->with('status', "Page \"{$page->name}\" added without a token: its orders count, its engagements aren't read.");
+        }
+
         $this->check($page, $client);
 
         return back()->with('status', "Page \"{$page->name}\" added. ".$page->check_message);
@@ -46,6 +54,10 @@ class PancakePageController extends Controller
         // A blank token keeps the saved one.
         if (blank($data['access_token'] ?? null)) {
             unset($data['access_token']);
+        }
+
+        if ($data['is_active'] && blank($data['access_token'] ?? $page->access_token)) {
+            return back()->withErrors(['access_token' => 'Add the page\'s access token to turn it on.'], "page{$page->id}");
         }
 
         $previousName = $page->name;
@@ -115,6 +127,10 @@ class PancakePageController extends Controller
      */
     public function test(PancakePage $page, PancakeClient $client): RedirectResponse
     {
+        if (blank($page->access_token)) {
+            return back()->with('status', "{$page->name} has no access token to test: its orders count, its engagements aren't read.");
+        }
+
         $this->check($page, $client);
 
         return back()->with('status', "{$page->name}: {$page->check_message}");
@@ -143,7 +159,7 @@ class PancakePageController extends Controller
         return $request->validateWithBag($page ? "page{$page->id}" : 'default', [
             'name' => ['required', 'string', 'max:255', Rule::unique('pancake_pages', 'name')->ignore($page)],
             'page_id' => ['required', 'regex:/^\d+$/', 'max:30', Rule::unique('pancake_pages', 'page_id')->ignore($page)],
-            'access_token' => [$page ? 'nullable' : 'required', 'string', 'max:2000'],
+            'access_token' => ['nullable', 'string', 'max:2000'],
             'is_active' => ['boolean'],
         ], [
             'name.unique' => 'Another page already has this name.',

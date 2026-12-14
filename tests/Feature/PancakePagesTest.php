@@ -262,4 +262,57 @@ class PancakePagesTest extends TestCase
         $this->actingAs($cra)->put(route('settings.pancake-pages.groups'), ['groups' => json_encode([['name' => 'A', 'pages' => []]])])->assertForbidden();
         $this->assertFalse(ProductGroups::isSaved());
     }
+
+    public function test_an_unpublished_page_is_added_without_a_token_and_kept_off(): void
+    {
+        $this->actingAs($this->owner)->post(route('settings.pancake-pages.store'), [
+            'name' => 'Unpublished Eye Page', 'page_id' => '555000111', 'access_token' => '',
+        ])->assertRedirect()->assertSessionHasNoErrors();
+
+        $page = PancakePage::firstWhere('page_id', '555000111');
+        $this->assertNull($page->access_token);
+        $this->assertFalse($page->is_active);
+        Http::assertNothingSent();
+
+        $this->actingAs($this->owner)->get(route('settings.pancake-pages.index'))
+            ->assertOk()->assertSee('Orders only')->assertSee('No token');
+
+        // It can't be turned on without a token.
+        $this->actingAs($this->owner)->from(route('settings.pancake-pages.index'))->patch(route('settings.pancake-pages.update', $page), [
+            'name' => 'Unpublished Eye Page', 'page_id' => '555000111', 'access_token' => '', 'is_active' => '1',
+        ])->assertSessionHasErrors('access_token', null, "page{$page->id}");
+        $this->assertFalse($page->fresh()->is_active);
+
+        // Its orders count once it is in a product group.
+        $this->saveGroups([['name' => 'Eye', 'pages' => ['Unpublished Eye Page']]])->assertSessionHasNoErrors();
+        $this->assertSame(['Unpublished Eye Page'], ProductGroups::all()[0]['pages']);
+    }
+
+    public function test_clear_sight_eye_relief_ph_joins_clearsight_eye_drops_product_group(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-12-14 10:00', 'Asia/Manila'));
+        PancakePage::create(['name' => 'ClearSight Eye Drop', 'page_id' => '1219523551234706', 'access_token' => 't1']);
+        PancakePage::create(['name' => 'Sinuxyl Nasal Care PH', 'page_id' => '464125443455939', 'access_token' => 't2']);
+        ProductGroups::save([
+            ['name' => 'Clear Sight', 'pages' => ['ClearSight Eye Drop'], 'added_on' => '2026-10-26'],
+            ['name' => 'Sinuxyl', 'pages' => ['Sinuxyl Nasal Care PH'], 'added_on' => null],
+        ]);
+        $migration = require database_path('migrations/2026_12_14_090100_add_clear_sight_eye_relief_ph_to_the_clearsight_product_group.php');
+
+        $migration->up();
+        $migration->up(); // a second run changes nothing
+
+        $page = PancakePage::firstWhere('page_id', '686749144520441');
+        $this->assertSame('Clear Sight Eye Relief PH', $page->name);
+        $this->assertNull($page->access_token);
+        $this->assertFalse($page->is_active);
+        $this->assertSame('2026-12-01', $page->counts_from->toDateString());
+        $this->assertSame([
+            ['Clear Sight', ['ClearSight Eye Drop', 'Clear Sight Eye Relief PH'], '2026-10-26'],
+            ['Sinuxyl', ['Sinuxyl Nasal Care PH'], null],
+        ], array_map(fn (array $group) => [$group['name'], $group['pages'], $group['added_on']], ProductGroups::all()));
+
+        $this->assertNotContains('Clear Sight Eye Relief PH', ProductGroups::on(CarbonImmutable::parse('2026-11-30'))[0]['pages']);
+        $this->assertContains('Clear Sight Eye Relief PH', ProductGroups::on(CarbonImmutable::parse('2026-12-12'))[0]['pages']);
+    }
 }
