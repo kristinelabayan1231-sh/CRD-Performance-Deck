@@ -91,8 +91,15 @@ class ConversionBreakdown
 
         $result = [];
         foreach ($cras as $cra) {
+            // A supervisor selling as a CRA counts only from their "Sells as CRA from" day.
+            $startsOn = $cra->sells_as_cra_from?->toDateString();
             for ($day = $from->startOfDay(); $day->lessThanOrEqualTo($to); $day = $day->addDay()) {
                 $key = $day->toDateString();
+                if ($startsOn !== null && $key < $startsOn) {
+                    $result[$cra->id][$key] = self::derive(['bc_orders' => 0, 'sc_orders' => 0, 'bc_gross' => 0.0, 'sc_gross' => 0.0, 'untagged_orders' => 0, 'untagged_gross' => 0.0, 'engagements' => 0, 'leads' => 0]);
+
+                    continue;
+                }
                 $result[$cra->id][$key] = self::derive([
                     'bc_orders' => $orders[$cra->id][$key]['bc_orders'] ?? 0,
                     'sc_orders' => $orders[$cra->id][$key]['sc_orders'] ?? 0,

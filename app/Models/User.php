@@ -75,6 +75,14 @@ class User extends Authenticatable
     }
 
     /**
+     * Whether this is a supervisor (any role but CRA) with a "Sells as CRA from" day: their Daily I.S. card is sales only.
+     */
+    public function sellsAsCra(): bool
+    {
+        return $this->sells_as_cra_from !== null && $this->role?->slug !== Role::CRA;
+    }
+
+    /**
      * A supervisor (any role but CRA) who also sells, counted as a CRA in the sales figures on $day: from their
      * "Sells as CRA from" day (User Access) on, while active. They get no leads.
      */

@@ -606,7 +606,25 @@ class LeadGenerator
     }
 
     /**
-     * Whose sales count as CRA sales on $day (Running Sales, CRD Board): the CRAs active that day (crasOn()) and the
+     * Whose sales count as CRA sales on at least one day of $from–$to (Conversion Breakdown): crasBetween() and the
+     * supervisors who sell as a CRA by $to and were still active on $from, in CRA order. Per-day figures still leave a
+     * supervisor out before their "Sells as CRA from" day.
+     *
+     * @return Collection<int, User>
+     */
+    public static function salesCrasBetween(CarbonImmutable $from, CarbonImmutable $to): Collection
+    {
+        $sellers = User::whereNotNull('sells_as_cra_from')
+            ->whereDate('sells_as_cra_from', '<=', $to->toDateString())
+            ->whereDoesntHave('role', fn ($q) => $q->where('slug', Role::CRA))
+            ->get()
+            ->filter(fn (User $user) => $user->wasActiveOn($from) || $user->is_active);
+
+        return self::crasBetween($from, $to)->concat($sellers)->sortBy(fn (User $user) => $user->craSortKey())->values();
+    }
+
+    /**
+     * Whose sales count as CRA sales on $day (Running Sales, CRD Board, Daily I.S.): the CRAs active that day (crasOn()) and the
      * supervisors who sell as a CRA by then (User::sellsAsCraOn()), in CRA order. Leads only ever go to crasOn().
      *
      * @return Collection<int, User>

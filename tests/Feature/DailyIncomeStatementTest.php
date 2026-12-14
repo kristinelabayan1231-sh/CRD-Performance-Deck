@@ -434,4 +434,43 @@ class DailyIncomeStatementTest extends TestCase
     {
         $this->actingAs($this->user('Regina', Role::CRA, 'CRD Rej Vergara'))->get(route('daily-is.index'))->assertForbidden();
     }
+
+    public function test_a_supervisor_selling_as_a_cra_has_a_card_with_her_sales_only_and_no_costs(): void
+    {
+        ProductGroups::save([['name' => 'Sinuxyl', 'pages' => ['Sinuxyl Nasal Spray']]]);
+        $regina = $this->user('Regina', Role::CRA, 'CRD Rej Vergara');
+        $supervisor = $this->user('Sup', Role::CRA_SUPERVISOR);
+        $joanne = $this->user('Joanne', Role::CRA_SUPERVISOR, 'CRD Joanne Maclang');
+        $this->order($regina, 'Sinuxyl Nasal Spray', 1000);
+        $this->order($joanne, 'Sinuxyl Nasal Spray', 2500, ['items' => [['qty' => 1, 'pieces' => 3, 'name' => '3 Bottles Sinuxyl']]]);
+
+        // Before her "Sells as CRA from" day she has no card and her order isn't counted.
+        $joanne->update(['sells_as_cra_from' => '2026-10-02']);
+        $before = $this->actingAs($supervisor)->get(route('daily-is.index', ['date' => self::DAY]))->assertOk()->viewData('data');
+        $this->assertArrayNotHasKey($joanne->id, $before['cras']);
+        $this->assertEqualsWithDelta(1000, $before['department']['total']['gross'], 0.001);
+
+        $joanne->update(['sells_as_cra_from' => self::DAY]);
+        $data = $this->actingAs($supervisor)->get(route('daily-is.index', ['date' => self::DAY]))->assertOk()
+            ->assertSee('sells as CRA · sales only, no costs')->viewData('data');
+
+        // Sales only: every cost is 0, so NET INCOME = Projected Delivered.
+        $card = $data['cras'][$joanne->id]['total'];
+        $this->assertEqualsWithDelta(2500, $card['gross'], 0.001);
+        $this->assertSame(1, $card['orders']);
+        $this->assertEqualsWithDelta(2500, $card['delivered'], 0.001);
+        foreach (['tax', 'product_cost', 'shipping', 'cod', 'fulfillment', 'selling', 'operating', ...array_keys(DailyIncomeStatement::OPERATING)] as $cost) {
+            $this->assertEqualsWithDelta(0, $card[$cost], 0.001, $cost);
+        }
+        $this->assertEqualsWithDelta(2500, $card['net_income'], 0.001);
+        // Regina's own order still carries its selling costs.
+        $this->assertEqualsWithDelta(75, $data['cras'][$regina->id]['total']['shipping'], 0.001);
+
+        // Regina's operating costs are her MNI share as before: Joanne takes none of the month's costs.
+        $mni = app(MonthlyMni::class)->for(LeadGenerator::cras(), CarbonImmutable::parse('2026-10-01'), '1m')['cras'][$regina->id];
+        $this->assertGreaterThan(0, $mni['salaries']);
+        $this->assertEqualsWithDelta($mni['salaries'] / 24, $data['cras'][$regina->id]['total']['salaries'], 0.001);
+        $this->assertEqualsWithDelta(3500, $data['department']['total']['gross'], 0.001);
+        $this->assertEqualsWithDelta($data['cras'][$regina->id]['total']['operating'], $data['department']['total']['operating'], 0.001);
+    }
 }

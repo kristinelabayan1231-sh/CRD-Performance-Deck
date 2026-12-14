@@ -59,7 +59,8 @@ class ConversionBreakdownController extends Controller
         $sort = $filters['sort'] ?? 'total_rate';
         [$period, $compare] = $this->periods($view, $filters, $today);
 
-        $allCras = LeadGenerator::crasBetween($period['from'], $period['to']);
+        // Supervisors who sell as a CRA (User Access) show too, from their "Sells as CRA from" day.
+        $allCras = LeadGenerator::salesCrasBetween($period['from'], $period['to']);
         $selected = collect($filters['cras'] ?? [])->map(fn ($id) => (int) $id);
         $shown = match (true) {
             ! $canViewAll => $allCras->where('id', $user->id)->values(),
@@ -191,10 +192,12 @@ class ConversionBreakdownController extends Controller
         ]);
         $from = CarbonImmutable::parse($data['from']);
         $to = CarbonImmutable::parse($data['to']);
+        // A supervisor selling as a CRA counts only from their "Sells as CRA from" day, as in the table.
+        $counted = $cra->sells_as_cra_from === null ? $from : $from->max($cra->sells_as_cra_from);
 
         // As the dashboard counts them, with the CVR Tracker's corrections (type, and orders counted for another CRA).
-        $orders = $cra->pancake_name
-            ? ConversionBreakdown::taggedOrders(ConversionBreakdown::accounts(collect([$cra])), $from, $to)
+        $orders = $cra->pancake_name && $counted->lte($to)
+            ? ConversionBreakdown::taggedOrders(ConversionBreakdown::accounts(collect([$cra])), $counted, $to)
                 // First to most recent, by when the order was created in Pancake.
                 ->orderBy('pancake_orders.ordered_at')->orderBy('pancake_orders.id')
                 ->get()
