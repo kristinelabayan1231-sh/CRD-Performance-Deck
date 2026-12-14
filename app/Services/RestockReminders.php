@@ -63,10 +63,48 @@ class RestockReminders
      * With $craIds, only those CRAs' lists: after the backlog fill topped them up (BacklogFill), so the customers it added
      * are on the text list too.
      *
+     * Every CRA's list is built one CRA at a time, so only one list's leads are in memory at once: all of them together
+     * (13,000+ with the carried-over leftovers) ran past PHP's memory limit and no list texts were saved from Dec 9.
+     *
      * @param  list<int>|null  $craIds
      * @return array{due: int, skipped: int}
      */
     public function build(CarbonImmutable $remindOn, ?array $craIds = null): array
+    {
+        if ($craIds !== null) {
+            $built = $this->buildLists($remindOn, $craIds);
+            $this->skipOffTheLists($remindOn, $built['saved'], $craIds);
+
+            return ['due' => $built['due'], 'skipped' => $built['skipped']];
+        }
+
+        $due = 0;
+        $skipped = 0;
+        $saved = [];
+        foreach (LeadGenerator::cras()->pluck('id') as $craId) {
+            $built = $this->buildLists($remindOn, [(int) $craId], builtNow: array_flip($saved));
+            $due += $built['due'];
+            $skipped += $built['skipped'];
+            $saved = [...$saved, ...$built['saved']];
+            unset($built);
+        }
+
+        $this->skipOffTheLists($remindOn, $saved, null);
+        $this->refreshCarriedOver($remindOn, $saved);
+
+        return ['due' => $due, 'skipped' => $skipped];
+    }
+
+    /**
+     * build() for these CRAs' lists. A customer whose text for the day belongs to another CRA keeps it: with $builtNow
+     * (the main numbers whole-day builds already saved this run) only when it was saved this run, so a text from an
+     * earlier run still moves to the CRA whose list the customer is on now.
+     *
+     * @param  list<int>  $craIds
+     * @param  array<string, int>|null  $builtNow  main number => anything; null when only $craIds' lists are built
+     * @return array{due: int, skipped: int, saved: list<string>}
+     */
+    private function buildLists(CarbonImmutable $remindOn, array $craIds, ?array $builtNow = null): array
     {
         $leads = $this->listedLeads(WorkingDate::leadDayFor($remindOn), $craIds)
             ->filter(fn (Lead $lead) => self::isMobile(LeadGenerator::normalizePhone((string) $lead->phone_number)));
@@ -141,7 +179,7 @@ class RestockReminders
 
             $unticked = ! $reason && collect($carried[$primary] ?? [])->contains(fn (RestockReminder $earlier) => $earlier->isHeld());
             // A customer also on the list of a CRA not built now keeps that CRA's text.
-            if ($craIds !== null && $reminder && ! in_array($reminder->user_id, $craIds, true)) {
+            if ($reminder && ! in_array($reminder->user_id, $craIds, true) && ($builtNow === null || isset($builtNow[$primary]))) {
                 continue;
             }
 
@@ -171,17 +209,22 @@ class RestockReminders
             }
         }
 
-        // Pending reminders no longer on a list (e.g. the lead moved to another day or was taken off) are skipped.
+        return ['due' => count($customers) - $skipped, 'skipped' => $skipped, 'saved' => $saved];
+    }
+
+    /**
+     * Pending reminders no longer on a list (e.g. the lead moved to another day or was taken off) are skipped; with
+     * $craIds, only those CRAs'.
+     *
+     * @param  list<string>  $saved  main numbers on the lists just built
+     * @param  list<int>|null  $craIds
+     */
+    private function skipOffTheLists(CarbonImmutable $remindOn, array $saved, ?array $craIds): void
+    {
         RestockReminder::whereDate('remind_on', $remindOn->toDateString())->where('status', RestockReminder::PENDING)
             ->where('kind', RestockReminder::REMINDER)->whereNotIn('phone_key', $saved ?: [''])
             ->when($craIds !== null, fn (Builder $query) => $query->whereIn('user_id', $craIds))
             ->update(['status' => RestockReminder::SKIPPED, 'error' => self::NOT_ON_A_LIST]);
-
-        if ($craIds === null) {
-            $this->refreshCarriedOver($remindOn, $saved);
-        }
-
-        return ['due' => count($customers) - $skipped, 'skipped' => $skipped];
     }
 
     /**
