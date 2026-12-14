@@ -40,7 +40,8 @@ use Illuminate\Support\Str;
  * day's number of products. NET INCOME = Gross Profit − Total Selling Costs − Total Operating Costs.
  *
  * A CRA's card adds up their product cards (so its Tax Allocation and operating costs are their MNI ÷ 24); the department
- * adds up every CRA.
+ * adds up every CRA. A supervisor who sells as a CRA (User Access) gets a card with their sales but no Tax Allocation or
+ * operating costs: the MNI shares those among the CRAs only, so the CRAs' shares don't change.
  */
 class DailyIncomeStatement
 {
@@ -307,7 +308,7 @@ class DailyIncomeStatement
         }
 
         $groupOf = collect($off)->flatMap(fn (array $group) => array_fill_keys($group['pages'], $group['slug']));
-        $sold = $this->pageOrders->forDay(LeadGenerator::crasOn($day), $groupOf->keys()->all(), $day)['orders']
+        $sold = $this->pageOrders->forDay(LeadGenerator::salesCrasOn($day), $groupOf->keys()->all(), $day)['orders']
             ->filter(fn (array $order) => $order['sales'] > 0)
             ->map(fn (array $order) => $groupOf[$order['page']])->unique()->all();
 

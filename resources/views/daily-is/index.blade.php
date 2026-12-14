@@ -3,7 +3,7 @@
     $dayLabel = $day->format('M j');
     // Each row: the department's or CRA's own card stays put; their product cards scroll sideways.
     $rows = collect($showDepartment ? [['label' => 'Customer Retention Department', 'hint' => 'every CRA added up', 'title' => 'Customer Retention Department', 'variant' => 'department', 'statement' => $data['department'], 'by' => 'All CRAs']] : [])
-        ->concat($cras->map(fn ($cra) => ['label' => $cra->displayName(), 'hint' => null, 'title' => $cra->displayName(), 'variant' => 'cra', 'statement' => $data['cras'][$cra->id], 'by' => $cra->displayName()]));
+        ->concat($cras->map(fn ($cra) => ['label' => $cra->displayName(), 'hint' => $cra->sells_as_cra_from !== null ? 'sells as CRA · no operating costs' : null, 'title' => $cra->displayName(), 'variant' => 'cra', 'statement' => $data['cras'][$cra->id], 'by' => $cra->displayName()]));
 @endphp
 
 <x-layouts.app title="Daily I.S.">

@@ -32,8 +32,9 @@ class DailyIncomeStatementController extends Controller
         $day = CarbonImmutable::parse($filters['date'] ?? $today->toDateString());
 
         $canViewAll = $user->can('daily_is.view_all');
-        // The CRAs active on that day: a CRA disabled later still shows on earlier days.
-        $allCras = LeadGenerator::crasOn($day);
+        // The CRAs active on that day (a CRA disabled later still shows on earlier days), and supervisors who sell as a
+        // CRA by then: they have sales but no operating costs or Tax Allocation (those are shared among the CRAs).
+        $allCras = LeadGenerator::salesCrasOn($day);
         $picked = $canViewAll ? $allCras->firstWhere('id', (int) ($filters['cra'] ?? 0)) : null;
         $cras = match (true) {
             ! $canViewAll => $allCras->where('id', $user->id)->values(),

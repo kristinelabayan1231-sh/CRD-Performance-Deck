@@ -812,4 +812,36 @@ class ConversionBreakdownTest extends TestCase
 
         $this->actingAs($user)->get(route('conversion.index'))->assertForbidden();
     }
+
+    public function test_a_supervisor_selling_as_a_cra_shows_from_her_day_on(): void
+    {
+        $lhea = $this->cra('Lhea', 'CRD Lhei');
+        $joanne = User::create([
+            'email' => 'joanne@example.com', 'display_name' => 'Joanne', 'pancake_name' => 'CRD Joanne Maclang', 'sells_as_cra_from' => '2026-10-02',
+            'role_id' => Role::firstWhere('slug', Role::CRA_SUPERVISOR)->id, 'is_active' => true,
+        ]);
+        $this->travelTo(CarbonImmutable::parse('2026-10-03 18:00', 'Asia/Manila'));
+        $make = fn (string $id, string $seller, string $day, float $total) => PancakeOrder::create([
+            'pancake_order_id' => $id, 'ordered_on' => $day, 'ordered_at' => $day.' 02:00:00', 'seller_name' => $seller, 'customer_name' => "Buyer {$id}",
+            'page_name' => 'Trusted Eye Care', 'status' => 2, 'total_price' => $total, 'conversion_type' => PancakeOrder::SEGMENTATION,
+        ]);
+        $make('J1', 'CRD JOANNE MACLANG', '2026-10-01', 7000); // before her day: not counted
+        $make('J2', 'CRD JOANNE MACLANG', '2026-10-02', 3000);
+        $make('L1', 'CRD LHEI', '2026-10-02', 1000);
+
+        $week = $this->actingAs($this->owner)->get(route('conversion.index', ['view' => 'week']))->assertOk()->assertSee('Joanne');
+        $week->assertViewHas('rows', fn ($rows) => $rows->firstWhere('cra.id', $joanne->id)['now']['gross'] == 3000
+            && $rows->firstWhere('cra.id', $joanne->id)['now']['sc_orders'] === 1
+            && $rows->firstWhere('cra.id', $lhea->id)['now']['gross'] == 1000);
+        $week->assertViewHas('total', fn (array $total) => $total['gross'] == 4000);
+
+        // Her orders pop-up adds up to the same ₱3,000.
+        $this->actingAs($this->owner)->get(route('conversion.cra-orders', ['cra' => $joanne, 'from' => '2026-10-01', 'to' => '2026-10-07']))->assertOk()
+            ->assertSee('J2')->assertDontSee('J1');
+
+        // Not on a day before she sells, and never given leads.
+        $this->actingAs($this->owner)->get(route('conversion.index', ['date' => '2026-10-01']))->assertOk()
+            ->assertViewHas('rows', fn ($rows) => ! $rows->contains('cra.id', $joanne->id));
+        $this->assertFalse(LeadGenerator::cras()->contains('id', $joanne->id));
+    }
 }
