@@ -154,6 +154,22 @@ class SmsRemindersTest extends TestCase
         $this->assertSame(RestockReminder::PENDING, $reminders['9170000001']->status);
     }
 
+    public function test_the_morning_rebuild_moves_a_text_to_the_cra_whose_list_the_customer_is_on_now(): void
+    {
+        WorkingDate::startTomorrow(CarbonImmutable::parse('2026-10-21'));
+        $lead = $this->lead('09170000001', $this->anna);
+        $leftTheList = $this->lead('09170000002', $this->mika);
+
+        $this->artisan('reminders:build')->assertSuccessful();
+        $lead->update(['assigned_to' => $this->mika->id]);
+        $leftTheList->update(['listed_on' => '2026-10-25']);
+        $this->artisan('reminders:build')->assertSuccessful();
+
+        $reminders = RestockReminder::whereDate('remind_on', '2026-11-20')->get()->keyBy('phone_key');
+        $this->assertSame([$this->mika->id, RestockReminder::PENDING], [$reminders['9170000001']->user_id, $reminders['9170000001']->status]);
+        $this->assertSame([RestockReminder::SKIPPED, RestockReminders::NOT_ON_A_LIST], [$reminders['9170000002']->status, $reminders['9170000002']->error]);
+    }
+
     /**
      * A lead on $cra's tracker list for $listedOn (none: unassigned).
      */
