@@ -75,7 +75,7 @@ class User extends Authenticatable
     }
 
     /**
-     * Whether this is a supervisor (any role but CRA) with a "Sells as CRA from" day: their Daily I.S. card is sales only.
+     * Whether this is a supervisor (any role but CRA) with a "Sells as CRA from" day: their Daily I.S. card has sales and Product Cost only.
      */
     public function sellsAsCra(): bool
     {
