@@ -435,7 +435,7 @@ class DailyIncomeStatementTest extends TestCase
         $this->actingAs($this->user('Regina', Role::CRA, 'CRD Rej Vergara'))->get(route('daily-is.index'))->assertForbidden();
     }
 
-    public function test_a_supervisor_selling_as_a_cra_has_a_card_with_her_sales_only_and_no_costs(): void
+    public function test_a_supervisor_selling_as_a_cra_has_a_card_with_her_sales_and_product_cost_only(): void
     {
         ProductGroups::save([['name' => 'Sinuxyl', 'pages' => ['Sinuxyl Nasal Spray']]]);
         $regina = $this->user('Regina', Role::CRA, 'CRD Rej Vergara');
@@ -452,17 +452,19 @@ class DailyIncomeStatementTest extends TestCase
 
         $joanne->update(['sells_as_cra_from' => self::DAY]);
         $data = $this->actingAs($supervisor)->get(route('daily-is.index', ['date' => self::DAY]))->assertOk()
-            ->assertSee('sells as CRA · sales only, no costs')->viewData('data');
+            ->assertSee('sells as CRA · sales and product cost only')->viewData('data');
 
-        // Sales only: every cost is 0, so NET INCOME = Projected Delivered.
+        // Sales and Product Cost only (3 pieces × Settings' ₱35 before Nov 3): every other cost is 0.
         $card = $data['cras'][$joanne->id]['total'];
         $this->assertEqualsWithDelta(2500, $card['gross'], 0.001);
         $this->assertSame(1, $card['orders']);
         $this->assertEqualsWithDelta(2500, $card['delivered'], 0.001);
-        foreach (['tax', 'product_cost', 'shipping', 'cod', 'fulfillment', 'selling', 'operating', ...array_keys(DailyIncomeStatement::OPERATING)] as $cost) {
+        $this->assertEqualsWithDelta(105, $card['product_cost'], 0.001);
+        foreach (['tax', 'shipping', 'cod', 'fulfillment', 'selling', 'operating', ...array_keys(DailyIncomeStatement::OPERATING)] as $cost) {
             $this->assertEqualsWithDelta(0, $card[$cost], 0.001, $cost);
         }
-        $this->assertEqualsWithDelta(2500, $card['net_income'], 0.001);
+        $this->assertEqualsWithDelta(2500 - 105, $card['gross_profit'], 0.001);
+        $this->assertEqualsWithDelta(2500 - 105, $card['net_income'], 0.001);
         // Regina's own order still carries its selling costs.
         $this->assertEqualsWithDelta(75, $data['cras'][$regina->id]['total']['shipping'], 0.001);
 

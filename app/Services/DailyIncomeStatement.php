@@ -40,8 +40,8 @@ use Illuminate\Support\Str;
  * day's number of products. NET INCOME = Gross Profit − Total Selling Costs − Total Operating Costs.
  *
  * A CRA's card adds up their product cards (so its Tax Allocation and operating costs are their MNI ÷ 24); the department
- * adds up every CRA. A supervisor who sells as a CRA (User Access) gets a card with their sales only: every cost is 0
- * (Product Cost, selling costs, Tax Allocation, operating costs), so NET INCOME = Projected Delivered. The MNI shares its
+ * adds up every CRA. A supervisor who sells as a CRA (User Access) gets a card with their sales and Product Cost only:
+ * every other cost is 0 (selling costs, Tax Allocation, operating costs), so NET INCOME = Projected Delivered − Product Cost. The MNI shares its
  * costs among the CRAs only, so the CRAs' shares don't change.
  */
 class DailyIncomeStatement
@@ -188,7 +188,7 @@ class DailyIncomeStatement
 
         $returnsPct = self::returnsPct($day);
         $shares = $this->shares($cras, $day, max(count($groups), 1));
-        // A supervisor selling as a CRA counts for sales only: every cost on their card is 0.
+        // A supervisor selling as a CRA: sales and Product Cost only, every other cost on their card is 0.
         $salesOnly = $cras->filter(fn (User $cra) => $cra->sellsAsCra())->pluck('id')->flip();
         $statements = collect($figures)->map(function (array $products, int $craId) use ($returnsPct, $shares, $salesOnly) {
             $products = array_map(fn (array $counted) => self::statement($counted, $shares[$craId], $returnsPct, $salesOnly->has($craId)), $products);
@@ -399,7 +399,6 @@ class DailyIncomeStatement
     private static function statement(array $counted, array $shares, ?float $returnsPct, bool $salesOnly = false): array
     {
         if ($salesOnly) {
-            $counted['product_cost'] = 0;
             $shares = array_map(fn () => 0.0, $shares);
         }
         $returns = $counted['gross'] * ($returnsPct ?? 0) / 100;
