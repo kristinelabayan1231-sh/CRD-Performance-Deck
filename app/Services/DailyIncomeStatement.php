@@ -40,8 +40,9 @@ use Illuminate\Support\Str;
  * day's number of products. NET INCOME = Gross Profit − Total Selling Costs − Total Operating Costs.
  *
  * A CRA's card adds up their product cards (so its Tax Allocation and operating costs are their MNI ÷ 24); the department
- * adds up every CRA. A supervisor who sells as a CRA (User Access) gets a card with their sales but no Tax Allocation or
- * operating costs: the MNI shares those among the CRAs only, so the CRAs' shares don't change.
+ * adds up every CRA. A supervisor who sells as a CRA (User Access) gets a card with their sales only: every cost is 0
+ * (Product Cost, selling costs, Tax Allocation, operating costs), so NET INCOME = Projected Delivered. The MNI shares its
+ * costs among the CRAs only, so the CRAs' shares don't change.
  */
 class DailyIncomeStatement
 {
@@ -187,8 +188,10 @@ class DailyIncomeStatement
 
         $returnsPct = self::returnsPct($day);
         $shares = $this->shares($cras, $day, max(count($groups), 1));
-        $statements = collect($figures)->map(function (array $products, int $craId) use ($returnsPct, $shares) {
-            $products = array_map(fn (array $counted) => self::statement($counted, $shares[$craId], $returnsPct), $products);
+        // A supervisor selling as a CRA counts for sales only: every cost on their card is 0.
+        $salesOnly = $cras->filter(fn (User $cra) => $cra->sellsAsCra())->pluck('id')->flip();
+        $statements = collect($figures)->map(function (array $products, int $craId) use ($returnsPct, $shares, $salesOnly) {
+            $products = array_map(fn (array $counted) => self::statement($counted, $shares[$craId], $returnsPct, $salesOnly->has($craId)), $products);
 
             return ['total' => self::sum($products), 'products' => $products];
         });
@@ -393,8 +396,12 @@ class DailyIncomeStatement
      * @param  array<string, float>  $shares
      * @return array<string, int|float|null>
      */
-    private static function statement(array $counted, array $shares, ?float $returnsPct): array
+    private static function statement(array $counted, array $shares, ?float $returnsPct, bool $salesOnly = false): array
     {
+        if ($salesOnly) {
+            $counted['product_cost'] = 0;
+            $shares = array_map(fn () => 0.0, $shares);
+        }
         $returns = $counted['gross'] * ($returnsPct ?? 0) / 100;
         $delivered = $counted['gross'] - $counted['cancelled'] - $returns;
         $grossProfit = $delivered - $shares['tax'] - $counted['product_cost'];
@@ -402,10 +409,10 @@ class DailyIncomeStatement
         $selling = [
             'advertising' => 0.0,
             'ads_vat' => 0.0,
-            'shipping' => $counted['orders_not_canceled'] * self::SHIPPING_PER_ORDER,
-            'cod' => $delivered * self::COD_RATE,
+            'shipping' => $salesOnly ? 0.0 : $counted['orders_not_canceled'] * self::SHIPPING_PER_ORDER,
+            'cod' => $salesOnly ? 0.0 : $delivered * self::COD_RATE,
             'vat_on_cod' => 0.0,
-            'fulfillment' => $counted['orders_not_canceled'] * self::FULFILLMENT_PER_ORDER,
+            'fulfillment' => $salesOnly ? 0.0 : $counted['orders_not_canceled'] * self::FULFILLMENT_PER_ORDER,
         ];
         $operating = collect(self::OPERATING)->map(fn (string $label, string $key) => $shares[$key])->all();
 
