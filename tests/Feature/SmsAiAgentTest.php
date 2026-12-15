@@ -578,7 +578,9 @@ class SmsAiAgentTest extends TestCase
 
         $reason = SmsDeclineReason::sole();
         $this->assertSame(['price', 'medyo mahal po kasi ngayon, wala pa budget', $this->canPro->id], [$reason->category, $reason->reason, $reason->product_id]);
-        $this->assertStringContainsString('Ite-text ko po kayo ulit sa Nov 27', $this->textsSent()[1]);
+        // Thanked without the follow-up day, which is still set.
+        $this->assertSame('Naiintindihan po namin, salamat sa pag-share! - Gina', $this->textsSent()[1]);
+        $this->assertSame('2026-11-27', SmsReply::latest('id')->first()->follow_up_on->toDateString());
         $this->assertSame(SmsAiFlow::DONE, $this->flow()->stage);
     }
 
