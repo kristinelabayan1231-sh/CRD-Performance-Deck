@@ -6,6 +6,7 @@ never needs to re-read the whole PDF. Newest first.
 ## Pending (in the app, not yet in the guide)
 
 <!-- Add one line per user-facing change: `- YYYY-MM-DD · <Module> · <what changed> · shots: <screenshot names>` -->
+- 2026-12-15 · SMS AI · A plain no with no reason is asked why (no made-up reason); two texts sent together get one answer; "I'll text you" gets "Text ka lang kapag gusto mo na umo order…" with the follow-up set but not mentioned (new flow text "They'll text us" under Later) · shots: sms-ai-flow
 - 2026-12-15 · SMS Reminders · Each phone's daily limit is split half follow-ups, half first texts while both are waiting (the AI takes turns); follow-ups are added at the 10:05 PM check instead of 9 PM · shots: none
 - 2026-12-14 · Running Sales · Refresh now turns off and says "Refreshing…" while it fetches Pancake's new orders; past 6 refreshes a minute the page says "Just refreshed. Try again in N seconds" instead of a 429 error page · shots: none
 - 2026-12-14 · CRD Board · Net Income now includes a supervisor who sells as a CRA (Joanne), as Gross Sales already did, so it matches the Daily I.S. page's department total · shots: none

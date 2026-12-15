@@ -33,6 +33,7 @@ class SmsAiFlowSettings
         'ask_why' => 'Ask why',
         'thanks_reason' => 'Thanks for the reason',
         'later' => 'Later',
+        'will_text' => 'They’ll text us',
         'already_ordered' => 'Says they ordered',
         'stop_ask' => 'Ask why they stopped',
         'wrong_number' => 'Sorry text (wrong number)',

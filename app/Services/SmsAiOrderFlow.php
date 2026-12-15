@@ -255,6 +255,12 @@ class SmsAiOrderFlow
 
         $date = $this->followUpOn($decision, $ctx, $category);
 
+        // They'll text us themselves: told to text when ready and save the number; the follow-up is set but not mentioned.
+        if ($decision['will_text_us'] ?? false) {
+            return $this->result([...$state, 'stage' => SmsAiFlow::DONE], [$this->text('will_text', $ctx)],
+                SmsReply::LATER, true, followUpOn: $date, reason: $reason, event: 'Will text us: next follow-up '.$this->day($date).' (not told)');
+        }
+
         return $this->result([...$state, 'stage' => SmsAiFlow::DONE], [$this->text('later', $ctx, ['{date}' => $this->day($date)])],
             SmsReply::LATER, true, followUpOn: $date, reason: $reason, event: 'Next follow-up '.$this->day($date));
     }

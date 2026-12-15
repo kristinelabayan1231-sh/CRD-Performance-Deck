@@ -582,6 +582,48 @@ class SmsAiAgentTest extends TestCase
         $this->assertSame(SmsAiFlow::DONE, $this->flow()->stage);
     }
 
+    public function test_a_plain_no_with_no_reason_is_asked_why(): void
+    {
+        $this->text('09170000001');
+        $this->brain->says('not_interested', []);
+
+        $this->reply('09170000001', 'Hindi na Ako mag order');
+
+        $this->assertStringContainsString('Pwede po malaman kung bakit', $this->textsSent()[0]);
+        $this->assertSame(SmsAiFlow::REASON_ASKED, $this->flow()->stage);
+    }
+
+    public function test_two_texts_sent_together_get_one_answer(): void
+    {
+        $text = $this->text('09170000001');
+        $this->brain->says('not_interested', []);
+        $together = fn (string $body) => SmsReply::create(['user_id' => $this->anna->id, 'restock_reminder_id' => $text->id, 'phone_key' => '9170000001',
+            'phone_number' => '09170000001', 'body' => $body, 'kind' => SmsReply::OTHER, 'received_at' => now()]);
+        $sorry = $together('Sorry po');
+        $no = $together('Hindi na Ako mag order');
+
+        // Both uploads answer at once, the first one first.
+        app(SmsAiAgent::class)->answer($sorry);
+        app(SmsAiAgent::class)->answer($no);
+
+        $this->assertCount(1, $this->textsSent());
+        $this->assertSame(1, SmsAiCall::count());
+        $this->assertSame('Read together with their next text', $sorry->fresh()->ai_summary);
+        $this->assertNotNull($no->fresh()->ai_read_at);
+    }
+
+    public function test_a_customer_who_will_text_us_is_followed_up_without_being_told_when(): void
+    {
+        $this->text('09170000001');
+        $this->brain->says('later', ['will_text_us' => true]);
+
+        $this->reply('09170000001', 'Mgttxt nlng Po Ako Inyo or sa messager nyo');
+
+        $this->assertSame(['Okay Maria. Text ka lang kapag gusto mo na umo order. Paki save ng number na ito - Gina'], $this->textsSent());
+        $reply = SmsReply::sole();
+        $this->assertSame([SmsReply::LATER, '2026-11-27'], [$reply->kind, $reply->follow_up_on->toDateString()]);
+    }
+
     public function test_a_product_question_or_feedback_goes_to_the_cra_with_no_text_from_the_ai(): void
     {
         $this->text('09170000001');
@@ -1238,7 +1280,7 @@ class FakeSmsBrain implements SmsAiBrain
     {
         foreach (array_chunk($pairs, 2) as [$category, $fields]) {
             $this->queue[] = ['category' => $category, 'summary' => $fields['summary'] ?? '', 'promo_number' => null, 'same_as_last' => false, 'items' => [],
-                'new_address' => null, 'follow_up_on' => null, 'reason_category' => null, ...$fields];
+                'new_address' => null, 'follow_up_on' => null, 'reason_category' => null, 'will_text_us' => false, ...$fields];
         }
     }
 
