@@ -19,7 +19,9 @@ use App\Support\SmsAiSettings;
 use App\Support\SmsSettings;
 use Carbon\CarbonImmutable;
 use Closure;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Throwable;
 
 /**
@@ -35,6 +37,9 @@ use Throwable;
 class SmsAiAgent
 {
     /** Why a customer who went quiet mid-order is handed to the CRA (handOverQuietOrders). */
+    /** Texts of one customer this close together are answered once, with the last. */
+    private const TOGETHER_MINUTES = 2;
+
     public const WENT_QUIET = 'Said yes to the AI, then went quiet';
 
     /** Category => [label, AUTO switch (null: always)]. */
@@ -160,9 +165,30 @@ class SmsAiAgent
      */
     public function answer(SmsReply $reply): bool
     {
+        // One customer's replies one at a time: two texts sent together ("Sorry po", "Hindi na ako mag order") arrive in
+        // two uploads at once. Not answered within the wait: left unread for the every-minute run.
+        try {
+            return Cache::lock('sms_ai.answer.'.$reply->phone_key, 60)->block(20, fn () => $this->answerOne($reply));
+        } catch (LockTimeoutException) {
+            return true;
+        }
+    }
+
+    private function answerOne(SmsReply $reply): bool
+    {
         // Each reply is read once, however often it's handed in: claimed in one query, so the upload's own run and the
         // every-minute run (answerWaitingReplies) can't both answer it and send the same text twice.
         if (SmsReply::whereKey($reply->id)->whereNull('ai_read_at')->update(['ai_read_at' => now()]) === 0) {
+            return true;
+        }
+
+        // Another text of theirs came right after this one: it's answered (Claude reads both in the chat), so this one
+        // gets no answer of its own and the customer one text, not two.
+        $next = SmsReply::where('phone_key', $reply->phone_key)->whereKeyNot($reply->id)->where('id', '>', $reply->id)
+            ->where('received_at', '<=', $reply->received_at->copy()->addMinutes(self::TOGETHER_MINUTES))->exists();
+        if ($next) {
+            $reply->update(['ai_summary' => 'Read together with their next text', 'handled_at' => now()]);
+
             return true;
         }
 
@@ -455,7 +481,7 @@ class SmsAiAgent
      * A reply read without Claude: 1, 2 or 3 to the STOP question. Null: Claude reads it.
      *
      * @param  array<string, mixed>  $state
-     * @return array{category: string, summary: string, promo_number: ?int, same_as_last: bool, items: list<array{product: string, quantity: int}>, new_address: ?string, follow_up_on: ?string, reason_category: ?string}|null
+     * @return array{category: string, summary: string, promo_number: ?int, same_as_last: bool, items: list<array{product: string, quantity: int}>, new_address: ?string, follow_up_on: ?string, reason_category: ?string, will_text_us: bool}|null
      */
     public static function quickDecision(array $state, string $body): ?array
     {
@@ -466,11 +492,12 @@ class SmsAiAgent
         };
 
         return $category === null ? null : ['category' => $category, 'summary' => 'Replied "'.trim($body).'"', 'promo_number' => null, 'same_as_last' => false,
-            'items' => [], 'new_address' => null, 'follow_up_on' => null, 'reason_category' => $category === 'not_interested' ? 'not_needed' : null];
+            'items' => [], 'new_address' => null, 'follow_up_on' => null, 'reason_category' => $category === 'not_interested' ? 'not_needed' : null,
+            'will_text_us' => false];
     }
 
     /**
-     * @return array{category: string, summary: string, promo_number: ?int, same_as_last: bool, items: list<array{product: string, quantity: int}>, new_address: ?string, follow_up_on: ?string, reason_category: ?string}
+     * @return array{category: string, summary: string, promo_number: ?int, same_as_last: bool, items: list<array{product: string, quantity: int}>, new_address: ?string, follow_up_on: ?string, reason_category: ?string, will_text_us: bool}
      */
     private function decide(?User $cra, string $context, ?int $replyId, bool $simulated = false): array
     {
@@ -496,6 +523,7 @@ class SmsAiAgent
             'new_address' => trim((string) ($decision['new_address'] ?? '')) ?: null,
             'follow_up_on' => rescue(fn () => ($decision['follow_up_on'] ?? null) ? CarbonImmutable::parse($decision['follow_up_on'])->toDateString() : null, null, false),
             'reason_category' => is_string($reason) && isset(SmsDeclineReason::CATEGORIES[$reason]) ? $reason : null,
+            'will_text_us' => (bool) ($decision['will_text_us'] ?? false),
         ];
     }
 
@@ -636,7 +664,8 @@ class SmsAiAgent
         - change: after the order confirmation, they change something: a new address (new_address, as they wrote it), a
           different promo (promo_number), quantity or product (items).
         - reason: after we asked why they won't order, their answer (set reason_category).
-        - not_interested: they won't order now or don't want it any more (set reason_category if they say why).
+        - not_interested: they won't order now or don't want it any more. Set reason_category only when they write why;
+          a plain no ("hindi na ako mag order", "sorry po", "no thanks", "not interested") gives none: null.
         - later: they will order later or name a later date (follow_up_on, YYYY-MM-DD).
         - has_stock: they still have some left (follow_up_on if they say when).
         - already_ordered: they say they already ordered or received it.
@@ -648,7 +677,9 @@ class SmsAiAgent
 
         promo_number only for a number of the promos sent. items only when they name a quantity; product is the product's
         name as listed (empty for their own product). reason_category: has_stock, later, price, no_results, side_effect, not_needed,
-        switched, already_ordered, other (or null). summary: one short English line for the CRA.
+        switched, already_ordered, other, or null when they give no reason (never guess one). will_text_us: true when they
+        say they'll text, chat or message us themselves when they want to order ("mag-text na lang ako", "chat ko na lang
+        kayo sa messenger"), else false. summary: one short English line for the CRA.
         TXT;
     }
 
@@ -673,8 +704,9 @@ class SmsAiAgent
                 'new_address' => self::nullable(['type' => 'string']),
                 'follow_up_on' => self::nullable(['type' => 'string']),
                 'reason_category' => self::nullable(['type' => 'string', 'enum' => array_keys(SmsDeclineReason::CATEGORIES)]),
+                'will_text_us' => ['type' => 'boolean'],
             ],
-            'required' => ['category', 'summary', 'promo_number', 'same_as_last', 'items', 'new_address', 'follow_up_on', 'reason_category'],
+            'required' => ['category', 'summary', 'promo_number', 'same_as_last', 'items', 'new_address', 'follow_up_on', 'reason_category', 'will_text_us'],
             'additionalProperties' => false,
         ];
     }

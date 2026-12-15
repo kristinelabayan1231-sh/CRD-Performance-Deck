@@ -106,8 +106,11 @@ return [
         // replies get no text).
         'hand_over_other' => 'Sige po {first_name}, may tatawag po sa inyo na personal order assistant para masagot ito. Salamat po!',
         'ask_why' => 'Sige po {first_name}, salamat sa sagot. Pwede po malaman kung bakit hindi muna kayo o-order? Para po mas mapabuti namin ang serbisyo. - {cra_name}',
-        'thanks_reason' => 'Naiintindihan po namin, salamat sa pag-share! Ite-text ko po kayo ulit sa {date}. - {cra_name}',
+        // Their follow-up is still set (Follow up again), just not mentioned.
+        'thanks_reason' => 'Naiintindihan po namin, salamat sa pag-share! - {cra_name}',
         'later' => 'Sige po {first_name}, salamat! Ite-text ko po kayo ulit sa {date}. - {cra_name}',
+        // They'll text us themselves: their follow-up is still set, but the text doesn't say when.
+        'will_text' => 'Okay {first_name}. Text ka lang kapag gusto mo na umo order. Paki save ng number na ito - {cra_name}',
         'already_ordered' => 'Salamat po {first_name}! - {cra_name}',
         'opt_out' => 'Sige po, hindi na po namin kayo ite-text. Salamat po!',
         // STOP: they're opted out at once and asked why once; their answer gets no reply ("may stock pa" goes back on the
