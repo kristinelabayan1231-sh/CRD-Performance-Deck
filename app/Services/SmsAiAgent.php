@@ -91,7 +91,7 @@ class SmsAiAgent
     }
 
     /**
-     * The 9 PM check: customers who said yes to the AI but haven't answered its order step (promos, same as last order?,
+     * The 10:05 PM check: customers who said yes to the AI but haven't answered its order step (promos, same as last order?,
      * the confirmation) since before today, nor its follow-ups (followUpQuietOrders; or quiet over two days when those
      * couldn't go out), go where the AI conversation flow says: Ready to order for the CRA's call (a hand-over, the
      * default), the CRA's Needs an answer, or a follow-up in N days. A yes gets no automatic follow-ups, so they'd

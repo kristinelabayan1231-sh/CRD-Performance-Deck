@@ -449,7 +449,7 @@ class RestockReminders
     }
 
     /**
-     * The 9 PM check (reminders:follow-up): every customer texted on $day (their latest text that day) who hasn't
+     * The 10:05 PM check (reminders:follow-up): every customer texted on $day (their latest text that day) who hasn't
      * reordered since gets the next follow-up its gap later (RestockReminder::followUpGap: day 3, 7 and 14 after the
      * first text), for the same products, with their CRA now, unless one is already waiting. After the last automatic
      * follow-up (MAX_FOLLOW_UPS, one for a lapsed customer) they go on No response instead. A follow-up
@@ -628,9 +628,13 @@ class RestockReminders
      * back to ticked to make room. $sendsFrom (the AI agent's oldest day) puts queued texts from before it back to ticked
      * too, since its phone never sends them and they would only hold the queue.
      *
+     * $shared (automatic sending): while list texts are waiting, follow-ups get at most half the daily limit (those
+     * handed today count) and list texts the rest, so new customers keep getting their first text; a kind with
+     * nothing waiting leaves its half to the other.
+     *
      * @return int texts queued
      */
-    public function queueFor(User $cra, int $limit, ?int $most = null, ?string $sendsFrom = null): int
+    public function queueFor(User $cra, int $limit, ?int $most = null, ?string $sendsFrom = null, bool $shared = false): int
     {
         $today = WorkingDate::realToday();
         $waiting = fn () => RestockReminder::where('user_id', $cra->id)->where('status', RestockReminder::QUEUED)->whereNull('handed_at');
@@ -644,8 +648,14 @@ class RestockReminders
         }
 
         $left = $limit - SmsSettings::sentToday($cra->id);
-        $followUpsDue = min($most ?? PHP_INT_MAX, $toQueue()->where('kind', RestockReminder::FOLLOW_UP)->count(),
-            max(0, $left - $waiting()->where('kind', RestockReminder::FOLLOW_UP)->count()));
+        $followUpRoom = $left - $waiting()->where('kind', RestockReminder::FOLLOW_UP)->count();
+        $listTextsWaiting = $shared && ($toQueue()->where('kind', RestockReminder::REMINDER)->exists()
+            || $waiting()->where('kind', RestockReminder::REMINDER)->exists());
+        if ($listTextsWaiting) {
+            $followUpRoom = min($followUpRoom, intdiv($limit, 2) - SmsSettings::sentToday($cra->id, RestockReminder::FOLLOW_UP)
+                - $waiting()->where('kind', RestockReminder::FOLLOW_UP)->count());
+        }
+        $followUpsDue = min($most ?? PHP_INT_MAX, $toQueue()->where('kind', RestockReminder::FOLLOW_UP)->count(), max(0, $followUpRoom));
         $short = $followUpsDue - max(0, $left - $waiting()->count());
         if ($short > 0) {
             $unqueue($waiting()->where('kind', RestockReminder::REMINDER)->orderBy('remind_on')->orderByDesc('queued_at')->orderByDesc('id')
@@ -657,7 +667,17 @@ class RestockReminders
             return 0;
         }
 
-        $ids = $toQueue()->orderByPriorityFor($today, $cra)->orderBy('customer_name')->orderBy('id')->limit($room)->pluck('id');
+        $pick = fn ($query, int $count) => $count <= 0 ? collect()
+            : $query->orderByPriorityFor($today, $cra)->orderBy('customer_name')->orderBy('id')->limit($count)->pluck('id');
+
+        if ($listTextsWaiting) {
+            // Follow-ups up to their half, list texts in the rest; follow-ups again only once no list text is left.
+            $ids = $pick($toQueue()->where('kind', RestockReminder::FOLLOW_UP), min($room, $followUpsDue));
+            $ids = $ids->merge($pick($toQueue()->where('kind', RestockReminder::REMINDER), $room - $ids->count()));
+            $ids = $ids->merge($pick($toQueue()->where('kind', RestockReminder::FOLLOW_UP)->whereNotIn('id', $ids->all()), $room - $ids->count()));
+        } else {
+            $ids = $pick($toQueue(), $room);
+        }
 
         return $ids->isEmpty() ? 0 : RestockReminder::whereIn('id', $ids->all())->where('status', RestockReminder::PENDING)
             ->update(['status' => RestockReminder::QUEUED, 'queued_at' => now()]);

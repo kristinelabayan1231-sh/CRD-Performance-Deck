@@ -57,16 +57,16 @@ class SendRestockSms extends Command
             $this->guarded(fn () => $agent->nudgeQuietYeses($aiCras->all(), self::WAITING_PER_RUN));
         }
 
-        // Never more queued than the day's limit left (RestockReminders::queueFor): today's texts first, follow-ups before
-        // list texts, then the last few days' carried over; older ones wait for the CRA to send by hand.
+        // Never more queued than the day's limit left (RestockReminders::queueFor): half for follow-ups and half for list
+        // texts while both are waiting, today's before the last few days' carried over; older ones wait for the CRA.
         foreach (User::whereIn('id', $autoCras)->get() as $cra) {
-            $reminders->queueFor($cra, SmsSettings::dailyLimitFor($cra));
+            $reminders->queueFor($cra, SmsSettings::dailyLimitFor($cra), shared: true);
         }
 
         // The AI agent sends as many as its pacing allows within its hours, up to the phone's daily limit. Queued texts older
         // than it sends go back to ticked so they don't hold the queue.
         foreach (User::whereIn('id', $aiCras)->get() as $cra) {
-            $reminders->queueFor($cra, SmsSettings::dailyLimitFor($cra), sendsFrom: self::aiOldestDay());
+            $reminders->queueFor($cra, SmsSettings::dailyLimitFor($cra), sendsFrom: self::aiOldestDay(), shared: true);
         }
 
         // Handed to the phone but never confirmed as sent: the macro isn't set up to confirm, or the SMS failed on the phone.
@@ -84,12 +84,15 @@ class SendRestockSms extends Command
                 ->where(fn ($query) => $query->whereNull('next_attempt_at')->orWhere('next_attempt_at', '<=', now()));
 
             if ($byAi) {
-                // The AI agent: only within its hours, paced so the SIM isn't flagged. Follow-ups first, then list texts
-                // by who orders most (RestockReminder::scopeOrderByPriority: ran out in the last 7 days first).
+                // The AI agent: only within its hours, paced so the SIM isn't flagged. Follow-ups and list texts take
+                // turns (aiNextKind), each by who orders most (RestockReminder::scopeOrderByPriority: ran out in the last
+                // 7 days first), so new customers get their first text even with many follow-ups due.
                 if (! $this->aiMaySendNow($cra, $now)) {
                     continue;
                 }
-                $reminder = $ready()->whereDate('remind_on', '>=', self::aiOldestDay())
+                $sendable = fn () => $ready()->whereDate('remind_on', '>=', self::aiOldestDay());
+                $kind = $this->aiNextKind($cra, $sendable()->distinct()->pluck('kind')->all());
+                $reminder = $kind === null ? null : $sendable()->where('kind', $kind)
                     ->orderByPriorityFor(WorkingDate::realToday(), $cra)->orderBy('queued_at')->orderBy('id')->first();
             } else {
                 // Each phone only in its CRA's sending windows (her own or the default ones), up to her daily limit.
@@ -215,6 +218,22 @@ class SendRestockSms extends Command
         $lastHalfHour = RestockReminder::where('user_id', $cra->id)->where('handed_at', '>=', now()->subMinutes(30))->count();
 
         return $lastHalfHour < (int) config('sms_ai.per_30_minutes') && SmsSettings::sentToday($cra->id) < SmsSettings::dailyLimitFor($cra);
+    }
+
+    /**
+     * Which kind the AI agent sends next for this CRA: the one with fewer handed to her phone today, so follow-ups and
+     * list texts take turns; a follow-up on a tie. A kind with nothing ready leaves its turn to the other.
+     *
+     * @param  list<string>  $ready  kinds with a text ready to go
+     */
+    private function aiNextKind(User $cra, array $ready): ?string
+    {
+        if (count($ready) < 2) {
+            return $ready[0] ?? null;
+        }
+
+        return SmsSettings::sentToday($cra->id, RestockReminder::REMINDER) < SmsSettings::sentToday($cra->id, RestockReminder::FOLLOW_UP)
+            ? RestockReminder::REMINDER : RestockReminder::FOLLOW_UP;
     }
 
     /** The oldest day whose texts the AI agent sends: today less sms_ai.carry_days. */
