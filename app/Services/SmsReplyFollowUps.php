@@ -9,7 +9,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
 
 /**
- * What a customer's reply does to their automatic follow-ups (the ones the 9 PM check adds; a follow-up the CRA
+ * What a customer's reply does to their automatic follow-ups (the ones the 10:05 PM check adds; a follow-up the CRA
  * scheduled is theirs and stays):
  *  - already ordered, not interested, yes (Ready to order: the CRA calls them): the waiting ones are cancelled and the
  *    9 PM check adds no more;
@@ -72,7 +72,7 @@ class SmsReplyFollowUps
         $note = $reply->kind === SmsReply::HAS_STOCK ? 'Said they still have stock' : 'Asked to be texted later';
         $next = $automatic->first();
 
-        // Still has stock with no day of their own: the follow-ups stay on schedule (the 9 PM check adds the next one).
+        // Still has stock with no day of their own: the follow-ups stay on schedule (the 10:05 PM check adds the next one).
         if ($reply->follow_up_on === null) {
             return $next ? 'Follow-ups stay on schedule ('.$next->remind_on->format('M j').')' : 'Follow-ups stay on schedule';
         }

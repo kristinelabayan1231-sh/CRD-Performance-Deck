@@ -304,12 +304,13 @@ class SmsSettings
      * Restock texts and follow-ups a CRA's phone has sent today (Manila), against the daily cap. Texts typed by hand
      * (Conversations, the Text button) are replies like a chat and don't count.
      */
-    public static function sentToday(int $craId): int
+    public static function sentToday(int $craId, ?string $kind = null): int
     {
         $dayStart = self::now()->startOfDay()->utc();
 
-        // Handed to the phone today (sent or waiting for its confirmation).
-        return RestockReminder::where('user_id', $craId)->where(fn ($query) => $query->where('handed_at', '>=', $dayStart)->orWhere('sent_at', '>=', $dayStart))->count();
+        // Handed to the phone today (sent or waiting for its confirmation), of one kind when given.
+        return RestockReminder::where('user_id', $craId)->when($kind, fn ($query) => $query->where('kind', $kind))
+            ->where(fn ($query) => $query->where('handed_at', '>=', $dayStart)->orWhere('sent_at', '>=', $dayStart))->count();
     }
 
     /**

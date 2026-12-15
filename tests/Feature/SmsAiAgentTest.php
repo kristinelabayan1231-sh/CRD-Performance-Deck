@@ -805,6 +805,46 @@ class SmsAiAgentTest extends TestCase
         $this->assertSame(2, $texts->filter(fn (RestockReminder $text) => $text->fresh()->handed_at !== null)->count());
     }
 
+    public function test_with_many_follow_ups_due_new_customers_still_get_half_the_days_texts(): void
+    {
+        $this->anna->forceFill(['sms_schedule' => ['daily_limit' => 4]])->save();
+        $followUps = collect(range(1, 4))->map(function (int $n) {
+            $text = $this->text('0917000001'.$n, RestockReminder::PENDING);
+            $text->update(['kind' => RestockReminder::FOLLOW_UP, 'follow_up_number' => 1]);
+
+            return $text;
+        });
+        $firstTexts = collect(range(1, 4))->map(fn (int $n) => $this->text('0917000002'.$n, RestockReminder::PENDING));
+
+        foreach (range(1, 5) as $ignored) {
+            $this->artisan('reminders:send');
+            $this->travel(10)->minutes();
+        }
+
+        // The day's limit of 4: two follow-ups and two first texts, not four follow-ups.
+        $handed = fn ($texts) => $texts->filter(fn (RestockReminder $text) => $text->fresh()->handed_at !== null)->count();
+        $this->assertSame(2, $handed($followUps));
+        $this->assertSame(2, $handed($firstTexts));
+    }
+
+    public function test_follow_ups_use_the_whole_limit_when_no_new_customer_is_waiting(): void
+    {
+        $this->anna->forceFill(['sms_schedule' => ['daily_limit' => 3]])->save();
+        $followUps = collect(range(1, 3))->map(function (int $n) {
+            $text = $this->text('0917000001'.$n, RestockReminder::PENDING);
+            $text->update(['kind' => RestockReminder::FOLLOW_UP, 'follow_up_number' => 1]);
+
+            return $text;
+        });
+
+        foreach (range(1, 4) as $ignored) {
+            $this->artisan('reminders:send');
+            $this->travel(10)->minutes();
+        }
+
+        $this->assertSame(3, $followUps->filter(fn (RestockReminder $text) => $text->fresh()->handed_at !== null)->count());
+    }
+
     public function test_the_answer_format_sent_to_claude_follows_the_structured_output_rules(): void
     {
         $this->text('09170000001');

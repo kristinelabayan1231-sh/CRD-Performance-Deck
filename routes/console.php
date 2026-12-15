@@ -207,10 +207,10 @@ Schedule::command('reminders:build')
     ->withoutOverlapping(30)
     ->runInBackground();
 
-// SMS follow-ups: at 9 PM, customers texted today who haven't reordered get a follow-up 7 days later (up to 3), then go
-// on No response.
+// SMS follow-ups: at 10:05 PM, after the AI agent's last text (it sends until 10 PM), customers texted today who haven't
+// reordered get a follow-up 7 days later (up to 3), then go on No response.
 Schedule::command('reminders:follow-up')
-    ->dailyAt('21:00')
+    ->dailyAt('22:05')
     ->timezone(config('segmentation.timezone'))
     ->withoutOverlapping(30)
     ->runInBackground();

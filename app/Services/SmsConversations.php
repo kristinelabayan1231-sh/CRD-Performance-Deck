@@ -543,7 +543,7 @@ class SmsConversations
                 $items->push(['type' => 'event', 'body' => 'Follow-up '.$text->follow_up_number.' of '.RestockReminder::MAX_FOLLOW_UPS.' for '.$text->remind_on->format('M j').' · '.$text->note,
                     'at' => CarbonImmutable::parse($text->created_at), 'meta' => '']);
             } elseif ($text->isFollowUp()) {
-                $items->push(['type' => 'event', 'body' => 'No reorder by 9 PM · follow-up '.$text->follow_up_number.' of '.RestockReminder::MAX_FOLLOW_UPS.' added for '.$text->remind_on->format('M j'),
+                $items->push(['type' => 'event', 'body' => 'No reorder by 10 PM · follow-up '.$text->follow_up_number.' of '.RestockReminder::MAX_FOLLOW_UPS.' added for '.$text->remind_on->format('M j'),
                     'at' => CarbonImmutable::parse($text->created_at), 'meta' => '']);
             }
             if ($text->no_response_at) {

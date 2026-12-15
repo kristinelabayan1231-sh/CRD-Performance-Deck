@@ -222,7 +222,7 @@
                                     @foreach (SmsAiFlowSettings::quietTexts($drawer['stage'], $flow) as $n => $other)
                                         <span @class(['flex gap-2', 'font-semibold' => $n === $drawer['index']])><span class="w-4">{{ $n + 1 }}</span><span class="flex-1 truncate">{{ $n === 0 ? SmsAiFlowSettings::minutesLabel($quiet['first_after_minutes']).' after the AI’s text' : 'Next day, '.SmsAiSettings::timeLabel($quiet['later_at']) }}</span></span>
                                     @endforeach
-                                    <span class="text-muted">Then: {{ SmsAiFlowSettings::endLabel($quiet) }}, at the 9:00 PM check.</span>
+                                    <span class="text-muted">Then: {{ SmsAiFlowSettings::endLabel($quiet) }}, at the 10:05 PM check.</span>
                                 </div>
                                 @break
 
@@ -240,7 +240,7 @@
                                 <label class="grid gap-1.5 text-[0.8125rem] font-bold">Note shown to the CRA
                                     <input name="end_note" maxlength="120" required value="{{ $quiet['end_note'] }}" class="{{ $control }} font-normal">
                                 </label>
-                                <span class="text-xs text-muted">When: the 9:00 PM check, after the last follow-up (or 2 quiet days). Same for every path.</span>
+                                <span class="text-xs text-muted">When: the 10:05 PM check, after the last follow-up (or 2 quiet days). Same for every path.</span>
                                 @break
 
                             @case('router')
