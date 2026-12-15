@@ -662,6 +662,18 @@ class RestockReminders
                 ->limit($short)->pluck('id')->all());
         }
 
+        // Follow-ups queued past their half (queued before the split, or the limit lowered) go back to ticked, as many as
+        // there are list texts to take their place: they carry over and go out in a later turn.
+        if ($listTextsWaiting) {
+            $overHalf = SmsSettings::sentToday($cra->id, RestockReminder::FOLLOW_UP) + $waiting()->where('kind', RestockReminder::FOLLOW_UP)->count()
+                - intdiv($limit, 2);
+            $overHalf = min($overHalf, $toQueue()->where('kind', RestockReminder::REMINDER)->count());
+            if ($overHalf > 0) {
+                $unqueue($waiting()->where('kind', RestockReminder::FOLLOW_UP)->orderBy('remind_on')->orderByDesc('queued_at')->orderByDesc('id')
+                    ->limit($overHalf)->pluck('id')->all());
+            }
+        }
+
         $room = min($most ?? PHP_INT_MAX, $left - $waiting()->count());
         if ($room <= 0) {
             return 0;

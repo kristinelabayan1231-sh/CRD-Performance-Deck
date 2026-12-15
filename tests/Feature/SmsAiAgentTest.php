@@ -827,6 +827,29 @@ class SmsAiAgentTest extends TestCase
         $this->assertSame(2, $handed($firstTexts));
     }
 
+    public function test_follow_ups_queued_past_their_half_go_back_to_ticked_for_new_customers(): void
+    {
+        $this->anna->forceFill(['sms_schedule' => ['daily_limit' => 4]])->save();
+        $followUps = collect(range(1, 4))->map(function (int $n) {
+            $text = $this->text('0917000001'.$n, RestockReminder::QUEUED);
+            $text->update(['kind' => RestockReminder::FOLLOW_UP, 'follow_up_number' => 1]);
+
+            return $text;
+        });
+        $firstTexts = collect(range(1, 4))->map(fn (int $n) => $this->text('0917000002'.$n, RestockReminder::PENDING));
+
+        foreach (range(1, 5) as $ignored) {
+            $this->artisan('reminders:send');
+            $this->travel(10)->minutes();
+        }
+
+        // A queue already full of follow-ups still makes room: two of them wait for a later turn.
+        $handed = fn ($texts) => $texts->filter(fn (RestockReminder $text) => $text->fresh()->handed_at !== null)->count();
+        $this->assertSame(2, $handed($followUps));
+        $this->assertSame(2, $handed($firstTexts));
+        $this->assertSame(2, $followUps->filter(fn (RestockReminder $text) => $text->fresh()->status === RestockReminder::PENDING)->count());
+    }
+
     public function test_follow_ups_use_the_whole_limit_when_no_new_customer_is_waiting(): void
     {
         $this->anna->forceFill(['sms_schedule' => ['daily_limit' => 3]])->save();
