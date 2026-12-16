@@ -672,7 +672,9 @@ class SmsAiAgent
         - opt_out: they ask to stop the texts. wrong_number: the number isn't the customer's.
         - wants_call: they ask to be called ("call po kayo", "tawagan nyo po ako", "pa-call po").
         - needs_cra: any question (how to take it, ingredients, delivery, health, side effects), prices or discounts not
-          in the promos sent, complaints, refunds, missing or wrong deliveries, anything else a person must answer.
+          in the promos sent, complaints, refunds, missing or wrong deliveries, anything else a person must answer. But a
+          yes or a question about the price, discount or promo before we sent any ("yes, how much?", "magkano po?", "hm
+          discount" (hm = how much), "oo, anong promo?") is ready_to_order: our promos answer it.
         - unclear: you can't tell what they mean.
 
         promo_number only for a number of the promos sent. items only when they name a quantity; product is the product's

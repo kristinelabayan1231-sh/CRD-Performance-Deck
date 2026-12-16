@@ -323,6 +323,49 @@ class SmsAiAgentTest extends TestCase
             ->assertSeeInOrder(['Confirmed by customer', 'Maria Santos', 'AI-assisted']);
     }
 
+    public function test_yes_how_much_gets_her_promos_even_when_the_ai_reads_it_as_needing_the_cra(): void
+    {
+        $this->text('09170000001');
+        $this->promos();
+        $this->brain->says('needs_cra', ['summary' => 'Replied yes and asks how much it costs']);
+
+        $this->reply('09170000001', 'Yes, how much?');
+
+        $this->assertStringContainsString("1) 2 box + 1 free - P899\n2) 3 box + 2 free - P1,399", $this->textsSent()[0]);
+        $this->assertSame(SmsAiFlow::OFFERED, $this->flow()->stage);
+        $this->assertSame(SmsReply::YES, SmsReply::sole()->kind);
+    }
+
+    public function test_hm_discount_read_as_unclear_still_gets_her_promos(): void
+    {
+        $this->text('09170000001');
+        $this->promos();
+        $this->brain->says('unclear', ['summary' => 'Unclear if she wants the discount or is asking about it']);
+
+        $this->reply('09170000001', 'Hm discount');
+
+        $this->assertStringContainsString('1) 2 box + 1 free - P899', $this->textsSent()[0]);
+        $this->assertSame([SmsAiFlow::OFFERED, SmsReply::YES], [$this->flow()->stage, SmsReply::sole()->kind]);
+    }
+
+    public function test_a_yes_with_a_question_and_no_promos_goes_to_ready_to_order_not_needs_an_answer(): void
+    {
+        $this->text('09170000001');
+        $this->text('09170000002');
+        $this->brain->says('needs_cra', ['summary' => 'Asks the price'], 'needs_cra', ['summary' => 'Asks if COD']);
+
+        $this->reply('09170000001', 'Magkano po?');
+        $this->reply('09170000002', 'Yes po, COD po ba?');
+
+        // They hear a call is coming that will answer it and take the order.
+        $this->assertCount(2, $this->textsSent());
+        $this->assertStringContainsString('may tatawag po sa inyo na personal order assistant', $this->textsSent()[1]);
+        foreach (SmsReply::orderBy('id')->get() as $reply) {
+            $this->assertSame([SmsReply::YES, null], [$reply->kind, $reply->handled_at]);
+        }
+        $this->assertSame(2, SmsReply::wantsToReorder()->count());
+    }
+
     public function test_a_yes_to_the_ai_gets_no_follow_up_and_going_quiet_mid_order_hands_them_to_the_cra(): void
     {
         $this->text('09170000001');
