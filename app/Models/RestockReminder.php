@@ -20,7 +20,7 @@ use Illuminate\Support\Facades\DB;
  */
 #[Fillable([
     'phone_key', 'phone_number', 'customer_name', 'product_id', 'products', 'customer_type', 'run_out_on', 'remind_on',
-    'user_id', 'status', 'excluded_reason', 'status_updated_by', 'sms_template_id', 'message', 'attempts',
+    'user_id', 'status', 'excluded_reason', 'status_updated_by', 'sms_template_id', 'sms_reservation_id', 'message', 'attempts',
     'next_attempt_at', 'queued_at', 'handed_at', 'sent_at', 'error', 'kind', 'follow_up_number', 'covers', 'lead_ids', 'scheduled_by',
     'note', 'no_reorder_reason', 'reordered_at', 'no_response_at', 'resolved_at',
 ])]
@@ -127,6 +127,12 @@ class RestockReminder extends Model
         return $this->kind === self::FOLLOW_UP;
     }
 
+    /** Whether this is a reservation's reserve text: on the day picked, it asks the customer to reply YES. */
+    public function isReserveText(): bool
+    {
+        return $this->sms_reservation_id !== null;
+    }
+
     /**
      * Days from the text before to automatic follow-up $number (sms_reminders.follow_up_gaps: day 3, 7 and 14 after the
      * first text).
@@ -199,6 +205,9 @@ class RestockReminder extends Model
      */
     public function why(): array
     {
+        if ($this->isReserveText()) {
+            return ['Reserve text', 'Reserved by '.($this->scheduler?->displayName() ?? 'a CRA')];
+        }
         if ($this->isFollowUp()) {
             $label = $this->scheduled_by ? 'Follow-up' : 'Follow-up '.$this->follow_up_number.' of '.$this->maxFollowUpsOn($this->remind_on);
 
@@ -248,6 +257,11 @@ class RestockReminder extends Model
     public function scheduler(): BelongsTo
     {
         return $this->belongsTo(User::class, 'scheduled_by');
+    }
+
+    public function reservation(): BelongsTo
+    {
+        return $this->belongsTo(SmsReservation::class, 'sms_reservation_id');
     }
 
     /**

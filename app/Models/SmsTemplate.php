@@ -26,11 +26,15 @@ class SmsTemplate extends Model
     /** The first text, with promos, for first-time buyers and lapsed customers (in place of the restock reminder). */
     public const FIRST_TIME = 'first_time';
 
+    /** The text on a reserved customer's process day, asking them to reply YES (in place of a follow-up). */
+    public const RESERVE = 'reserve';
+
     /** Purpose => label. */
     public const PURPOSES = [
         self::REMINDER => 'Restock reminder (sent automatically)',
         self::FIRST_TIME => 'First text with promos (first-time buyers and customers who ran out 30+ days ago)',
         self::FOLLOW_UP => 'Follow-up (sent automatically on day 3, 7 and 14, and in the Text button)',
+        self::RESERVE => 'Reserve (sent on the day a reserved customer\'s order is to be processed)',
     ];
 
     protected $attributes = [

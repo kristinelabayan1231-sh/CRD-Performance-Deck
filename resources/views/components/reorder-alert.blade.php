@@ -1,8 +1,11 @@
-@props(['count' => 0])
+@props(['count' => 0, 'reserved' => null])
 
 @php
     $url = route('sms-reminders.replies.index', ['show' => 'reorder']);
     $label = fn (int $n) => $n === 1 ? '1 customer wants to reorder' : "{$n} customers want to reorder";
+    $reserved ??= ['count' => 0, 'lines' => []];
+    $reservedUrl = route('sms-reminders.ready.index');
+    $reservedLabel = fn (int $n) => $n === 1 ? '1 reserved order to process today' : "{$n} reserved orders to process today";
 @endphp
 
 {{-- SMS Reminders: the CRA's customers who replied YES and still need a call. A top bar button while any are waiting,
@@ -16,6 +19,30 @@
         </span>
         <span data-reorder-label>{{ $label($count) }}</span>
     </a>
+
+    {{-- Reserve: reserved customers whose day has come (or passed), still to order --}}
+    <a href="{{ $reservedUrl }}" data-reserved-pill data-reserved-count="{{ $reserved['count'] }}" @if (! $reserved['count']) hidden @endif
+       class="inline-flex h-9 items-center gap-2 rounded-full bg-brand-500 px-3 text-xs font-semibold text-ink shadow-sm hover:bg-brand-400">
+        <svg class="size-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path stroke-linecap="round" d="M16 3v4M8 3v4M3 10h18"/></svg>
+        <span data-reserved-label>{{ $reservedLabel($reserved['count']) }}</span>
+    </a>
+
+    <div data-reserved-popup role="alertdialog" aria-labelledby="reserved-popup-title" hidden
+         class="fixed right-4 bottom-4 z-50 w-80 max-w-[calc(100vw-2rem)] rounded-2xl border border-line bg-white p-4 shadow-xl">
+        <div class="flex items-start gap-3">
+            <span aria-hidden="true" class="grid size-10 shrink-0 place-items-center rounded-xl bg-brand-500 text-ink">
+                <svg class="size-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2"><rect x="3" y="5" width="18" height="16" rx="2"/><path stroke-linecap="round" d="M16 3v4M8 3v4M3 10h18"/></svg>
+            </span>
+            <div class="min-w-0 flex-1">
+                <p id="reserved-popup-title" class="font-semibold"><span data-reserved-label>{{ $reservedLabel($reserved['count']) }}</span></p>
+                <p class="mt-0.5 text-sm text-muted" data-reserved-lines>{!! collect($reserved['lines'])->map(fn ($line) => e($line))->join('<br>') !!}</p>
+                <div class="mt-3 flex gap-2">
+                    <a href="{{ $reservedUrl }}" class="grid h-9 place-items-center rounded-lg bg-brand-600 px-4 text-sm font-semibold text-white hover:bg-brand-700">See them</a>
+                    <button type="button" data-reserved-dismiss class="h-9 rounded-lg border border-line px-3 text-sm font-semibold text-muted hover:text-ink">Later</button>
+                </div>
+            </div>
+        </div>
+    </div>
 
     <div data-reorder-popup role="alertdialog" aria-labelledby="reorder-popup-title" hidden
          class="fixed right-4 bottom-4 z-50 w-80 max-w-[calc(100vw-2rem)] rounded-2xl border border-line bg-white p-4 shadow-xl">
@@ -63,6 +90,31 @@
 
         show(Number(root.dataset.count));
 
+        // Reserved orders due: pops up once a day, again only when more come due.
+        const reservedPill = root.querySelector('[data-reserved-pill]');
+        const reservedPopup = root.querySelector('[data-reserved-popup]');
+        const onReadyPage = @js(request()->routeIs('sms-reminders.ready.*'));
+        const reservedKey = `reservedAlertSeen:${new Date().toDateString()}`;
+        const reservedSeen = () => { try { return Number(localStorage.getItem(reservedKey) || 0); } catch (e) { return 0; } };
+        const reservedRemember = (n) => { try { localStorage.setItem(reservedKey, String(n)); } catch (e) {} };
+        const reservedText = (n) => (n === 1 ? '1 reserved order to process today' : `${n} reserved orders to process today`);
+        const showReserved = (reserved) => {
+            const n = Number(reserved.count || 0);
+            reservedPill.dataset.reservedCount = n;
+            root.querySelectorAll('[data-reserved-label]').forEach((label) => { label.textContent = reservedText(n); });
+            const lines = root.querySelector('[data-reserved-lines]');
+            lines.replaceChildren(...(reserved.lines || []).flatMap((line, i) => (i ? [document.createElement('br'), line] : [line])));
+            reservedPill.hidden = n === 0;
+            if (n > reservedSeen() && !onReadyPage && popup.hidden) reservedPopup.hidden = false;
+            if (n === 0 || onReadyPage) { reservedPopup.hidden = true; reservedRemember(n); }
+        };
+        root.querySelector('[data-reserved-dismiss]').addEventListener('click', () => {
+            reservedPopup.hidden = true;
+            reservedRemember(Number(reservedPill.dataset.reservedCount));
+        });
+        reservedPopup.querySelector('a').addEventListener('click', () => reservedRemember(Number(reservedPill.dataset.reservedCount)));
+        showReserved(@js($reserved));
+
         setInterval(async () => {
             if (document.hidden) return;
             try {
@@ -71,6 +123,7 @@
                 const body = await response.json();
                 root.dataset.count = body.count;
                 show(body.count);
+                if (body.reserved) showReserved(body.reserved);
             } catch (e) {}
         }, 60000);
     })();

@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\CallRecording;
 use App\Models\SmsReply;
 use App\Services\PhoneDialer;
+use App\Services\SmsReservations;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -46,6 +47,7 @@ class SmsReplyController extends Controller
         return response()->json([
             'count' => SmsReply::wantsToReorder()->where('user_id', $request->user()->id)->count(),
             'url' => route('sms-reminders.replies.index', ['show' => 'reorder']),
+            'reserved' => app(SmsReservations::class)->dueSummary($request->user()->id),
         ]);
     }
 

@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Services\RestockReminders;
 use App\Services\SmsAiAgent;
+use App\Services\SmsReservations;
 use App\Support\WorkingDate;
 use Carbon\CarbonImmutable;
 use Illuminate\Console\Command;
@@ -16,7 +17,7 @@ class ScheduleSmsFollowUps extends Command
 
     protected $description = 'Add a follow-up text 7 days later for customers texted today who haven\'t reordered, or move them to No response after the last one';
 
-    public function handle(RestockReminders $reminders, SmsAiAgent $agent): int
+    public function handle(RestockReminders $reminders, SmsAiAgent $agent, SmsReservations $reservations): int
     {
         $day = $this->option('date') ? CarbonImmutable::parse($this->option('date')) : WorkingDate::realToday();
         $result = $reminders->scheduleFollowUps($day);
@@ -25,6 +26,7 @@ class ScheduleSmsFollowUps extends Command
         // Said yes to the AI, then went quiet mid-order: a yes gets no follow-ups, so Ready to order (the CRA calls them).
         $quiet = $agent->handOverQuietOrders();
         $summary .= " {$quiet} who said yes to the AI and went quiet moved to Ready to order.";
+        $summary .= ' '.$reservations->closeOrdered().' reservations closed (ordered).';
         $this->info($summary);
         Log::info("reminders:follow-up {$summary}");
 

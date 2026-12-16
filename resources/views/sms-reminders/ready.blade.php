@@ -31,23 +31,34 @@
                 <form method="GET" action="{{ route('sms-reminders.ready.index') }}" class="grid gap-2 border-b border-line p-3">
                     <input type="search" name="q" value="{{ request('q') }}" placeholder="Search name or number" aria-label="Search name or number" class="{{ $control }}">
                     @if (request('cra'))<input type="hidden" name="cra" value="{{ request('cra') }}">@endif
-                    <p class="text-xs text-muted">Replied YES and haven't ordered since. Newest first. Call within {{ intdiv((int) config('sms_ai.call_within_minutes'), 60) }} hours of their YES (counted in your shift): after that it turns red.</p>
+                    <p class="text-xs text-muted">Replied YES or reserved, and haven't ordered since. Reserved customers sit under their day; on that day they move to the top. Newest first. Call within {{ intdiv((int) config('sms_ai.call_within_minutes'), 60) }} hours of their YES (counted in your shift): after that it turns red.</p>
                 </form>
                 @if ($threads->isEmpty())
                     <p class="px-4 py-10 text-center text-sm text-muted">Nobody is waiting for their order.</p>
                 @else
                     @php($stageOf = fn ($row) => ($aiFlows[$row['phone_key']] ?? null)?->stage)
+                    {{-- Reserved customers: at the top on and after their day, at the bottom before it --}}
+                    @php($todayOn = now($tz)->toDateString())
+                    @php($reservedOf = fn ($row) => $reserved[$row['phone_key']] ?? null)
+                    @php($notReserved = $threads->reject(fn ($row) => $reservedOf($row)))
                     @php($groups = [
-                        'Confirmed by customer' => $threads->filter(fn ($row) => $stageOf($row) === \App\Models\SmsAiFlow::CONFIRMED),
-                        'Needs you · from the AI' => $threads->filter(fn ($row) => $stageOf($row) === \App\Models\SmsAiFlow::HANDED_OVER),
-                        'Replied YES' => $threads->filter(fn ($row) => ! in_array($stageOf($row), [\App\Models\SmsAiFlow::CONFIRMED, \App\Models\SmsAiFlow::HANDED_OVER], true)),
+                        'Process today · reserved' => $threads->filter(fn ($row) => $reservedOf($row)?->process_on->toDateString() <= $todayOn && $reservedOf($row))->sortBy(fn ($row) => $reservedOf($row)->process_on->toDateString()),
+                        'Confirmed by customer' => $notReserved->filter(fn ($row) => $stageOf($row) === \App\Models\SmsAiFlow::CONFIRMED),
+                        'Needs you · from the AI' => $notReserved->filter(fn ($row) => $stageOf($row) === \App\Models\SmsAiFlow::HANDED_OVER),
+                        'Replied YES' => $notReserved->filter(fn ($row) => ! in_array($stageOf($row), [\App\Models\SmsAiFlow::CONFIRMED, \App\Models\SmsAiFlow::HANDED_OVER], true)),
+                        'Reserved · upcoming' => $threads->filter(fn ($row) => $reservedOf($row) && $reservedOf($row)->process_on->toDateString() > $todayOn)->sortBy(fn ($row) => $reservedOf($row)->process_on->toDateString()),
+                    ])
+                    @php($groupBadges = [
+                        'Process today · reserved' => 'bg-brand-500 text-ink',
+                        'Confirmed by customer' => 'bg-brand-500 text-ink',
+                        'Needs you · from the AI' => 'bg-[#fff1e6] text-[#9a3d06]',
                     ])
                     <div class="max-h-[40rem] overflow-y-auto">
                         @foreach ($groups as $groupLabel => $groupRows)
                             @continue($groupRows->isEmpty())
                             <h3 class="flex items-center justify-between border-b border-line bg-canvas/50 px-3.5 py-2 text-[0.6875rem] font-bold tracking-wide uppercase">
                                 {{ $groupLabel }}
-                                <span @class(['rounded-md px-1.5 py-px', 'bg-brand-500 text-ink' => $loop->first, 'bg-[#fff1e6] text-[#9a3d06]' => $groupLabel === 'Needs you · from the AI', 'bg-canvas text-muted' => $groupLabel === 'Replied YES'])>{{ $groupRows->count() }}</span>
+                                <span class="rounded-md px-1.5 py-px {{ $groupBadges[$groupLabel] ?? 'bg-canvas text-muted' }}">{{ $groupRows->count() }}</span>
                             </h3>
                             <ul class="divide-y divide-line border-b border-line">
                                 @foreach ($groupRows as $row)
@@ -59,10 +70,26 @@
                                     <span class="grid min-w-0 flex-1 gap-0.5">
                                         {{-- How long the YES has waited; red once the call is overdue (within her shift) --}}
                                         @php($rowCra = $cras->firstWhere('id', $row['user_id']))
-                                        @php($overdue = $rowCra && now()->greaterThan(\App\Support\SmsAiSettings::callDueAt($rowCra, $row['last_at']->toImmutable())))
+                                        @php($rowReserved = $reservedOf($row))
+                                        @php($overdue = ! $rowReserved && $rowCra && now()->greaterThan(\App\Support\SmsAiSettings::callDueAt($rowCra, $row['last_at']->toImmutable())))
                                         <span class="flex justify-between gap-2"><strong class="truncate text-sm">{{ $row['name'] ?: $row['number'] }}</strong>
-                                            <span @class(['shrink-0 text-[0.6875rem]', 'font-bold text-coral-700' => $overdue, 'text-muted' => ! $overdue])>@if ($overdue)Call overdue · @endif{{ $row['last_at']->timezone($tz)->isToday() ? $row['last_at']->timezone($tz)->format('g:i A') : ($row['last_at']->timezone($tz)->isYesterday() ? 'Yesterday' : $row['last_at']->timezone($tz)->format('M j')) }}</span></span>
+                                            @if ($rowReserved)
+                                                {{-- Reserved: their day, Today, or how many days late --}}
+                                                @php($daysLate = $rowReserved->daysLate($todayOn))
+                                                @if ($daysLate > 0)
+                                                    <span class="shrink-0 rounded-md bg-[#fde0e0] px-1.5 py-px text-[0.6875rem] font-bold text-[#a3271f]">{{ $daysLate }} {{ \Illuminate\Support\Str::plural('day', $daysLate) }} late</span>
+                                                @elseif ($daysLate === 0)
+                                                    <span class="shrink-0 rounded-md bg-[#ffe5a0] px-1.5 py-px text-[0.6875rem] font-bold text-[#473821]">Today</span>
+                                                @else
+                                                    <span class="shrink-0 rounded-md bg-[#ffe5a0] px-1.5 py-px text-[0.6875rem] font-semibold text-[#473821]">{{ $rowReserved->process_on->format('M j') }}</span>
+                                                @endif
+                                            @else
+                                            <span @class(['shrink-0 text-[0.6875rem]', 'font-bold text-coral-700' => $overdue, 'text-muted' => ! $overdue])>@if ($overdue)Call overdue · @endif{{ $row['last_at']->timezone($tz)->isToday() ? $row['last_at']->timezone($tz)->format('g:i A') : ($row['last_at']->timezone($tz)->isYesterday() ? 'Yesterday' : $row['last_at']->timezone($tz)->format('M j')) }}</span>
+                                            @endif</span>
                                         <span class="truncate text-[0.8125rem] text-[#44443f]">“{{ $row['last_text'] }}”</span>
+                                        @if ($rowReserved?->note)
+                                            <span class="truncate text-[0.75rem]"><b>Note:</b> {{ $rowReserved->note }}</span>
+                                        @endif
                                         @php($rowFlow = $aiFlows[$row['phone_key']] ?? null)
                                         @if ($rowFlow?->stage === \App\Models\SmsAiFlow::CONFIRMED)
                                             <span class="truncate text-[0.75rem]">{{ str_replace("\n", ' · ', \App\Services\SmsAiOrderFlow::itemLines($rowFlow->items ?? [])) }}</span>
@@ -98,6 +125,33 @@
                 @php($latest = $thread['latest'])
                 <aside aria-label="Customer panel" class="min-w-0 lg:col-span-2 xl:col-span-1">
                     @php($panelFlow = $aiFlows[$phone] ?? null)
+                    {{-- Reserved: the day and note, Change day and Cancel reservation --}}
+                    @if ($panelReserved = $reserved[$phone] ?? null)
+                        @php($panelLate = $panelReserved->daysLate())
+                        <div @class(['m-3 mb-0 rounded-xl px-3.5 py-3 text-ink', 'bg-brand-500' => $panelLate >= 0, 'border border-line bg-white' => $panelLate < 0])>
+                            <p class="text-[0.6875rem] font-bold tracking-wide uppercase">
+                                @if ($panelLate > 0)
+                                    Reserved for {{ $panelReserved->process_on->format('D, M j') }} · {{ $panelLate }} {{ \Illuminate\Support\Str::plural('day', $panelLate) }} late
+                                @elseif ($panelLate === 0)
+                                    Reserved for today · {{ $panelReserved->process_on->format('D, M j') }}
+                                @else
+                                    Reserved for {{ $panelReserved->process_on->format('D, M j') }}
+                                @endif
+                            </p>
+                            @if ($panelReserved->note)
+                                <p class="text-sm font-bold">{{ $panelReserved->note }}</p>
+                            @endif
+                            <p class="text-xs">Set by {{ $panelReserved->reserver?->displayName() ?? 'their CRA' }} on {{ $panelReserved->created_at->timezone($tz)->format('M j') }}. {{ $panelLate >= 0 ? 'Call to confirm, then Create order.' : 'The reserve text goes out that morning, and you get a reminder.' }}</p>
+                            <div class="mt-2.5 flex gap-1.5">
+                                @include('sms-reminders._reserve', ['latest' => $latest, 'reservation' => $panelReserved, 'variant' => 'card', 'idSuffix' => 'card'])
+                                <form method="POST" action="{{ route('sms-reminders.reservations.destroy', $panelReserved) }}">
+                                    @csrf @method('DELETE')
+                                    <input type="hidden" name="cra" value="{{ request('cra') }}">
+                                    <button type="submit" class="h-8 rounded-lg border border-ink/15 bg-white/60 px-3 text-xs font-semibold hover:bg-white">Cancel reservation</button>
+                                </form>
+                            </div>
+                        </div>
+                    @endif
                     @if ($panelFlow?->stage === \App\Models\SmsAiFlow::CONFIRMED)
                         <div class="m-3 mb-0 rounded-xl bg-brand-500 px-3.5 py-3 text-ink">
                             <p class="text-[0.6875rem] font-bold tracking-wide uppercase">Confirmed by text · {{ $panelFlow->updated_at->timezone($tz)->format('M j, g:i A') }}</p>

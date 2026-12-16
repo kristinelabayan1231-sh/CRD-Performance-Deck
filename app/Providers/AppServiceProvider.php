@@ -8,6 +8,7 @@ use App\Services\ClaudeSmsBrain;
 use App\Services\CraIssues;
 use App\Services\PancakeSync;
 use App\Services\SmsAiBrain;
+use App\Services\SmsReservations;
 use App\Support\CustomerPrivacy;
 use App\Support\SegmentationOptions;
 use Illuminate\Console\Events\CommandFinished;
@@ -75,6 +76,8 @@ class AppServiceProvider extends ServiceProvider
 
             if ($user?->can('sms_reminders.view')) {
                 $view->with('reorderAlerts', SmsReply::wantsToReorder()->where('user_id', $user->id)->count());
+                // Reserved orders to process today (Reserve): a gold top bar button and pop-up.
+                $view->with('reservedAlerts', app(SmsReservations::class)->dueSummary($user->id));
             }
         });
     }

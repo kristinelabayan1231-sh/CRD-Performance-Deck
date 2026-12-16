@@ -174,6 +174,7 @@ function initPanel() {
         part('copy-phone').textContent = 'Copy number';
         // The row's conversation, order history and call button, for the panel's tabs and its Call.
         panel.dataset.smsChat = row.dataset.smsChat || '';
+        panel.dataset.reserveUrl = row.dataset.reserveUrl || '';
         panel.dataset.ordersUrl = row.dataset.ordersUrl || '';
         const call = panel.querySelector('[data-panel-call]');
         const rowCall = row.querySelector('[data-call-url]');

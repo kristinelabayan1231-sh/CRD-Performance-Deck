@@ -8,11 +8,13 @@ use App\Models\RestockReminder;
 use App\Models\SmsAiFlow;
 use App\Models\SmsDeclineReason;
 use App\Models\SmsReply;
+use App\Models\SmsReservation;
 use App\Models\User;
 use App\Services\PancakeClient;
 use App\Services\PancakeCustomerPanel;
 use App\Services\PancakeOrderCreator;
 use App\Services\SmsConversations;
+use App\Services\SmsReservations;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -28,7 +30,8 @@ use Throwable;
  * from their last Pancake order (PancakeOrderCreator); Save draft keeps it here, Create makes it in Pancake POS. Not
  * interested takes off a customer who said yes but didn't want it on the call, with the reason. Each YES shows how long
  * it has waited and turns red when the CRA's call is overdue (SmsAiSettings::callDueAt). A CRA sees her own customers;
- * who sees every CRA's texts picks the CRA.
+ * who sees every CRA's texts picks the CRA. Reserved customers (SmsReservations) wait here too: Process today on and
+ * after their day, Reserved · upcoming before it.
  */
 class ReadyToOrderController extends Controller
 {
@@ -48,6 +51,8 @@ class ReadyToOrderController extends Controller
         // The AI follow-up agent's part: confirmed by the customer by text, or handed over (why), the latest per customer.
         $aiFlows = SmsAiFlow::whereIn('phone_key', $threads->pluck('phone_key'))->whereIn('stage', [SmsAiFlow::CONFIRMED, SmsAiFlow::HANDED_OVER])
             ->orderBy('id')->get()->keyBy('phone_key');
+        // Reserved customers: their day and note (Reserve).
+        $reserved = SmsReservation::with('reserver')->open()->whereIn('phone_key', $threads->pluck('phone_key'))->orderBy('id')->get()->keyBy('phone_key');
         // Opens on the first customer to call: confirmed by text first, then handed over by the AI, then the rest.
         $first = $threads->sortBy(fn (array $row) => match (($aiFlows[$row['phone_key']] ?? null)?->stage) {
             SmsAiFlow::CONFIRMED => 0, SmsAiFlow::HANDED_OVER => 1, default => 2
@@ -87,6 +92,7 @@ class ReadyToOrderController extends Controller
             'threads' => $threads,
             'drafts' => $drafts,
             'aiFlows' => $aiFlows,
+            'reserved' => $reserved,
             'form' => $form,
             'formError' => $formError,
             'products' => $form !== null ? rescue(fn () => $pancake->productVariations(), [], false) : [],
@@ -147,6 +153,7 @@ class ReadyToOrderController extends Controller
         SmsAiFlow::where('phone_key', $phoneKey)->whereIn('stage', [...SmsAiFlow::OPEN, SmsAiFlow::CONFIRMED, SmsAiFlow::HANDED_OVER])->update(['stage' => SmsAiFlow::DONE]);
         RestockReminder::where('phone_key', $phoneKey)->followUpsToSend()->whereNull('handed_at')->whereNull('scheduled_by')
             ->update(['status' => RestockReminder::SKIPPED, 'error' => 'Not interested on the call', 'queued_at' => null]);
+        SmsReservation::open()->where('phone_key', $phoneKey)->get()->each(fn (SmsReservation $reservation) => app(SmsReservations::class)->close($reservation, SmsReservation::NOT_INTERESTED));
 
         $status = ($latest->customer_name ?: 'The customer').' is off Ready to order: '.$label.'.';
         if ($data['reason'] === 'has_stock' && ! DoNotText::has($phoneKey)) {

@@ -70,6 +70,11 @@
             <div data-spiels-no-chat hidden class="flex flex-1" role="status">
                 <button type="button" data-spiels-copy-phone class="{{ $headButton }}" title="No Pancake chat for this order: copy the number">Copy number</button>
             </div>
+            {{-- Reserve (texted customers): the day their order is to be processed; the reserved day once reserved --}}
+            <button type="button" data-panel-reserve hidden class="{{ $headButton }} whitespace-nowrap">
+                <svg class="size-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path stroke-linecap="round" d="M16 3v4M8 3v4M3 10h18"/></svg>
+                <span data-panel-reserve-label>Reserve</span>
+            </button>
         </div>
 
         <div class="flex gap-1" role="tablist" aria-label="Customer">
@@ -116,3 +121,5 @@
         <p class="mt-3 text-xs text-muted">{name} and {product} are filled in for the customer.</p>
     </div>
 </aside>
+{{-- The panel's Reserve form, loaded when a texted customer's panel opens (reserve.js) --}}
+<dialog id="panel-reserve-dialog" data-reserve-dialog aria-label="Reserve" class="m-auto w-[min(30rem,calc(100vw-2rem))] rounded-2xl border border-line bg-white p-0 text-left text-ink shadow-xl backdrop:bg-ink/45"></dialog>

@@ -355,10 +355,10 @@ class SmsConversations
 
     /**
      * Ready to order: customers who replied YES, not answered yet, with no Pancake order (not canceled) since the day of
-     * their latest YES.
+     * their latest YES, and reserved customers who haven't ordered since (SmsReservations::open()).
      *
      * @param  callable(Builder, string=): Builder  $forCra
-     * @return Collection<string, string> phone key => latest YES
+     * @return Collection<string, string> phone key => latest YES (or when reserved, the later of the two)
      */
     private function readyToOrder(callable $forCra): Collection
     {
@@ -367,8 +367,14 @@ class SmsConversations
             ->groupBy('phone_key')->pluck('last_on', 'phone_key');
         $tz = config('segmentation.timezone');
 
-        return $yes->filter(fn ($at, $key) => ! isset($ordered[$key])
+        $ready = $yes->filter(fn ($at, $key) => ! isset($ordered[$key])
             || substr((string) $ordered[$key], 0, 10) < CarbonImmutable::parse($at)->timezone($tz)->toDateString());
+
+        foreach (app(SmsReservations::class)->open($forCra) as $key => $reservation) {
+            $ready[(string) $key] = max((string) ($ready[$key] ?? ''), $reservation->created_at->utc()->toDateTimeString());
+        }
+
+        return $ready;
     }
 
     /**
@@ -536,7 +542,9 @@ class SmsConversations
                     'meta' => $label.($text->covers && count($text->covers) > 1 ? ' for '.count($text->covers).' products' : '').' · '.$text->sent_at->timezone($tz)->format('g:i A').' · Sent']);
             }
             if ($text->isFollowUp() && $text->scheduled_by) {
-                $items->push(['type' => 'event', 'body' => ($text->scheduler?->displayName() ?? 'A CRA').' scheduled a follow-up for '.$text->remind_on->format('M j').($text->note ? ' · note: '.$text->note : ''),
+                $items->push(['type' => 'event', 'body' => $text->isReserveText()
+                    ? 'Reserved for '.$text->remind_on->format('D, M j').' by '.($text->scheduler?->displayName() ?? 'a CRA').' · follow-ups wait · the reserve text goes out that day'
+                    : ($text->scheduler?->displayName() ?? 'A CRA').' scheduled a follow-up for '.$text->remind_on->format('M j').($text->note ? ' · note: '.$text->note : ''),
                     'at' => CarbonImmutable::parse($text->created_at), 'meta' => '']);
             } elseif ($text->isFollowUp() && $text->note) {
                 // Added or moved by the customer's reply ("Said they still have stock").
@@ -630,7 +638,7 @@ class SmsConversations
 
         $steps = [$step($reminder, 'Reminder')];
         foreach ($followUps as $followUp) {
-            $steps[] = $step($followUp, $followUp->scheduled_by ? 'Follow-up (scheduled)' : $ordinal($followUp->follow_up_number).' follow-up');
+            $steps[] = $step($followUp, $followUp->isReserveText() ? 'Reserve text' : ($followUp->scheduled_by ? 'Follow-up (scheduled)' : $ordinal($followUp->follow_up_number).' follow-up'));
         }
 
         // The next automatic follow-up, not added yet: 7 days after the last text sent, if they still haven't reordered.
