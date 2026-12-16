@@ -91,7 +91,7 @@ class SmsTextsStrip
      *
      * @return array{state: string, since: ?CarbonImmutable}
      */
-    private static function phone(User $cra, CarbonImmutable $dayStart): array
+    public static function phone(User $cra, CarbonImmutable $dayStart): array
     {
         if (SmsSender::linkFor($cra) === null) {
             return ['state' => 'unlinked', 'since' => null];

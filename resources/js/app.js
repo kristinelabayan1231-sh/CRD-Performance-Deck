@@ -1,5 +1,6 @@
 import { initAccountLists } from './account-list';
 import { initAiFlow } from './ai-flow';
+import { initCraAlerts } from './cra-alerts';
 import { initCraOrders } from './cra-orders';
 import { initCustomers } from './customers';
 import { initCvrTracker } from './cvr-tracker';
@@ -32,6 +33,7 @@ import { initTooltips } from './tooltip';
 document.addEventListener('DOMContentLoaded', () => {
     initTheme();
     initShell();
+    initCraAlerts();
     initPageLoader();
     initTabs();
     initTooltips();
