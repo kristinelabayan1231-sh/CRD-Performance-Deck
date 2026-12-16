@@ -11,6 +11,7 @@ use App\Http\Controllers\CallRecordingSettingController;
 use App\Http\Controllers\CancelledOrderController;
 use App\Http\Controllers\ConnectionCheckController;
 use App\Http\Controllers\ConversionBreakdownController;
+use App\Http\Controllers\CraAlertSettingsController;
 use App\Http\Controllers\CraDashboardController;
 use App\Http\Controllers\CraGrossSalesController;
 use App\Http\Controllers\CraScheduleController;
@@ -250,6 +251,8 @@ Route::middleware(['auth', EnsureUserIsActive::class])->group(function () {
         Route::patch('/replies/{smsReply}', [SmsReplyController::class, 'handle'])->name('replies.handle');
         Route::post('/replies/{smsReply}/call', [SmsReplyController::class, 'call'])->middleware('throttle:20,1')->name('replies.call');
         Route::get('/reorder-alerts', [SmsReplyController::class, 'alerts'])->middleware('throttle:30,1')->name('reorder-alerts');
+        // Sound alerts: each user's own settings (bell → Sound settings).
+        Route::patch('/alert-settings', [CraAlertSettingsController::class, 'update'])->middleware('throttle:30,1')->name('alert-settings.update');
 
         // Each CRA's own templates and name in texts (SmsTemplateController keeps a CRA to hers).
         Route::prefix('templates')->name('templates.')->group(function () {

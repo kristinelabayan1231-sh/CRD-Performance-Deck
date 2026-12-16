@@ -8,8 +8,42 @@
         @endif
 
         @if ($cra)
-            {{-- Same search and filters as the Segmentation Tracker, in one bar --}}
-            <div class="mb-3 shrink-0 rounded-2xl border border-line bg-white p-2" data-goal-panel="day" @if ($goalView !== 'day') hidden @endif>@include('segmentation._filters', ['filtersRoute' => 'exclusive-leads.index', 'oneCraAtATime' => true, 'craInHeader' => true, 'leadsOf' => \App\Support\WorkingDate::leadDayFor($day), 'rangeHint' => "Leads on the lists of every day in this range."])</div>
+            {{-- One toolbar: the day, search, Filters (priority, product, days) with chips, columns --}}
+            @php($leadsOf = \App\Support\WorkingDate::leadDayFor($day))
+            @php($oneDay = ! $search && ! $range && ! $wholeMonth)
+            @php($removeUrl = fn (array $off) => request()->fullUrlWithQuery([...$off, 'page' => null, 'processed_page' => null]))
+            @php($trackerChips = array_values(array_filter([
+                $filters['type'] ? [\App\Models\Lead::TYPES[$filters['type']] ?? $filters['type'], $removeUrl(['type' => null])] : null,
+                $filters['product'] ? [$filters['product'], $removeUrl(['product' => null])] : null,
+                $range ? [\App\Http\Controllers\SegmentationController::periodLabel(...$range), $removeUrl(['from' => null, 'to' => null])] : null,
+                $wholeMonth ? ['Whole '.$month->format('F'), $removeUrl(['view' => null])] : null,
+            ])))
+            <div data-goal-panel="day" @if ($goalView !== 'day') hidden @endif>
+                @include('exclusive-leads._toolbar', ['bar' => [
+                    'action' => route('exclusive-leads.index'),
+                    'dayParam' => 'date',
+                    'day' => $oneDay ? $day : null,
+                    'today' => $today,
+                    'min' => $cra->exclusive_from,
+                    'dayLabel' => match (true) { (bool) $search => 'All days', (bool) $range => \App\Http\Controllers\SegmentationController::periodLabel(...$range), $wholeMonth => $month->format('F Y'), default => null },
+                    'dayNote' => $oneDay && ! $leadsOf->isSameDay($day) ? 'leads of '.$leadsOf->format('M j') : null,
+                    'searchName' => 'q',
+                    'search' => $search,
+                    'placeholder' => 'Name, number or order #',
+                    'hidden' => ['cra' => $cra->id, 'date' => $oneDay ? $day->toDateString() : null, 'month' => $wholeMonth ? $month->format('Y-m') : null, 'view' => $wholeMonth ? 'month' : null],
+                    'filters' => 'exclusive-leads._filters-panel',
+                    'filtersCount' => count($trackerChips),
+                    'chips' => $trackerChips,
+                    'after' => 'segmentation._column-picker',
+                ]])
+                {{-- Texts sent: the CRA's texts on this day, with the sending controls --}}
+                @php($strip = $readOnly ? null : \App\Support\SmsTextsStrip::for(auth()->user(), $cra, $oneDay ? $day : $today))
+                {{-- The lists' Tick all / Untick all use the same day counts --}}
+                @php($sendBar = $strip['bar'] ?? null)
+                @if ($strip)
+                    @include('exclusive-leads._texts-strip')
+                @endif
+            </div>
         @endif
 
         @if ($readOnly)
@@ -241,17 +275,11 @@
             @php($quota = $dayMetrics['quota'])
             @php($dayAov = $dayMetrics['aov'])
             <section aria-label="The day's goals" class="mb-3 overflow-hidden rounded-2xl border border-line bg-white">
-                <div class="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2.5">
-                    {{-- The day and its lead day are in the day picker above; only the count here --}}
-                    <h2 class="text-sm font-semibold">{{ number_format($dayMetrics['listed']) }} {{ \Illuminate\Support\Str::plural('lead', $dayMetrics['listed']) }} <span class="font-normal text-muted">on this day's list</span>
-                        @if ($dayMetrics['is_history'])
-                            <span class="ml-1 rounded-full bg-canvas px-2 py-0.5 text-xs font-semibold text-muted">History · leads she already had</span>
-                        @endif
-                    </h2>
-                    <a href="{{ route('exclusive-leads.index', [...$kept, 'date' => $day->toDateString(), 'goals' => 'month']) }}#month-list-title" class="text-sm font-semibold text-gold-text hover:underline">See the whole month's list →</a>
-                </div>
-                {{-- One row of tiles, as the Segmentation Tracker's: each goal's figure in its chart colour, then the day's mix --}}
-                <div class="grid sm:grid-cols-2 xl:grid-cols-[repeat(4,minmax(0,1fr))_minmax(0,1.6fr)]">
+                @if ($dayMetrics['is_history'])
+                    <p class="border-b border-line px-4 py-2 text-xs text-muted"><span class="rounded-full bg-canvas px-2 py-0.5 font-semibold">History</span> leads she already had</p>
+                @endif
+                {{-- One row: the four goals, then the day's mix by priority --}}
+                <div class="grid sm:grid-cols-2 xl:grid-cols-[repeat(4,minmax(0,1fr))_minmax(0,1.25fr)]">
                     <dl class="contents">
                         @foreach ([
                             ['Leads worked', number_format($dayMetrics['worked']), '/ '.number_format($dayMetrics['listed']), $dayMetrics['left'] > 0 ? number_format($dayMetrics['left']).' left'.($day->isSameDay($today) ? ' for tomorrow' : '') : ($dayMetrics['listed'] > 0 ? 'All handled' : 'Nothing listed'), $dayMetrics['worked'], $dayMetrics['listed'], 'bg-brand-500'],
@@ -260,16 +288,18 @@
                             ['AOV', $dayAov !== null ? '₱'.number_format($dayAov) : '—', '/ ₱'.number_format($targets['high_aov_min']), $dayAov === null ? 'No orders yet' : ($dayAov >= $targets['high_aov_min'] ? 'Meets ₱'.number_format($targets['high_aov_min']) : '₱'.number_format($targets['high_aov_min'] - $dayAov).' below ₱'.number_format($targets['high_aov_min'])), $dayAov ?? 0, $targets['high_aov_min'], 'bg-violet'],
                         ] as [$label, $value, $of, $note, $done, $goal, $bar])
                             <div class="border-b border-line px-4 py-3 xl:border-r xl:border-b-0">
-                                <dt class="text-xs font-semibold text-ink">{{ $label }}</dt>
-                                <dd @class(['font-display text-2xl font-bold tabular-nums', ['text-ink', 'text-teal-700', 'text-[#ea580c]', 'text-violet'][$loop->index]])>{{ $value }} @if ($of)<small class="text-sm font-semibold text-muted">{{ $of }}</small>@endif</dd>
-                                <dd class="my-1 h-1.5 overflow-hidden rounded-full bg-line" aria-hidden="true"><span class="block h-full rounded-full {{ $bar }}" style="width: {{ $goal > 0 ? min(100, $done / $goal * 100) : 0 }}%"></span></dd>
+                                <dt class="text-xs font-semibold text-muted">{{ $label }}</dt>
+                                <dd class="font-display text-2xl font-extrabold text-ink tabular-nums">{{ $value }} @if ($of)<small class="font-sans text-sm font-semibold text-muted">{{ $of }}</small>@endif</dd>
+                                <dd class="my-2 h-1.5 overflow-hidden rounded-full bg-canvas" aria-hidden="true"><span class="block h-full rounded-full" style="width: {{ $goal > 0 ? min(100, $done / $goal * 100) : 0 }}%; background-color: #ffc21a"></span></dd>
                                 <dd class="text-xs text-muted">{{ $note }}</dd>
                             </div>
                         @endforeach
                     </dl>
                     <div class="px-4 py-3">
-                        <p class="mb-1.5 text-xs font-semibold text-ink">Daily mix by priority</p>
-                        @include('exclusive-leads._mix', ['mix' => $dayMetrics['mix']])
+                        <p class="mb-2 flex items-baseline justify-between gap-2 text-xs font-semibold text-muted">Mix by priority
+                            <a href="{{ route('exclusive-leads.index', [...$kept, 'date' => $day->toDateString(), 'goals' => 'month']) }}#month-list-title" class="font-semibold text-gold-text hover:underline">Month's list →</a>
+                        </p>
+                        @include('exclusive-leads._mix', ['mix' => $dayMetrics['mix'], 'onlyUsed' => true])
                         @if ($dayMetrics['pos'] > 0)
                             <p class="mt-1.5 text-xs text-muted">Plus {{ number_format($dayMetrics['pos']) }} of her own POS {{ \Illuminate\Support\Str::plural('sale', $dayMetrics['pos']) }}, not counted in the quota.</p>
                         @endif
@@ -278,12 +308,6 @@
             </section>
             @endif
             </div>
-            @endif
-
-            {{-- The CRA's texts today: the same sending as Today's texts --}}
-            @php($sendBar = $readOnly ? null : \App\Support\SmsSendBar::for(auth()->user(), $cra))
-            @if ($sendBar)
-                <div data-goal-panel="day" @if ($goalView !== 'day') hidden @endif>@include('segmentation._send-bar')</div>
             @endif
 
             @php($lockAssignee = true)

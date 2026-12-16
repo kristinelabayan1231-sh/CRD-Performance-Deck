@@ -79,13 +79,13 @@ class OptedOutTest extends TestCase
             ->assertSee('Dante Cruz')->assertDontSee('Benjamin Tolentino');
     }
 
-    public function test_the_tab_sits_before_ready_to_order_on_the_exclusive_lead_tracker(): void
+    public function test_the_tab_sits_under_more_after_the_daily_tabs_on_the_exclusive_lead_tracker(): void
     {
         $this->regina->update(['exclusive_from' => '2026-11-01', 'exclusive_tag_id' => 768, 'exclusive_tag_name' => 'CRD - Regina (EXCLUSIVE LEADS)']);
         $this->optedOut('9170000001', 'Benjamin Tolentino', $this->regina, 'Replied STOP');
 
         $this->actingAs($this->regina)->get(route('sms-reminders.opted-out.index'))->assertOk()
-            ->assertSeeInOrder(['Exclusive Lead Tracker', 'Conversations', 'Opted out', 'Ready to order', 'Replied STOP']);
+            ->assertSeeInOrder(['Exclusive Lead Tracker', 'Conversations', 'Ready to order', 'Orders Confirmed', 'data-more-tabs', 'Opted out', 'Replied STOP'], false);
     }
 
     public function test_allowing_texts_again_takes_the_customer_off_the_list(): void

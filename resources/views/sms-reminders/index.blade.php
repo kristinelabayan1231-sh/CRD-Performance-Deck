@@ -38,6 +38,64 @@
             </div>
         @endunless
 
+        @if ($onExclusiveTracker && ! request()->boolean('embed'))
+            {{-- The Exclusive Lead Tracker's Texts: its toolbar and texts strip, then the list's own filters --}}
+            @include('exclusive-leads._toolbar', ['bar' => [
+                'action' => route('sms-reminders.index'), 'dayParam' => 'date', 'day' => $day, 'today' => $today,
+                'hidden' => ['cra' => request('cra'), 'status' => $status, 'kind' => $filters['kind'] ?? null, 'per_page' => request('per_page')],
+            ]])
+            @php($strip = $cra ? \App\Support\SmsTextsStrip::for(auth()->user(), $cra, $day) : null)
+            @if ($strip)
+                @include('exclusive-leads._texts-strip')
+            @else
+                {{-- All CRAs: the counts, and "pick a CRA" to send --}}
+                @include('sms-reminders._sending')
+            @endif
+            @php($pill = 'flex h-9 items-center gap-1.5 rounded-full border px-3.5 text-[0.8125rem] font-semibold whitespace-nowrap tabular-nums')
+            @php($kind = $filters['kind'] ?? null)
+            <div class="flex flex-wrap items-center gap-2" aria-label="Show">
+                <nav class="flex flex-wrap gap-1" aria-label="Status">
+                    @foreach (['' => ['All', $counts['all']], 'sent' => ['Sent', $counts['sent']], 'send' => ['In queue', $counts['toSend']], 'failed' => ['Failed', $counts['failed']], 'out' => ['Left out', $counts['excluded'] + $counts['skipped']]] as $value => [$name, $count])
+                        <a href="{{ request()->fullUrlWithQuery(['status' => $value ?: null, 'page' => null]) }}" @if (($status ?? '') === $value) aria-current="page" @endif
+                           @class([$pill, 'border-ink bg-ink text-white [&>b]:text-brand-500' => ($status ?? '') === $value, 'border-[#d9d9d6] bg-white text-ink hover:border-ink [&>b]:text-muted' => ($status ?? '') !== $value])>{{ $name }} <b>{{ number_format($count) }}</b></a>
+                    @endforeach
+                </nav>
+                <span class="h-6 w-px bg-line" aria-hidden="true"></span>
+                <nav class="flex flex-wrap gap-1" aria-label="Kind">
+                    @foreach (['' => 'Both', RestockReminder::REMINDER => 'First texts', RestockReminder::FOLLOW_UP => 'Follow-ups'] as $value => $name)
+                        <a href="{{ request()->fullUrlWithQuery(['kind' => $value ?: null, 'page' => null]) }}" @if (($kind ?? '') === $value) aria-current="page" @endif
+                           @class([$pill, 'h-8 border-ink bg-ink text-white' => ($kind ?? '') === $value, 'h-8 border-[#d9d9d6] bg-white text-ink hover:border-ink' => ($kind ?? '') !== $value])>{{ $name }}</a>
+                    @endforeach
+                </nav>
+                <div class="ml-auto flex items-center gap-2">
+                    @if ($isToday && $failedIds)
+                        <form method="POST" action="{{ route('sms-reminders.bulk') }}"
+                              onsubmit="return confirm(@js('Send the '.count($failedIds).' failed texts again? Some may have gone out already: check the phone first.'))">
+                            @csrf
+                            @foreach ($failedIds as $id)
+                                <input type="hidden" name="ids[]" value="{{ $id }}">
+                            @endforeach
+                            <input type="hidden" name="date" value="{{ $day->toDateString() }}">
+                            <input type="hidden" name="cra" value="{{ $craId }}">
+                            <input type="hidden" name="include" value="1">
+                            <button type="submit" class="{{ $pill }} border-[#d9d9d6] bg-white text-ink hover:border-ink">Retry failed · {{ number_format(count($failedIds)) }}</button>
+                        </form>
+                    @endif
+                    <form method="GET" action="{{ route('sms-reminders.index') }}">
+                        @foreach (request()->except(['per_page', 'page']) as $name => $value)
+                            @if (is_string($value))<input type="hidden" name="{{ $name }}" value="{{ $value }}">@endif
+                        @endforeach
+                        <label class="flex items-center gap-2 text-xs font-semibold text-muted">Per page
+                            <select name="per_page" onchange="{{ $submit }}" class="{{ $control }} text-ink">
+                                @foreach ($perPageOptions as $option)
+                                    <option value="{{ $option }}" @selected($perPage === $option)>{{ $option }}</option>
+                                @endforeach
+                            </select>
+                        </label>
+                    </form>
+                </div>
+            </div>
+        @else
         <form method="GET" action="{{ route('sms-reminders.index') }}" class="flex flex-wrap items-end gap-3 rounded-2xl border border-line bg-white p-4" aria-label="Day and CRA">
             <label class="flex flex-col gap-1.5 text-xs font-semibold tracking-wide text-muted uppercase">
                 Reminder day
@@ -81,6 +139,7 @@
         </form>
 
         @include('sms-reminders._sending')
+        @endif
 
         <x-panel title="Customers" icon="users" bodyClass="p-0" :tinted="false">
             <x-slot:badges>

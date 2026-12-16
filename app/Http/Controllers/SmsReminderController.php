@@ -38,6 +38,7 @@ class SmsReminderController extends Controller
             'date' => ['nullable', 'date_format:Y-m-d'],
             'cra' => ['nullable', 'integer'],
             'status' => ['nullable', Rule::in(['send', 'follow', 'sent', 'out', 'failed'])],
+            'kind' => ['nullable', Rule::in([RestockReminder::REMINDER, RestockReminder::FOLLOW_UP])],
             'per_page' => ['nullable', 'integer', Rule::in(self::PER_PAGE)],
         ]);
         $perPage = (int) ($filters['per_page'] ?? self::PER_PAGE[0]);
@@ -55,6 +56,7 @@ class SmsReminderController extends Controller
             ->when(($filters['status'] ?? null) === 'sent', fn (Builder $query) => $query->where('status', RestockReminder::SENT))
             ->when(($filters['status'] ?? null) === 'out', fn (Builder $query) => $query->whereIn('status', [RestockReminder::EXCLUDED, RestockReminder::SKIPPED]))
             ->when(($filters['status'] ?? null) === 'failed', fn (Builder $query) => $query->where('status', RestockReminder::FAILED))
+            ->when($filters['kind'] ?? null, fn (Builder $query, string $kind) => $query->where('kind', $kind))
             ->with(['cra', 'scheduler'])->withCount('manualMessages')->withMax('manualMessages', 'sent_at')
             ->orderByRaw("case status when 'queued' then 0 when 'pending' then 1 when 'failed' then 2 when 'sent' then 3 when 'excluded' then 4 else 5 end")
             // The same order Send now takes them in when it sends only some: earlier days' first.
@@ -88,6 +90,8 @@ class SmsReminderController extends Controller
             'perPageOptions' => self::PER_PAGE,
             'lastTexted' => $lastTexted,
             'counts' => $reminders->dayCounts($day, $craId),
+            // Retry failed (one CRA's day): ticks them again, as ticking each one does.
+            'failedIds' => $craId ? (clone $base)->where('status', RestockReminder::FAILED)->pluck('id')->all() : [],
             'replies' => app(SmsConversations::class)->toAnswerCount($craId),
             'enabled' => SmsSettings::enabled(),
             // Ready once the phone link is set and the phone has confirmed a text went out.

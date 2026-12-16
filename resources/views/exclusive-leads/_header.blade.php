@@ -34,7 +34,7 @@
         'leads' => array_values(array_filter([
             ['Day', $onTracker ? null : route('exclusive-leads.index', $craQuery), $sub === 'day', null, 'day'],
             ['Month', $onTracker ? null : route('exclusive-leads.index', [...$craQuery, 'goals' => 'month']), $sub === 'month', null, 'month'],
-            $canSms ? ['Texts today', route('sms-reminders.index', $craQuery), $sub === 'texts', null, null] : null,
+            $canSms ? ['Texts', route('sms-reminders.index', $craQuery), $sub === 'texts', null, null] : null,
             $headerCra?->is($headerUser) && $headerUser->can('segmentation.view') ? ['Weekly Segmentation', route('segmentation.weekly'), false, null, null] : null,
         ])),
         'conversations' => array_values(array_filter([
@@ -85,13 +85,14 @@
         </div>
     </div>
 
-    {{-- The tabs, right under the title --}}
-    <nav class="flex flex-wrap self-start rounded-full border border-line bg-white p-1" aria-label="Tracker sections">
-        @foreach ($tabs as [$label, $href, $active, $badge, $icon])
+    {{-- The tabs, right under the title: the four used every day, Opted out and AI Performance under More --}}
+    @php([$moreTabs, $mainTabs] = collect($tabs)->partition(fn (array $tab) => in_array($tab[0], ['Opted out', 'AI Performance'], true)))
+    @php($moreActive = $moreTabs->first(fn (array $tab) => $tab[2]))
+    <nav class="flex flex-wrap items-center self-start rounded-full border border-line bg-white p-1" aria-label="Tracker sections">
+        @foreach ($mainTabs as [$label, $href, $active, $badge, $icon])
             <a href="{{ $href }}" @if ($active) aria-current="page" @endif
                @class(['flex h-9 items-center gap-2 rounded-full px-4 text-sm font-semibold whitespace-nowrap transition-colors',
                    'bg-ink text-white' => $active, 'text-ink hover:bg-canvas' => ! $active])>
-                <svg @class(['size-4', 'text-brand-500' => $active]) fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{ $icon }}"/></svg>
                 {{ $label }}
                 @if ($badge)
                     <span title="{{ match ($label) { 'Ready to order' => 'Customers waiting for their order', 'Opted out' => 'Customers who get no texts', 'Orders Confirmed' => 'Orders from our texts this month', default => 'Replies to answer' } }}" @class(['grid min-w-5 place-items-center rounded-full px-1.5 text-xs font-bold tabular-nums',
@@ -100,6 +101,27 @@
                 @endif
             </a>
         @endforeach
+        @if ($moreTabs->isNotEmpty())
+            <details class="relative" data-more-tabs>
+                <summary @class(['flex h-9 cursor-pointer list-none items-center gap-1.5 rounded-full px-4 text-sm font-semibold whitespace-nowrap transition-colors [&::-webkit-details-marker]:hidden',
+                    'bg-ink text-white' => $moreActive, 'text-ink hover:bg-canvas' => ! $moreActive])>
+                    {{ $moreActive[0] ?? 'More' }}
+                    <svg class="size-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="m6 9 6 6 6-6"/></svg>
+                </summary>
+                <div class="absolute left-0 z-40 mt-2 grid w-56 gap-0.5 rounded-2xl border border-line bg-white p-1.5 shadow-xl">
+                    @foreach ($moreTabs as [$label, $href, $active, $badge, $icon])
+                        <a href="{{ $href }}" @if ($active) aria-current="page" @endif
+                           @class(['flex h-10 items-center gap-2.5 rounded-xl px-3 text-sm font-semibold', 'bg-canvas' => $active, 'hover:bg-canvas' => ! $active])>
+                            <svg class="size-4 text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{ $icon }}"/></svg>
+                            {{ $label }}
+                            @if ($badge)
+                                <span class="ml-auto rounded-full bg-[#ececea] px-1.5 text-xs font-bold tabular-nums">{{ number_format($badge) }}</span>
+                            @endif
+                        </a>
+                    @endforeach
+                </div>
+            </details>
+        @endif
     </nav>
 
     {{-- The open tab's sub-tabs, and the CRA picker always on the right --}}

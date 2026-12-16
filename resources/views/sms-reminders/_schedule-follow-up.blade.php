@@ -5,7 +5,7 @@
     $formId = 'schedule-'.$phoneKey.'-'.($idSuffix ?? 'x');
 @endphp
 <details class="relative">
-    <summary class="flex h-9 cursor-pointer list-none items-center rounded-lg border border-brand-200 bg-brand-50 px-3 text-xs font-semibold text-brand-700 hover:border-brand-400">{{ $label ?? 'Schedule follow-up' }}</summary>
+    <summary class="flex h-9 cursor-pointer list-none items-center rounded-full border border-brand-200 bg-brand-50 px-3.5 text-xs font-semibold text-gold-text hover:border-brand-400 [&::-webkit-details-marker]:hidden">{{ $label ?? 'Schedule follow-up' }}</summary>
     <form id="{{ $formId }}" method="POST" action="{{ route('sms-reminders.follow-ups.store', $phoneKey) }}"
           class="absolute right-0 z-20 mt-2 grid w-72 gap-3 rounded-xl border border-line bg-white p-4 text-left shadow-lg">
         @csrf

@@ -1,4 +1,4 @@
-{{-- Leads by priority as one bar with a labelled legend. $mix: source => count. --}}
+{{-- Leads by priority as one bar with a labelled legend. $mix: source => count; $onlyUsed leaves the empty ones out of the legend. --}}
 @php($total = array_sum($mix))
 @php($parts = [
     'leftover' => ['Leftover', 'bg-brand-200'],
@@ -25,6 +25,8 @@
     @endif
     <ul class="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
         @foreach ($parts as $key => [$label, $color])
+            {{-- $onlyUsed: the legend lists only the priorities on the list --}}
+            @continue(($onlyUsed ?? false) && ($mix[$key] ?? 0) === 0)
             <li class="flex items-center gap-1.5"><span aria-hidden="true" class="size-2 rounded-full {{ $color }}"></span>{{ $label }} <strong class="text-ink tabular-nums">{{ number_format($mix[$key] ?? 0) }}</strong></li>
         @endforeach
     </ul>
