@@ -336,6 +336,18 @@ class SmsAiAgentTest extends TestCase
         $this->assertSame(SmsReply::YES, SmsReply::sole()->kind);
     }
 
+    public function test_hm_discount_read_as_unclear_still_gets_her_promos(): void
+    {
+        $this->text('09170000001');
+        $this->promos();
+        $this->brain->says('unclear', ['summary' => 'Unclear if she wants the discount or is asking about it']);
+
+        $this->reply('09170000001', 'Hm discount');
+
+        $this->assertStringContainsString('1) 2 box + 1 free - P899', $this->textsSent()[0]);
+        $this->assertSame([SmsAiFlow::OFFERED, SmsReply::YES], [$this->flow()->stage, SmsReply::sole()->kind]);
+    }
+
     public function test_a_yes_with_a_question_and_no_promos_goes_to_ready_to_order_not_needs_an_answer(): void
     {
         $this->text('09170000001');

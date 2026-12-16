@@ -673,8 +673,8 @@ class SmsAiAgent
         - wants_call: they ask to be called ("call po kayo", "tawagan nyo po ako", "pa-call po").
         - needs_cra: any question (how to take it, ingredients, delivery, health, side effects), prices or discounts not
           in the promos sent, complaints, refunds, missing or wrong deliveries, anything else a person must answer. But a
-          yes that asks the price or the promo before we sent any ("yes, how much?", "magkano po?", "oo, anong promo?")
-          is ready_to_order: our promos answer it.
+          yes or a question about the price, discount or promo before we sent any ("yes, how much?", "magkano po?", "hm
+          discount" (hm = how much), "oo, anong promo?") is ready_to_order: our promos answer it.
         - unclear: you can't tell what they mean.
 
         promo_number only for a number of the promos sent. items only when they name a quantity; product is the product's

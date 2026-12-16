@@ -69,9 +69,10 @@ class SmsAiOrderFlow
      */
     private function fresh(array $state, array $decision, array $ctx): array
     {
-        // "Yes, how much?" / "Magkano po?": they want it and ask the price; the promos in effect answer it (none: to the
-        // CRA's Ready to order). Any other yes with a question ("Yes, COD po ba?") goes to Ready to order for her call.
-        if ($decision['category'] === 'needs_cra' && self::asksPrice($ctx['body'])) {
+        // "Yes, how much?" / "Magkano po?" / "Hm discount": they want it and ask the price; the promos in effect answer it
+        // (none: to the CRA's Ready to order), whether the AI read it as a question or as unclear. Any other yes with a
+        // question ("Yes, COD po ba?") goes to Ready to order for her call.
+        if (in_array($decision['category'], ['needs_cra', 'unclear', 'no_promo'], true) && self::asksPrice($ctx['body'])) {
             return $ctx['promos'] !== [] ? $this->startOrder(self::blank(), $ctx) : $this->handOver($state, $decision['summary'] ?: 'Asked the price', $ctx, ordering: true);
         }
         if ($decision['category'] === 'needs_cra' && self::saysYes($ctx['body'])) {
