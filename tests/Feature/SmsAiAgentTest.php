@@ -626,6 +626,18 @@ class SmsAiAgentTest extends TestCase
         $this->assertSame([SmsReply::LATER, '2026-11-27'], [$reply->kind, $reply->follow_up_on->toDateString()]);
     }
 
+    public function test_a_customer_who_will_order_next_time_is_told_to_text_us_and_followed_up_without_being_told_when(): void
+    {
+        $this->text('09170000001');
+        $this->brain->says('later', []);
+
+        $this->reply('09170000001', 'mayron pa po next time na lang po ako mag oorder. salamat po.');
+
+        $this->assertSame(['Salamat Maria. Text ka lang dito sa number na to kapag gusto mo na umorder. - Gina'], $this->textsSent());
+        $reply = SmsReply::sole();
+        $this->assertSame([SmsReply::LATER, '2026-11-27'], [$reply->kind, $reply->follow_up_on->toDateString()]);
+    }
+
     public function test_a_product_question_or_feedback_goes_to_the_cra_with_no_text_from_the_ai(): void
     {
         $this->text('09170000001');
