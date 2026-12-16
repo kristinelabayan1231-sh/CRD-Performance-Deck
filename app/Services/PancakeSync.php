@@ -10,6 +10,7 @@ use App\Models\PancakeEngagement;
 use App\Models\PancakeOrder;
 use App\Models\PancakePage;
 use App\Support\BackgroundArtisan;
+use App\Support\ChangedRows;
 use App\Support\WorkingDate;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
@@ -35,6 +36,11 @@ class PancakeSync
 
     /** How old (minutes) a day's sync may be before pages and the dashboard refresh it. */
     public const FRESH_MINUTES = 10;
+
+    /** The columns an order sync saves (besides updated_at); a saved order is rewritten only when one of them changed. */
+    private const ORDER_COLUMNS = ['ordered_on', 'ordered_at', 'seller_pancake_id', 'seller_name', 'customer_name', 'phone_number',
+        'phone_key', 'status', 'status_name', 'total_price', 'total_discount', 'items_total', 'items', 'non_crd', 'tsd_upsell', 'page_name',
+        'page_id', 'conversation_id', 'tags', 'conversion_type'];
 
     /** A full day's sync can take over ten minutes; its lock outlasts it. */
     private const SYNC_LOCK_SECONDS = 1800;
@@ -260,11 +266,16 @@ class PancakeSync
             $before = PancakeOrder::whereIn('pancake_order_id', $chunk->pluck('pancake_order_id'))->pluck('status', 'pancake_order_id')->all();
             OrderStatusChange::recordLeaving($before, $chunk->pluck('status', 'pancake_order_id')->all());
 
+            // Only new orders and ones that changed: the every-minute sync sees most of the day's orders again.
+            $changed = ChangedRows::only(PancakeOrder::class, $chunk->values()->all(), 'pancake_order_id', self::ORDER_COLUMNS);
+            if ($changed === []) {
+                continue;
+            }
+
             PancakeOrder::upsert(
-                $chunk->map(fn (array $row) => [...$row, 'created_at' => $now, 'updated_at' => $now])->all(),
+                array_map(fn (array $row) => [...$row, 'created_at' => $now, 'updated_at' => $now], $changed),
                 ['pancake_order_id'],
-                ['ordered_on', 'ordered_at', 'seller_pancake_id', 'seller_name', 'customer_name', 'phone_number',
-                    'phone_key', 'status', 'status_name', 'total_price', 'total_discount', 'items_total', 'items', 'non_crd', 'tsd_upsell', 'page_name', 'page_id', 'conversation_id', 'tags', 'conversion_type', 'updated_at'],
+                [...self::ORDER_COLUMNS, 'updated_at'],
             );
         }
     }
@@ -551,10 +562,13 @@ class PancakeSync
             ];
         })->values();
 
+        $columns = ['tracking_number', 'customer_name', 'phone_number', 'product_raw', 'qty', 'delivered_date'];
         foreach ($rows->chunk(500) as $chunk) {
-            DeliveredOrder::upsert($chunk->values()->all(), ['order_id'], [
-                'tracking_number', 'customer_name', 'phone_number', 'product_raw', 'qty', 'delivered_date', 'updated_at',
-            ]);
+            // Only new deliveries and ones that changed: the same day is synced again and again.
+            $changed = ChangedRows::only(DeliveredOrder::class, $chunk->values()->all(), 'order_id', $columns);
+            if ($changed !== []) {
+                DeliveredOrder::upsert($changed, ['order_id'], [...$columns, 'updated_at']);
+            }
         }
 
         return $rows->count();

@@ -9,6 +9,7 @@ use App\Models\LeadMove;
 use App\Models\Role;
 use App\Models\User;
 use App\Support\BackgroundArtisan;
+use App\Support\ChangedRows;
 use App\Support\NicheRules;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Arr;
@@ -161,11 +162,14 @@ class LeadGenerator
             ])
             ->unique('order_id')
             ->chunk(500)
-            ->each(fn (Collection $chunk) => DeliveredOrder::upsert(
-                $chunk->values()->all(),
-                ['order_id'],
-                ['tracking_number', 'customer_name', 'phone_number', 'product_raw', 'qty', 'delivered_date', 'consumption_days_per_unit', 'source', 'updated_at'],
-            ));
+            ->each(function (Collection $chunk) {
+                // Only new deliveries and ones that changed: each lead run sees the same deliveries again.
+                $columns = ['tracking_number', 'customer_name', 'phone_number', 'product_raw', 'qty', 'delivered_date', 'consumption_days_per_unit', 'source'];
+                $changed = ChangedRows::only(DeliveredOrder::class, $chunk->values()->all(), 'order_id', $columns);
+                if ($changed !== []) {
+                    DeliveredOrder::upsert($changed, ['order_id'], [...$columns, 'updated_at']);
+                }
+            });
     }
 
     /**

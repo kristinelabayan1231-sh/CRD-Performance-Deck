@@ -403,7 +403,10 @@ class ExclusiveLeads
                 ])->values()->all());
             }
 
-            ExclusiveReservedLead::where('user_id', $cra->id)->update(['month' => $month]);
+            // Only rows on another month: the rest already say this month (rewriting them was millions of updates).
+            ExclusiveReservedLead::where('user_id', $cra->id)
+                ->where('month', '!=', $month)
+                ->update(['month' => $month]);
         });
     }
 
