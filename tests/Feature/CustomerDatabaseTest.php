@@ -462,4 +462,29 @@ class CustomerDatabaseTest extends TestCase
         $this->get(route('customers.index'))->assertViewHas('counts', fn ($counts) => $counts['all'] === 3)->assertSee('Xavi Lim');
         $this->get(route('customers.index', ['segment' => 'possible_match', 'search' => '']))->assertViewHas('customers', fn ($page) => $page->total() === 2);
     }
+
+    public function test_the_warm_up_skips_working_it_out_again_until_an_order_changes(): void
+    {
+        $this->delivered('W1', 'crd', 'Wena Cruz', '9170000003', '2026-10-01', pos: [1500, 3, null, []]);
+        $this->artisan('customers:warm-cache')->expectsOutputToContain('cache ready')->assertSuccessful();
+
+        $this->travel(2)->minutes();
+        $this->artisan('customers:warm-cache')->expectsOutputToContain('nothing changed')->assertSuccessful();
+
+        // A changed Pancake order (its status) is worked out at the next run, as before.
+        $this->travel(2)->minutes();
+        PancakeOrder::firstWhere('pancake_order_id', 'W1')->update(['status' => 4]);
+        $this->artisan('customers:warm-cache')->expectsOutputToContain('cache ready')->assertSuccessful();
+        $this->actingAs($this->owner)->get(route('customers.index'))->assertOk()->assertViewHas('counts', fn ($counts) => $counts['all'] === 1);
+    }
+
+    public function test_the_warm_up_works_it_out_again_after_six_minutes_even_with_nothing_changed(): void
+    {
+        $this->delivered('W1', 'crd', 'Wena Cruz', '9170000003', '2026-10-01', pos: [1500, 3, null, []]);
+        $this->artisan('customers:warm-cache')->expectsOutputToContain('cache ready')->assertSuccessful();
+
+        $this->travel(6)->minutes();
+
+        $this->artisan('customers:warm-cache')->expectsOutputToContain('cache ready')->assertSuccessful();
+    }
 }
