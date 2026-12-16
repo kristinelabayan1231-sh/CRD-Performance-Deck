@@ -108,7 +108,7 @@ return [
         'ask_why' => 'Sige po {first_name}, salamat sa sagot. Pwede po malaman kung bakit hindi muna kayo o-order? Para po mas mapabuti namin ang serbisyo. - {cra_name}',
         // Their follow-up is still set (Follow up again), just not mentioned.
         'thanks_reason' => 'Naiintindihan po namin, salamat sa pag-share! - {cra_name}',
-        'later' => 'Sige po {first_name}, salamat! Ite-text ko po kayo ulit sa {date}. - {cra_name}',
+        'later' => 'Salamat {first_name}. Text ka lang dito sa number na to kapag gusto mo na umorder. - {cra_name}',
         // They'll text us themselves: their follow-up is still set, but the text doesn't say when.
         'will_text' => 'Okay {first_name}. Text ka lang kapag gusto mo na umo order. Paki save ng number na ito - {cra_name}',
         'already_ordered' => 'Salamat po {first_name}! - {cra_name}',

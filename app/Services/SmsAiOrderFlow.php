@@ -289,8 +289,9 @@ class SmsAiOrderFlow
                 SmsReply::LATER, true, followUpOn: $date, reason: $reason, event: 'Will text us: next follow-up '.$this->day($date).' (not told)');
         }
 
+        // Later: told to text when ready; the follow-up is set but not mentioned.
         return $this->result([...$state, 'stage' => SmsAiFlow::DONE], [$this->text('later', $ctx, ['{date}' => $this->day($date)])],
-            SmsReply::LATER, true, followUpOn: $date, reason: $reason, event: 'Next follow-up '.$this->day($date));
+            SmsReply::LATER, true, followUpOn: $date, reason: $reason, event: 'Next follow-up '.$this->day($date).' (not told)');
     }
 
     /**

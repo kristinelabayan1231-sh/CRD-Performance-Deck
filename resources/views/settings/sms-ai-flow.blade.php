@@ -15,7 +15,7 @@
     $texts = $flow['texts'];
     $defaultTexts = $defaults['texts'];
     $baseVars = ['{first_name}', '{cra_name}'];
-    $textVars = ['same_as_last' => ['{last_order}'], 'later' => ['{date}'], 'which_promo' => ['{choices}', '{numbers}']];
+    $textVars = ['same_as_last' => ['{last_order}'], 'which_promo' => ['{choices}', '{numbers}']];
     $quiet = $flow['quiet'];
     $kinds = [
         'sms' => ['Send SMS', 'bg-brand-500 text-ink', '<path d="M4 5h16v11H9l-5 4z"/>'],
