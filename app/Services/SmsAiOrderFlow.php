@@ -69,6 +69,16 @@ class SmsAiOrderFlow
      */
     private function fresh(array $state, array $decision, array $ctx): array
     {
+        // "Yes, how much?" / "Magkano po?" / "Hm discount": they want it and ask the price; the promos in effect answer it
+        // (none: to the CRA's Ready to order), whether the AI read it as a question or as unclear. Any other yes with a
+        // question ("Yes, COD po ba?") goes to Ready to order for her call.
+        if (in_array($decision['category'], ['needs_cra', 'unclear', 'no_promo'], true) && self::asksPrice($ctx['body'])) {
+            return $ctx['promos'] !== [] ? $this->startOrder(self::blank(), $ctx) : $this->handOver($state, $decision['summary'] ?: 'Asked the price', $ctx, ordering: true);
+        }
+        if ($decision['category'] === 'needs_cra' && self::saysYes($ctx['body'])) {
+            return $this->handOver($state, $decision['summary'] ?: 'Said yes with a question', $ctx, ordering: true);
+        }
+
         return match ($decision['category']) {
             'ready_to_order', 'picked', 'confirmed' => $this->startOrder(self::blank(), $ctx),
             'not_interested', 'reason' => $this->declined(self::blank(), $decision, $ctx),
@@ -76,6 +86,24 @@ class SmsAiOrderFlow
             'unclear', 'no_promo', 'change' => $this->handOver($state, 'Unclear', $ctx, ordering: false),
             default => $this->handOver($state, $decision['summary'] ?: 'Needs the CRA', $ctx, ordering: false),
         };
+    }
+
+    /**
+     * Whether the reply asks the price or the promo ("how much?", "magkano po", "ano promo", "presyo").
+     */
+    public static function asksPrice(string $body): bool
+    {
+        return (bool) preg_match('/\b(how\s*much|magkano|mag\s*kano|presyo|price|promo|discount|hm)\b/iu', $body);
+    }
+
+    /**
+     * Whether the reply opens with a yes (sms_reminders.yes_words, "yes po", "opo", "sige").
+     */
+    public static function saysYes(string $body): bool
+    {
+        $first = strtoupper((string) preg_split('/[^\p{L}]+/u', trim($body), 2, PREG_SPLIT_NO_EMPTY)[0] ?? '');
+
+        return $first !== '' && in_array($first, array_map('strtoupper', config('sms_reminders.yes_words')), true);
     }
 
     /**
