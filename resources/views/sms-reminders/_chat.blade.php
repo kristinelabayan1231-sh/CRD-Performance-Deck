@@ -12,66 +12,78 @@
     @else
         @php($latest = $thread['latest'])
         @unless ($compact)
-        <div class="flex flex-wrap items-start justify-between gap-3 border-b border-line px-4 py-3">
+        @php($chatButton = 'flex h-9 items-center gap-1.5 rounded-full border border-[#d9d9d6] bg-white px-3.5 text-xs font-semibold text-ink hover:border-ink')
+        {{-- The customer, with Call beside the name --}}
+        <div class="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3">
             <div class="min-w-0">
-                <h2 class="text-base font-semibold">{{ $latest->customer_name ?: 'Customer' }}</h2>
+                <h2 class="text-base font-bold">{{ $latest->customer_name ?: 'Customer' }}</h2>
                 <p class="text-xs text-muted tabular-nums">{{ \App\Models\CallRecording::dialNumber($latest->phone_number) }} · {{ $latest->products }} · CRA {{ $latest->cra?->displayName() ?? 'none' }}</p>
             </div>
             <div class="flex flex-wrap items-center gap-2">
                 @if ($canDial)
-                    @include('sms-reminders._call-button', ['callUrl' => route('sms-reminders.conversations.call', $phone), 'customer' => $latest->customer_name])
+                    @include('sms-reminders._call-button', ['callUrl' => route('sms-reminders.conversations.call', $phone), 'customer' => $latest->customer_name, 'solid' => true])
                 @endif
                 {{-- Ready to order: the order, filled in from their last Pancake order --}}
                 @isset($createOrderUrl)
-                    <a href="{{ $createOrderUrl }}" class="flex h-9 items-center gap-1.5 rounded-lg bg-brand-500 px-3 text-xs font-semibold text-ink hover:bg-brand-400">
+                    <a href="{{ $createOrderUrl }}" class="flex h-9 items-center gap-1.5 rounded-full bg-brand-500 px-3.5 text-xs font-semibold text-ink hover:bg-brand-400">
                         <svg class="size-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linejoin="round" d="M6 6h15l-1.5 9h-12zM6 6 5 3H2M9 20h.01M18 20h.01"/></svg>
                         Create order
                     </a>
                 @endisset
+            </div>
+        </div>
+        {{-- One row under it: the AI's state on the left, the customer actions on the right --}}
+        @php($aiWorks = ! $optedOut && \App\Support\SmsAiSettings::worksFor($latest->cra))
+        @if ($aiWorks || ! $optedOut)
+        <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-line px-4 py-2.5">
+            <div class="flex items-center gap-2 text-xs text-muted">
                 {{-- The AI follow-up agent answers this customer until the CRA takes the chat over; never once a CRA touched it --}}
-                @if (! $optedOut && \App\Support\SmsAiSettings::worksFor($latest->cra) && \App\Services\SmsAiAgent::chatTouchedByCra($phone))
-                    <span class="text-xs text-muted">The CRA answers this chat (she texted or answered them before)</span>
-                @elseif (! $optedOut && \App\Support\SmsAiSettings::worksFor($latest->cra))
+                @if ($aiWorks && \App\Services\SmsAiAgent::chatTouchedByCra($phone))
+                    <span>The CRA answers this chat (she texted or answered them before)</span>
+                @elseif ($aiWorks)
                     @php($takenOver = \App\Models\SmsAiTakeover::has($phone))
                     <form method="POST" action="{{ route('sms-reminders.conversations.ai-takeover', $phone) }}" class="flex items-center gap-2">
                         @csrf
                         @if ($takenOver)
                             <input type="hidden" name="back" value="1">
-                            <span class="text-xs text-muted">You answer this chat</span>
-                            <button type="submit" class="h-9 rounded-lg border border-line px-3 text-xs font-semibold hover:border-brand-400 hover:text-brand-600">Hand back to AI</button>
+                            <span>You answer this chat</span>
+                            <button type="submit" class="{{ $chatButton }}">Hand back to AI</button>
                         @else
-                            <span class="rounded-full bg-brand-500 px-2.5 py-1 text-xs font-semibold text-ink">AI is handling this chat</span>
-                            <button type="submit" class="h-9 rounded-lg border border-line px-3 text-xs font-semibold hover:border-brand-400 hover:text-brand-600">Take over</button>
+                            <span class="rounded-full bg-brand-500 px-2.5 py-1 font-bold text-ink">AI is handling this chat</span>
+                            <button type="submit" class="{{ $chatButton }}">Take over</button>
                         @endif
                     </form>
                 @endif
-                @unless ($optedOut)
-@if ($latest->reordered_at)
-<form method="POST" action="{{ route('sms-reminders.conversations.reordered.undo', $phone) }}">
-    @csrf @method('DELETE')
-    <button type="submit" title="Wrong click, or the order was cancelled: their cancelled texts come back" class="h-9 rounded-lg border border-line px-3 text-xs font-semibold hover:border-brand-400 hover:text-brand-600">Undo reordered</button>
-</form>
-@else
+            </div>
+            @unless ($optedOut)
+            <div class="flex flex-wrap items-center gap-1.5">
+                @if ($latest->reordered_at)
+                    <form method="POST" action="{{ route('sms-reminders.conversations.reordered.undo', $phone) }}">
+                        @csrf @method('DELETE')
+                        <button type="submit" title="Wrong click, or the order was cancelled: their cancelled texts come back" class="{{ $chatButton }}">Undo reordered</button>
+                    </form>
+                @else
                     <form method="POST" action="{{ route('sms-reminders.conversations.reordered', $phone) }}">
                         @csrf
-                        <button type="submit" class="h-9 rounded-lg border border-line px-3 text-xs font-semibold hover:border-brand-400 hover:text-brand-600">Mark reordered</button>
+                        <button type="submit" class="{{ $chatButton }}">Mark reordered</button>
                     </form>
-@endif
-                    @if ($thread['can_mark_ready'] && ! request()->routeIs('sms-reminders.ready.*'))
-                        <form method="POST" action="{{ route('sms-reminders.conversations.ready', $phone) }}">
-                            @csrf
-                            <input type="hidden" name="cra" value="{{ request('cra') }}">
-                            <button type="submit" title="Their reply means yes (e.g. “yes po tama po”, a Loved reaction): read it as YES so they show in Ready to order" class="flex h-9 items-center gap-1.5 rounded-lg border border-line px-3 text-xs font-semibold hover:border-brand-400 hover:text-brand-600"><svg class="size-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linejoin="round" d="M6 6h15l-1.5 9h-12zM6 6 5 3H2M9 20h.01M18 20h.01"/></svg>Mark ready to order</button>
-                        </form>
-                    @endif
-                    {{-- Reserve: they'll order on a later day (Ready to order has Change day on its card instead) --}}
-                    @unless (request()->routeIs('sms-reminders.ready.*'))
-                        @include('sms-reminders._reserve', ['latest' => $latest, 'idSuffix' => 'chat'])
-                    @endunless
-                    @include('sms-reminders._schedule-follow-up', ['phoneKey' => $phone, 'templates' => $templates, 'idSuffix' => 'chat'])
+                @endif
+                @if ($thread['can_mark_ready'] && ! request()->routeIs('sms-reminders.ready.*'))
+                    <form method="POST" action="{{ route('sms-reminders.conversations.ready', $phone) }}">
+                        @csrf
+                        <input type="hidden" name="cra" value="{{ request('cra') }}">
+                        <button type="submit" title="Their reply means yes (e.g. “yes po tama po”, a Loved reaction): read it as YES so they show in Ready to order" class="{{ $chatButton }}"><svg class="size-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linejoin="round" d="M6 6h15l-1.5 9h-12zM6 6 5 3H2M9 20h.01M18 20h.01"/></svg>Mark ready to order</button>
+                    </form>
+                @endif
+                {{-- Reserve: they'll order on a later day (Ready to order has Change day on its card instead) --}}
+                @unless (request()->routeIs('sms-reminders.ready.*'))
+                    @include('sms-reminders._reserve', ['latest' => $latest, 'idSuffix' => 'chat'])
                 @endunless
+                @include('sms-reminders._schedule-follow-up', ['phoneKey' => $phone, 'templates' => $templates, 'idSuffix' => 'chat'])
             </div>
+            @endunless
         </div>
+        @endif
         @endunless
 
         {{-- Opted out: how and when they asked to get no texts, their CRA, products and last text --}}
@@ -217,14 +229,14 @@
                     <textarea id="chat-message" name="message" rows="2" maxlength="480" required
                               placeholder="Reply to {{ $latest->firstName() ?: 'the customer' }}… (sends from {{ $latest->cra?->displayName() ?? 'their CRA' }}'s phone)"
                               onkeydown="if (event.key === 'Enter' && ! event.shiftKey) { event.preventDefault(); if (this.value.trim()) this.form.requestSubmit(); }"
-                              class="field-sizing-content min-h-16 max-h-72 w-full resize-y rounded-lg border border-line px-3 py-2 text-sm focus:border-brand-500 focus:ring-2 focus:ring-brand-200 focus:outline-none">{{ old('message') }}</textarea>
+                              class="field-sizing-content min-h-16 max-h-72 w-full resize-y rounded-xl border border-[#d9d9d6] px-3.5 py-2.5 text-sm focus:border-brand-500 focus:ring-2 focus:ring-brand-200 focus:outline-none">{{ old('message') }}</textarea>
                     <div class="flex flex-wrap items-center justify-between gap-2">
                         <span class="text-xs text-muted">Enter sends · Shift+Enter for a new line · not counted in the daily limit</span>
                         <div class="flex items-center gap-2">
                             @if ($thread['latest'] && $counts['reply'])
-                                <button type="submit" form="answered-form" class="h-9 rounded-lg border border-line px-3 text-xs font-semibold hover:border-brand-400 hover:text-brand-600">Mark answered</button>
+                                <button type="submit" form="answered-form" class="h-9 rounded-full border border-[#d9d9d6] bg-white px-3.5 text-xs font-semibold text-ink hover:border-ink">Mark answered</button>
                             @endif
-                            <button type="submit" class="h-9 rounded-lg bg-brand-600 px-4 text-sm font-semibold text-white hover:bg-brand-700">Send</button>
+                            <button type="submit" class="h-9 rounded-full bg-ink px-5 text-sm font-semibold text-white hover:bg-black">Send</button>
                         </div>
                     </div>
                 </form>
