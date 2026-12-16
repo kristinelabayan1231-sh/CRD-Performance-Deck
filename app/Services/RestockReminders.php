@@ -858,7 +858,7 @@ class RestockReminders
     }
 
     /**
-     * The template a text gets: for a follow-up the one its CRA picked when scheduling it; for a list text to a first-time
+     * The template a text gets: for a reserve text her Reserve text (sms_reminders.reserve_body when none fits); for a follow-up the one its CRA picked when scheduling it; for a list text to a first-time
      * buyer or a lapsed customer (ran out lapsed_days or more ago), her first text with promos for the product, else one
      * for any product; else her active one for the purpose (restock reminder or follow-up) that fits most closely
      * (product + customer type, then product, then customer type, then any), the newest when two fit as closely; null
@@ -868,6 +868,24 @@ class RestockReminders
     {
         $this->templates ??= SmsTemplate::where('is_active', true)->orderByDesc('id')->get();
 
+        $mine = $this->templates
+            ->filter(fn (SmsTemplate $template) => $reminder->user_id !== null && (int) $template->user_id === (int) $reminder->user_id
+                && ($template->customer_type === null || $template->customer_type === $reminder->customer_type))
+            ->filter(fn (SmsTemplate $template) => ! $template->hasPromos() || $this->promosFor($template, $reminder)->isNotEmpty());
+        $closest = fn (Collection $templates) => $templates->sortByDesc(fn (SmsTemplate $template) => $template->customer_type ? 1 : 0)->first();
+
+        // A reserve text: her Reserve text for one of the customer's products, else one for any product.
+        if ($reminder->isReserveText()) {
+            $reserve = $mine->where('purpose', SmsTemplate::RESERVE);
+            foreach (collect($reminder->coveredItems())->pluck('product_id')->prepend($reminder->product_id)->filter()->unique() as $productId) {
+                if ($template = $closest($reserve->where('product_id', (int) $productId))) {
+                    return $template;
+                }
+            }
+
+            return $closest($reserve->whereNull('product_id'));
+        }
+
         // A follow-up the CRA scheduled with a template of theirs uses it.
         if ($reminder->isFollowUp() && $reminder->sms_template_id && $reminder->status !== RestockReminder::SENT) {
             $picked = $this->templates->firstWhere('id', $reminder->sms_template_id);
@@ -875,12 +893,6 @@ class RestockReminders
                 return $picked;
             }
         }
-
-        $mine = $this->templates
-            ->filter(fn (SmsTemplate $template) => $reminder->user_id !== null && (int) $template->user_id === (int) $reminder->user_id
-                && ($template->customer_type === null || $template->customer_type === $reminder->customer_type))
-            ->filter(fn (SmsTemplate $template) => ! $template->hasPromos() || $this->promosFor($template, $reminder)->isNotEmpty());
-        $closest = fn (Collection $templates) => $templates->sortByDesc(fn (SmsTemplate $template) => $template->customer_type ? 1 : 0)->first();
 
         if (! $reminder->isFollowUp() && ($reminder->customer_type === 'first' || $reminder->isLapsedOn(WorkingDate::realToday()))) {
             $firstTime = $mine->where('purpose', SmsTemplate::FIRST_TIME);
@@ -963,6 +975,7 @@ class RestockReminders
     public function messageFor(RestockReminder $reminder, ?User $cra = null): string
     {
         $default = match (true) {
+            $reminder->isReserveText() => config('sms_reminders.reserve_body'),
             $reminder->isFollowUp() => config('sms_reminders.follow_up_body'),
             self::isOverdue($reminder) => SmsSettings::overdueBody(),
             default => config('sms_reminders.default_body'),
@@ -986,6 +999,7 @@ class RestockReminders
             '{run_out_date}' => $reminder->runOutPhrase(),
             '{cra_name}' => $cra?->smsName() ?? 'ang CRA mo',
             '{promos}' => SmsPromos::lines($promos ?? collect()),
+            '{reserved_on}' => $reminder->isReserveText() ? (string) $reminder->reservation?->created_at->timezone(config('segmentation.timezone'))->format('M j') : '',
         ]);
         $optOut = config('sms_reminders.opt_out_line');
 

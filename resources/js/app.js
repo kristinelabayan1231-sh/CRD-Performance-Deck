@@ -18,6 +18,7 @@ import { initProductPerformance } from './product-performance';
 import { initProductTargetMarket } from './product-target-market';
 import { initReportSummaryQuickView } from './report-summary-quick-view';
 import { initReportSummaryShot } from './report-summary-shot';
+import { initReserve } from './reserve';
 import { initResultsFlip } from './results-flip';
 import { initSchedulePeek } from './schedule-peek';
 import { initSegmentation } from './segmentation';
@@ -38,6 +39,7 @@ document.addEventListener('DOMContentLoaded', () => {
     initDutySchedule();
     initSchedulePeek();
     initSpiels();
+    initReserve();
     initSmsPanel();
     initPoster();
     initPresentationBoard();

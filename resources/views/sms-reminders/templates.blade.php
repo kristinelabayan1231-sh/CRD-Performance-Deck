@@ -297,7 +297,7 @@
                                 <span class="rounded-full bg-canvas px-2 py-0.5 text-[0.6875rem] font-semibold text-muted">Off</span>
                             @endunless
                         </span>
-                        <span class="text-xs text-muted">{{ match ($item->purpose) { \App\Models\SmsTemplate::FOLLOW_UP => 'Follow-up', \App\Models\SmsTemplate::FIRST_TIME => 'First text with promos', default => 'Reminder' } }} · {{ $item->product?->name ?? 'Any product' }} · {{ $item->customerTypeLabel() }}</span>
+                        <span class="text-xs text-muted">{{ match ($item->purpose) { \App\Models\SmsTemplate::FOLLOW_UP => 'Follow-up', \App\Models\SmsTemplate::FIRST_TIME => 'First text with promos', \App\Models\SmsTemplate::RESERVE => 'Reserve', default => 'Reminder' } }} · {{ $item->product?->name ?? 'Any product' }} · {{ $item->customerTypeLabel() }}</span>
                     </a>
                 @empty
                     <p class="px-4 py-6 text-sm text-muted">No templates yet: {{ $isOwn ? 'your' : 'these' }} customers get the built-in default until {{ $isOwn ? 'you add' : 'one is added' }}.</p>
@@ -356,7 +356,7 @@
                         @endforeach
                     </div>
                     <textarea id="body" name="body" rows="5" required maxlength="480"
-                              class="w-full rounded-lg border border-line bg-white px-3 py-2.5 text-sm leading-relaxed focus:border-brand-500 focus:ring-2 focus:ring-brand-200 focus:outline-none">{{ old('body', $template?->body ?? config(match ($preset['purpose']) { \App\Models\SmsTemplate::FOLLOW_UP => 'sms_reminders.follow_up_body', \App\Models\SmsTemplate::FIRST_TIME => 'sms_reminders.first_time_body', default => 'sms_reminders.default_body' })) }}</textarea>
+                              class="w-full rounded-lg border border-line bg-white px-3 py-2.5 text-sm leading-relaxed focus:border-brand-500 focus:ring-2 focus:ring-brand-200 focus:outline-none">{{ old('body', $template?->body ?? config(match ($preset['purpose']) { \App\Models\SmsTemplate::FOLLOW_UP => 'sms_reminders.follow_up_body', \App\Models\SmsTemplate::FIRST_TIME => 'sms_reminders.first_time_body', \App\Models\SmsTemplate::RESERVE => 'sms_reminders.reserve_body', default => 'sms_reminders.default_body' })) }}</textarea>
                     <p class="text-xs text-muted">"{{ config('sms_reminders.opt_out_line') }}" is added to the end when the message doesn't mention STOP.</p>
                     <p id="char-count" class="text-sm font-semibold" aria-live="polite"></p>
                 </div>
@@ -430,7 +430,7 @@
             };
             const fill = (text, name) => {
                 const filled = text.replaceAll('{first_name}', 'Maria').replaceAll('{product}', name)
-                    .replaceAll('{run_out_date}', '27 Nov').replaceAll('{cra_name}', @js($owner?->smsName() ?? 'Anna'))
+                    .replaceAll('{run_out_date}', '27 Nov').replaceAll('{reserved_on}', 'Dec 14').replaceAll('{cra_name}', @js($owner?->smsName() ?? 'Anna'))
                     .replaceAll('{promos}', product.value ? promoLines() : '1) 2 Bottles - P799\n2) 3 + 2 Free - P999').trim();
                 return /stop/i.test(filled) ? filled : `${filled} ${optOut}`;
             };

@@ -59,6 +59,7 @@ return [
         '{run_out_date}' => 'Out-of-stock date on the tracker list, e.g. 27 Oct',
         '{cra_name}' => 'Your name in texts (set it above)',
         '{promos}' => 'The promos you tick, numbered (first-time buyer texts and follow-ups)',
+        '{reserved_on}' => 'The day they reserved, e.g. Dec 14 (Reserve texts only)',
     ],
 
     // Days from the text before to each automatic follow-up (1st, 2nd, 3rd): day 3, day 7 and day 14 after the first text.
@@ -94,6 +95,9 @@ return [
 
     // A follow-up's text when the CRA has no follow-up template that fits.
     'follow_up_body' => 'Hi {first_name}, kumusta po ang {product} mo? Kung paubos na, pwede po namin i-reserve ang next order mo. Reply YES o tatawagan ka ni {cra_name}.',
+
+    // The reserve text: sent on the day a reserved customer's order is to be processed (Reserve), asking them to reply YES.
+    'reserve_body' => 'Hi {first_name}! Nag-pa-reserve ka ng order sa {product} noong {reserved_on}. Reply YES para ma-process ng personal order assistant ang order mo at matawagan ka. Salamat! - {cra_name}',
 
     // Added to every text that doesn't already say it.
     'opt_out_line' => 'Reply STOP to opt out.',

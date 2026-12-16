@@ -76,6 +76,7 @@ use App\Http\Controllers\SmsReasonController;
 use App\Http\Controllers\SmsReminderController;
 use App\Http\Controllers\SmsReminderSettingController;
 use App\Http\Controllers\SmsReplyController;
+use App\Http\Controllers\SmsReservationController;
 use App\Http\Controllers\SmsScheduleController;
 use App\Http\Controllers\SmsTemplateController;
 use App\Http\Controllers\SpielController;
@@ -233,6 +234,10 @@ Route::middleware(['auth', EnsureUserIsActive::class])->group(function () {
             // Said yes, but not interested on the call: why, off the list.
             Route::post('/{phoneKey}/not-interested', [ReadyToOrderController::class, 'notInterested'])->where('phoneKey', '[0-9]+')->name('not-interested');
         });
+        // Reserve: the day a customer's order is to be processed (or a new day), and Cancel reservation.
+        Route::get('/reservations/{phoneKey}/form', [SmsReservationController::class, 'form'])->where('phoneKey', '[0-9]+')->name('reservations.form');
+        Route::post('/reservations/{phoneKey}', [SmsReservationController::class, 'store'])->where('phoneKey', '[0-9]+')->name('reservations.store');
+        Route::delete('/reservations/{smsReservation}', [SmsReservationController::class, 'destroy'])->name('reservations.destroy');
         Route::get('/follow-ups', [SmsFollowUpController::class, 'index'])->name('follow-ups.index');
         Route::post('/follow-ups/customer/{phoneKey}', [SmsFollowUpController::class, 'store'])->where(['phoneKey' => '[0-9]+'])->name('follow-ups.store');
         Route::patch('/follow-ups/{restockReminder}', [SmsFollowUpController::class, 'update'])->name('follow-ups.update');

@@ -18,7 +18,7 @@
     data-sms-state="{{ ($smsBadge ?? null)['state'] ?? 'none' }}" @if ($toAnswer) data-to-answer @endif
     @if ($readOnly) data-copy-row data-phone="{{ $lead->phone_number }}"
     @else data-spiel-row data-chat-url="{{ route('segmentation.chat', $lead) }}" data-orders-url="{{ route('segmentation.orders', $lead) }}"
-        @if (($smsBadge ?? null) && (auth()->user()->can('sms_reminders.view_all') || $smsBadge['cra_id'] === auth()->id())) data-sms-chat="{{ route('sms-reminders.conversations.chat', $smsBadge['phone_key']) }}" @endif
+        @if (($smsBadge ?? null) && (auth()->user()->can('sms_reminders.view_all') || $smsBadge['cra_id'] === auth()->id())) data-sms-chat="{{ route('sms-reminders.conversations.chat', $smsBadge['phone_key']) }}" data-reserve-url="{{ route('sms-reminders.reservations.form', $smsBadge['phone_key']) }}" @endif
         data-spiel-customer="{{ $lead->customer_name }}" data-spiel-product="{{ $lead->product_name }}" data-spiel-qty="{{ $lead->qty }}" data-spiel-cra="{{ $lead->assignee?->displayName() }}"
         data-spiel-phone="{{ $lead->phone_number }}" data-spiel-oos="{{ $lead->est_out_of_stock_date->format('M j') }}" @endif
     @if ($canEdit) data-lead-row data-update-url="{{ route('segmentation.update', $lead) }}" data-customer="{{ $lead->customer_name }}"
