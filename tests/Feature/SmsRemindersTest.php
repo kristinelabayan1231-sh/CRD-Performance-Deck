@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\CustomerClaim;
+use App\Models\CustomerOrderStat;
 use App\Models\DeliveredOrder;
 use App\Models\DoNotText;
 use App\Models\ExclusiveListLead;
@@ -681,6 +682,79 @@ class SmsRemindersTest extends TestCase
         // Both follow-ups (today's, then yesterday's) before today's list text.
         $this->assertSame([RestockReminder::QUEUED, RestockReminder::QUEUED, RestockReminder::PENDING],
             [$todaysFollowUp->fresh()->status, $carriedFollowUp->fresh()->status, RestockReminder::firstWhere('phone_key', $today)->status]);
+    }
+
+    /**
+     * A text waiting for $phone, as the list or the follow-ups make it.
+     */
+    private function waitingText(string $phone, string $remindOn, string $kind = RestockReminder::REMINDER, string $runOutOn = '2026-11-27'): RestockReminder
+    {
+        return RestockReminder::create(['phone_key' => substr($phone, 1), 'phone_number' => $phone, 'customer_name' => 'Customer '.$phone,
+            'products' => 'Clear Sight 3.0', 'run_out_on' => $runOutOn, 'remind_on' => $remindOn, 'user_id' => $this->anna->id, 'kind' => $kind,
+            'follow_up_number' => $kind === RestockReminder::FOLLOW_UP ? 1 : 0, 'customer_type' => 'repeat', 'status' => RestockReminder::PENDING]);
+    }
+
+    /**
+     * Past Pancake orders of $phone: one a month from Jun 1, the first $returned of them returned (RTS).
+     */
+    private function pastOrders(string $phone, int $orders, int $returned = 0): void
+    {
+        foreach (range(1, $orders) as $n) {
+            $day = CarbonImmutable::parse('2026-06-01')->addMonths($n - 1)->toDateString();
+            PancakeOrder::create(['pancake_order_id' => "PAST-{$phone}-{$n}", 'phone_key' => substr($phone, 1), 'ordered_on' => $day, 'ordered_at' => $day.' 10:00:00',
+                'status' => $n <= $returned ? 5 : 3, 'total_price' => 1000, 'items' => [['name' => 'Clear Sight 3.0', 'qty' => 1]]]);
+        }
+    }
+
+    public function test_send_now_texts_customers_likely_to_reorder_first_and_high_rts_ones_last(): void
+    {
+        $this->turnOn();
+        $this->travelTo(CarbonImmutable::parse('2026-11-21 07:30', 'Asia/Manila'));
+        $highRts = $this->waitingText('09170000001', '2026-11-21');
+        $oneOrder = $this->waitingText('09170000002', '2026-11-21');
+        $loyal = $this->waitingText('09170000003', '2026-11-21');
+        $twoOrders = $this->waitingText('09170000004', '2026-11-21');
+        $this->pastOrders('09170000001', 4, returned: 2);
+        $this->pastOrders('09170000002', 1);
+        $this->pastOrders('09170000003', 3, returned: 1);
+        $this->pastOrders('09170000004', 2, returned: 1);
+        $this->artisan('reminders:order-stats')->assertSuccessful();
+
+        $this->assertSame(['orders' => 4, 'returned' => 2, 'gap_days' => 31],
+            CustomerOrderStat::find('9170000001')->only(['orders', 'returned', 'gap_days']));
+
+        $this->actingAs($this->anna)->post(route('sms-reminders.send-now'), ['limit' => 2])->assertSessionHasNoErrors();
+        $this->assertSame([RestockReminder::QUEUED, RestockReminder::QUEUED], [$loyal->fresh()->status, $twoOrders->fresh()->status]);
+        $this->post(route('sms-reminders.send-now'), ['limit' => 1]);
+        $this->assertSame([RestockReminder::QUEUED, RestockReminder::PENDING], [$oneOrder->fresh()->status, $highRts->fresh()->status]);
+
+        // The Texts tab shows each customer's RTS rate; only 3+ orders with half returned are High RTS.
+        $this->get(route('sms-reminders.index', ['status' => 'send']))->assertOk()
+            ->assertSeeInOrder(['RTS 33%', '1 of 3 returned'])->assertSee('1 of 2 returned · under 3 orders, not used')
+            ->assertSee('2 of 4 returned');
+        $this->get(route('sms-reminders.index', ['rts' => 'high']))->assertOk()
+            ->assertViewHas('rows', fn ($rows) => $rows->pluck('id')->all() === [$highRts->id]);
+    }
+
+    public function test_late_follow_ups_fill_the_room_left_after_todays_most_likely_first(): void
+    {
+        $this->turnOn();
+        $this->travelTo(CarbonImmutable::parse('2026-11-21 07:30', 'Asia/Manila'));
+        $todays = $this->waitingText('09170000001', '2026-11-21', RestockReminder::FOLLOW_UP);
+        $lateOneOrder = $this->waitingText('09170000002', '2026-11-11', RestockReminder::FOLLOW_UP);
+        $lateLoyal = $this->waitingText('09170000003', '2026-11-14', RestockReminder::FOLLOW_UP);
+        $oldListText = $this->waitingText('09170000004', '2026-11-11');
+        $this->pastOrders('09170000002', 1);
+        $this->pastOrders('09170000003', 4);
+        $this->artisan('reminders:order-stats');
+
+        $this->actingAs($this->anna)->post(route('sms-reminders.send-now'), ['limit' => 2])->assertSessionHasNoErrors();
+        $this->assertSame([RestockReminder::QUEUED, RestockReminder::QUEUED, RestockReminder::PENDING],
+            [$todays->fresh()->status, $lateLoyal->fresh()->status, $lateOneOrder->fresh()->status]);
+
+        // Late follow-ups go however late; a list text carried over past carry_days still waits for the CRA.
+        $this->post(route('sms-reminders.send-now'), ['limit' => 10]);
+        $this->assertSame([RestockReminder::QUEUED, RestockReminder::PENDING], [$lateOneOrder->fresh()->status, $oldListText->fresh()->status]);
     }
 
     public function test_a_cra_sets_her_own_daily_limit_and_her_phone_stops_there(): void

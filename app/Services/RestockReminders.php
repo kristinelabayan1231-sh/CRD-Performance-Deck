@@ -621,12 +621,13 @@ class RestockReminders
     /**
      * Queue the CRA's ticked texts still to send, up to $room (what's left of her daily limit less what's already waiting in
      * the queue), never more: follow-ups first, then list texts; within each, today's before the last carry_days days'
-     * carried over.
-     * Older ones stay ticked on the list for her to send by hand.
+     * carried over, then by how likely the customer is to reorder (RestockReminder::scopeOrderByPriority).
+     * Older list texts stay ticked on the list for her to send by hand; late follow-ups (due before that) still go, after
+     * the follow-ups due, in the room their half leaves.
      *
      * Follow-ups due always get a place: when list texts fill the queue, the lowest of them (oldest day, last queued) go
-     * back to ticked to make room. $sendsFrom (the AI agent's oldest day) puts queued texts from before it back to ticked
-     * too, since its phone never sends them and they would only hold the queue.
+     * back to ticked to make room. $sendsFrom (the AI agent's oldest day) puts queued list texts from before it back to
+     * ticked too, since its phone never sends them and they would only hold the queue.
      *
      * $shared (automatic sending): while list texts are waiting, follow-ups get at most half the daily limit (those
      * handed today count) and list texts the rest, so new customers keep getting their first text; a kind with
@@ -638,13 +639,14 @@ class RestockReminders
     {
         $today = WorkingDate::realToday();
         $waiting = fn () => RestockReminder::where('user_id', $cra->id)->where('status', RestockReminder::QUEUED)->whereNull('handed_at');
+        // List texts from the last carry_days days; follow-ups however late (late ones come after today's: orderByPriority).
         $toQueue = fn () => RestockReminder::toSendOn($today)->where('user_id', $cra->id)->where('status', RestockReminder::PENDING)
-            ->whereDate('remind_on', '>=', $today->subDays((int) config('sms_reminders.carry_days'))->toDateString());
+            ->where(fn (Builder $query) => $query->whereDate('remind_on', '>=', RestockReminder::carryFrom($today))->orWhere('kind', RestockReminder::FOLLOW_UP));
         $unqueue = fn (array $ids) => RestockReminder::whereIn('id', $ids)->where('status', RestockReminder::QUEUED)->whereNull('handed_at')
             ->update(['status' => RestockReminder::PENDING, 'queued_at' => null]);
 
         if ($sendsFrom !== null) {
-            $unqueue($waiting()->whereDate('remind_on', '<', $sendsFrom)->pluck('id')->all());
+            $unqueue($waiting()->where('kind', '!=', RestockReminder::FOLLOW_UP)->whereDate('remind_on', '<', $sendsFrom)->pluck('id')->all());
         }
 
         $left = $limit - SmsSettings::sentToday($cra->id);

@@ -207,6 +207,19 @@ Schedule::command('reminders:build')
     ->withoutOverlapping(30)
     ->runInBackground();
 
+// SMS queue ranking: each waiting customer's order history (orders, RTS, spend, reorder rhythm) after each list build and
+// after the night's follow-ups, so the every-minute queue ranks likely-to-reorder customers first without reading orders.
+Schedule::command('reminders:order-stats')
+    ->cron('55 6,8 * * *')
+    ->timezone(config('segmentation.timezone'))
+    ->withoutOverlapping(30)
+    ->runInBackground();
+Schedule::command('reminders:order-stats')
+    ->dailyAt('22:20')
+    ->timezone(config('segmentation.timezone'))
+    ->withoutOverlapping(30)
+    ->runInBackground();
+
 // SMS follow-ups: at 10:05 PM, after the AI agent's last text (it sends until 10 PM), customers texted today who haven't
 // reordered get a follow-up 7 days later (up to 3), then go on No response.
 Schedule::command('reminders:follow-up')

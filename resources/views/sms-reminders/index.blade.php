@@ -19,7 +19,7 @@
         <header class="flex flex-wrap items-end justify-between gap-4">
             <div>
                 <h1 class="text-xl font-semibold">Segmentation Tracker <span class="text-sm font-normal text-muted">· Today's texts</span></h1>
-                <p class="text-sm text-muted">The customers on each CRA's tracker list for <span class="font-semibold text-ink">{{ $leadDay->format('D, M j') }}</span> (Segmentation and Exclusive Lead Tracker), one text each from their CRA's own phone, so fewer need a call. Each window sends half list texts, half follow-ups, today's before those carried over; texts carried over more than {{ config('sms_reminders.carry_days') }} days wait for the CRA to send by hand.</p>
+                <p class="text-sm text-muted">The customers on each CRA's tracker list for <span class="font-semibold text-ink">{{ $leadDay->format('D, M j') }}</span> (Segmentation and Exclusive Lead Tracker), one text each from their CRA's own phone, so fewer need a call. Each window sends half list texts, half follow-ups, today's before those carried over; list texts carried over more than {{ config('sms_reminders.carry_days') }} days wait for the CRA to send by hand; late follow-ups still go, likely to reorder first.</p>
             </div>
         </header>
         @include('segmentation._tabs', ['openReplies' => $replies])
@@ -51,6 +51,9 @@
                 {{-- All CRAs: the counts, and "pick a CRA" to send --}}
                 @include('sms-reminders._sending')
             @endif
+            @if ($isToday)
+                @include('sms-reminders._who-first')
+            @endif
             @php($pill = 'flex h-9 items-center gap-1.5 rounded-full border px-3.5 text-[0.8125rem] font-semibold whitespace-nowrap tabular-nums')
             @php($kind = $filters['kind'] ?? null)
             <div class="flex flex-wrap items-center gap-2" aria-label="Show">
@@ -67,6 +70,11 @@
                            @class([$pill, 'h-8 border-ink bg-ink text-white' => ($kind ?? '') === $value, 'h-8 border-[#d9d9d6] bg-white text-ink hover:border-ink' => ($kind ?? '') !== $value])>{{ $name }}</a>
                     @endforeach
                 </nav>
+                <span class="h-6 w-px bg-line" aria-hidden="true"></span>
+                @php($highRts = ($filters['rts'] ?? null) === 'high')
+                <a href="{{ request()->fullUrlWithQuery(['rts' => $highRts ? null : 'high', 'page' => null]) }}" @if ($highRts) aria-current="page" @endif
+                   title="Customers with 3+ orders and half or more returned: texted last"
+                   @class([$pill, 'h-8 border-ink bg-ink text-white [&>b]:text-brand-500' => $highRts, 'h-8 border-[#d9d9d6] bg-white text-ink hover:border-ink [&>b]:text-muted' => ! $highRts])>High RTS <b>{{ number_format($highRtsCount) }}</b></a>
                 <div class="ml-auto flex items-center gap-2">
                     @if ($isToday && $failedIds)
                         <form method="POST" action="{{ route('sms-reminders.bulk') }}"
@@ -176,6 +184,7 @@
                             <tr>
                                 <th scope="col" class="w-10 px-4 py-2"><span class="sr-only">Text this customer</span></th>
                                 <th scope="col" class="px-2 py-2 text-left font-semibold">Customer</th>
+                                <th scope="col" class="px-2 py-2 text-left font-semibold">Orders · RTS</th>
                                 <th scope="col" class="px-2 py-2 text-left font-semibold">Product</th>
                                 <th scope="col" class="px-2 py-2 text-left font-semibold">Why today</th>
                                 <th scope="col" class="px-2 py-2 text-left font-semibold">Last texted</th>
@@ -213,6 +222,23 @@
                                         <p class="mt-1 flex flex-wrap gap-1.5">
                                             <a href="{{ route('sms-reminders.conversations.index', ['phone' => $reminder->phone_key, 'show' => 'all']) }}" class="text-xs font-semibold text-brand-600 hover:underline">Conversation</a>
                                         </p>
+                                    </td>
+                                    @php($stat = $orderStats[$reminder->phone_key] ?? null)
+                                    <td class="px-2 py-3 text-xs">
+                                        @if ($stat && $stat->orders > 0)
+                                            @if ($stat->isHighRts())
+                                                <span class="mb-1 inline-block rounded-full bg-coral/15 px-2.5 py-0.5 font-bold text-coral-700">High RTS</span>
+                                            @endif
+                                            <p class="whitespace-nowrap text-ink">{{ $stat->orders }} {{ str('order')->plural($stat->orders) }}{{ $stat->gap_days ? ' · every ~'.$stat->gap_days.' days' : ' · ₱'.number_format($stat->spent) }}</p>
+                                            <p class="whitespace-nowrap text-muted">last {{ $stat->last_ordered_on?->format('M j, Y') }}</p>
+                                            @php($rts = $stat->rtsPercent())
+                                            <p class="mt-1 whitespace-nowrap">
+                                                <span @class(['rounded-md px-1.5 font-bold tabular-nums', 'bg-canvas text-ink' => $stat->returned === 0, 'bg-[#fbeccd] text-[#7a4d00]' => $stat->returned > 0 && ! $stat->isHighRts(), 'bg-coral/15 text-coral-700' => $stat->isHighRts()])>RTS {{ $rts }}%</span>
+                                                <span class="text-muted">{{ $stat->returned }} of {{ $stat->orders }} returned{{ $stat->returned > 0 && $stat->orders < \App\Models\CustomerOrderStat::RTS_FROM_ORDERS ? ' · under 3 orders, not used' : '' }}</span>
+                                            </p>
+                                        @else
+                                            <span class="text-muted">—</span>
+                                        @endif
                                     </td>
                                     <td class="px-2 py-3">{{ $reminder->products }}</td>
                                     @php([$whyLabel, $whyDetail] = $reminder->why())

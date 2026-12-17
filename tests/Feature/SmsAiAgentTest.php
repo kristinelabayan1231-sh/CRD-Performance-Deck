@@ -861,6 +861,22 @@ class SmsAiAgentTest extends TestCase
         $this->assertSame(RestockReminder::PENDING, $old->fresh()->status);
     }
 
+    public function test_the_ai_sends_late_follow_ups_after_todays_instead_of_leaving_them_to_the_cra(): void
+    {
+        $late = $this->text('09170000001', RestockReminder::PENDING, '2026-11-08');
+        $late->update(['kind' => RestockReminder::FOLLOW_UP, 'follow_up_number' => 1]);
+        $todays = $this->text('09170000002', RestockReminder::PENDING, '2026-11-20');
+        $todays->update(['kind' => RestockReminder::FOLLOW_UP, 'follow_up_number' => 1]);
+
+        $this->artisan('reminders:send');
+        $this->assertNotNull($todays->fresh()->handed_at);
+        $this->assertSame(RestockReminder::QUEUED, $late->fresh()->status);
+
+        $this->travel(10)->minutes();
+        $this->artisan('reminders:send');
+        $this->assertNotNull($late->fresh()->handed_at);
+    }
+
     public function test_follow_ups_due_make_room_in_a_queue_full_of_list_texts(): void
     {
         $this->anna->forceFill(['sms_schedule' => ['daily_limit' => 2]])->save();
