@@ -232,6 +232,7 @@ class ReadyToOrderController extends Controller
             'discount' => ['nullable', 'integer', 'min:0', 'max:1000000'],
             'note' => ['nullable', 'string', 'max:500'],
             'note_print' => ['nullable', 'string', 'max:300'],
+            'crd_tag' => ['nullable', Rule::in(array_keys(PancakeOrderCreator::CRD_TAGS))],
             'last_order' => ['nullable', 'string', 'max:40'],
         ]);
 

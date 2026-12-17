@@ -15,7 +15,7 @@ use RuntimeException;
  * Ready to order → Create order: an order filled in from the customer's last Pancake order (items with their variation
  * ids, prices, address, page, warehouse and shipping fee; name and number from their texts), kept as a draft while the
  * CRA checks it with the customer, and made in Pancake POS only when she presses Create: status New, the CRA's own
- * Pancake account as seller, her exclusive POS tag, linked to the customer's Messenger chat on that page. The order is read back and checked, and the customer is marked
+ * Pancake account as seller, her exclusive POS tag plus the CRD tag she picks (CRD - SEGMENTATION or CRD - BROADCAST), linked to the customer's Messenger chat on that page. The order is read back and checked, and the customer is marked
  * reordered (their waiting texts are cancelled).
  */
 class PancakeOrderCreator
@@ -23,7 +23,20 @@ class PancakeOrderCreator
     /** Pancake's order source for Facebook (Messenger) orders. */
     private const FACEBOOK_SOURCE = -1;
 
+    /** The CRD tags a CRA picks from on the form (draft data crd_tag), keys of config segmentation.conversion_tags. */
+    public const CRD_TAGS = [PancakeOrder::SEGMENTATION => 'CRD - SEGMENTATION', PancakeOrder::BROADCAST => 'CRD - BROADCAST'];
+
     public function __construct(private PancakeClient $pancake) {}
+
+    /**
+     * The POS tag id of the CRD tag picked on the draft, or null when none is picked.
+     */
+    public static function crdTagId(OrderDraft $draft): ?int
+    {
+        $picked = $draft->data['crd_tag'] ?? null;
+
+        return isset(self::CRD_TAGS[$picked]) ? (int) config("segmentation.conversion_tags.{$picked}") : null;
+    }
 
     /**
      * The form for a new order, filled in from the customer's last Pancake order.
@@ -113,7 +126,7 @@ class PancakeOrderCreator
             'status' => 0,
             'received_at_shop' => false,
             'assigning_seller_id' => $sellerId,
-            'tags' => $cra->exclusive_tag_id ? [(int) $cra->exclusive_tag_id] : null,
+            'tags' => array_values(array_filter([$cra->exclusive_tag_id ? (int) $cra->exclusive_tag_id : null, self::crdTagId($draft)])) ?: null,
             'note' => $data['note'] ?? null,
             'note_print' => $data['note_print'] ?? null,
             'total_discount' => ($data['discount'] ?? 0) > 0 ? (int) $data['discount'] : null,
@@ -140,6 +153,9 @@ class PancakeOrderCreator
         if (($draft->data['items'] ?? []) === []) {
             throw new RuntimeException('Add at least one item. Nothing was created.');
         }
+        if (self::crdTagId($draft) === null) {
+            throw new RuntimeException('Pick the CRD tag (Segmentation or Broadcast). Nothing was created.');
+        }
 
         $pageId = $draft->data['page_id'] ?? null;
         $chat = $pageId ? $this->pancake->chatLinkFor($draft->phone_key, (string) $pageId) : null;
@@ -153,6 +169,9 @@ class PancakeOrderCreator
         }
         if ($cra->exclusive_tag_id && ! in_array((int) $cra->exclusive_tag_id, PancakeClient::tagIds($saved), true)) {
             $warnings[] = 'her POS tag is missing';
+        }
+        if (! in_array(self::crdTagId($draft), PancakeClient::tagIds($saved), true)) {
+            $warnings[] = self::CRD_TAGS[$draft->data['crd_tag']].' is missing';
         }
         if ($chat === null) {
             $warnings[] = 'it isn\'t linked to a chat (none of their orders on this page came from one)';

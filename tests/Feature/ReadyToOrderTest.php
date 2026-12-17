@@ -137,7 +137,7 @@ class ReadyToOrderTest extends TestCase
         return array_replace([
             'bill_full_name' => 'Benjamin Tolentino', 'bill_phone_number' => '09170000102', 'address' => 'Blk 4 Lot 12 Sampaguita St.',
             'original_address' => 'Blk 4 Lot 12 Sampaguita St.', 'province_id' => '63_196', 'district_id' => '63_1966640', 'commune_id' => '63_19666405469',
-            'location' => 'Fe, Jamindan, Capiz', 'page_id' => 'page-9', 'warehouse_id' => 'wh-1', 'shipping_fee' => 50, 'last_order' => 'Jun 21, 2026',
+            'location' => 'Fe, Jamindan, Capiz', 'page_id' => 'page-9', 'warehouse_id' => 'wh-1', 'shipping_fee' => 50, 'last_order' => 'Jun 21, 2026', 'crd_tag' => 'segmentation',
             'items' => [['variation_id' => 'var-1', 'product_id' => 'prod-1', 'name' => 'Pterygium', 'quantity' => 2, 'price' => 895]],
         ], $changes);
     }
@@ -362,7 +362,7 @@ class ReadyToOrderTest extends TestCase
             ->assertRedirect()->assertSessionHas('status', 'Order #50001 created in Pancake (New). Benjamin Tolentino is marked reordered.');
 
         $order = $this->created[0];
-        $this->assertSame([0, self::SELLER, [768], 'page-9', 'wh-1', 50, 1840], [$order['status'], $order['assigning_seller_id'], $order['tags'], $order['page_id'], $order['warehouse_id'], $order['shipping_fee'], $order['cod']]);
+        $this->assertSame([0, self::SELLER, [768, 398], 'page-9', 'wh-1', 50, 1840], [$order['status'], $order['assigning_seller_id'], $order['tags'], $order['page_id'], $order['warehouse_id'], $order['shipping_fee'], $order['cod']]);
         $this->assertSame(['63_196', '63_1966640', '63_19666405469'], [$order['shipping_address']['province_id'], $order['shipping_address']['district_id'], $order['shipping_address']['commune_id']]);
         $this->assertSame([['product_id' => 'prod-1', 'variation_id' => 'var-1', 'quantity' => 2, 'assigning_seller_id' => self::SELLER, 'variation_info' => ['retail_price' => 895]]], $order['items']);
         $this->assertSame([-1, 'page-9', 'page-9_conv-1', 'page-9_post-3', 'shop-cust-5'],
@@ -371,6 +371,27 @@ class ReadyToOrderTest extends TestCase
         $this->assertSame(RestockReminder::SKIPPED, $waiting->fresh()->status);
         $this->assertNotNull(SmsReply::sole()->handled_at);
         $this->get(route('sms-reminders.ready.index'))->assertViewHas('threads', fn ($threads) => $threads->isEmpty());
+    }
+
+    public function test_create_sends_crd_broadcast_when_picked(): void
+    {
+        $key = $this->saidYes('09170000102');
+
+        $this->actingAs($this->regina)->post(route('sms-reminders.ready.create', $key), $this->form(['crd_tag' => 'broadcast']))->assertSessionHasNoErrors();
+
+        $this->assertSame([768, 397], $this->created[0]['tags']);
+    }
+
+    public function test_nothing_is_created_until_the_cra_picks_the_crd_tag_but_the_draft_is_kept(): void
+    {
+        $key = $this->saidYes('09170000102');
+
+        $this->actingAs($this->regina)->get(route('sms-reminders.ready.index', ['phone' => $key, 'order' => 1]))->assertOk()->assertSee('Pick one before Create order');
+        $this->post(route('sms-reminders.ready.create', $key), $this->form(['crd_tag' => null]))
+            ->assertSessionHasErrors(['order' => 'Pick the CRD tag (Segmentation or Broadcast). Nothing was created.']);
+
+        $this->assertSame([], $this->created);
+        $this->assertNull(OrderDraft::sole()->created_in_pancake_at);
     }
 
     public function test_an_order_with_no_chat_on_its_page_is_still_created_with_a_warning(): void
