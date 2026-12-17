@@ -58,7 +58,8 @@ class SendRestockSms extends Command
         }
 
         // Never more queued than the day's limit left (RestockReminders::queueFor): half for follow-ups and half for list
-        // texts while both are waiting, today's before the last few days' carried over; older ones wait for the CRA.
+        // texts while both are waiting, today's before the last few days' carried over, then likely to reorder first; older
+        // list texts wait for the CRA, late follow-ups fill the follow-up half's free room.
         foreach (User::whereIn('id', $autoCras)->get() as $cra) {
             $reminders->queueFor($cra, SmsSettings::dailyLimitFor($cra), shared: true);
         }
@@ -90,7 +91,8 @@ class SendRestockSms extends Command
                 if (! $this->aiMaySendNow($cra, $now)) {
                     continue;
                 }
-                $sendable = fn () => $ready()->whereDate('remind_on', '>=', self::aiOldestDay());
+                // Late follow-ups go too (queued only in the room left: RestockReminders::queueFor).
+                $sendable = fn () => $ready()->where(fn ($query) => $query->whereDate('remind_on', '>=', self::aiOldestDay())->orWhere('kind', RestockReminder::FOLLOW_UP));
                 $kind = $this->aiNextKind($cra, $sendable()->distinct()->pluck('kind')->all());
                 $reminder = $kind === null ? null : $sendable()->where('kind', $kind)
                     ->orderByPriorityFor(WorkingDate::realToday(), $cra)->orderBy('queued_at')->orderBy('id')->first();

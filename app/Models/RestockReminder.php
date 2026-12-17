@@ -166,11 +166,6 @@ class RestockReminder extends Model
     }
 
     /**
-     * Who gets texted first: follow-ups due, then customers who ran out in the last 7 days (they order the most), then
-     * those running out in the next 7 days, then the rest, then lapsed ones (ran out lapsed_days or more ago); within each,
-     * the latest day first.
-     */
-    /**
      * Follow-ups first, then for a freshest-first CRA (config exclusive_leads.freshest_first) texts for the last_products
      * after the rest; then orderByPriority().
      */
@@ -187,15 +182,80 @@ class RestockReminder extends Model
         return $query->orderByPriority($today);
     }
 
+    /**
+     * Who gets texted first: follow-ups, today's and the last carry_days days' before late ones (late follow-ups only fill
+     * the room left); then by how likely the customer is to reorder (scopeOrderByReorderChance); then customers who ran out
+     * in the last 7 days, those running out in the next 7 days, the rest, then lapsed ones (ran out lapsed_days or more
+     * ago); within each, the latest day first.
+     */
     public function scopeOrderByPriority(Builder $query, CarbonImmutable $today): Builder
     {
         $day = fn (int $days) => $today->addDays($days)->toDateString();
         $runOut = 'date(run_out_on)';
 
         return $query->orderBy('kind')
+            ->orderByRaw('case when kind = ? and date(remind_on) < ? then 1 else 0 end', [self::FOLLOW_UP, self::carryFrom($today)])
+            ->orderByReorderChance($today)
             ->orderByRaw("case when run_out_on is null then 3 when {$runOut} between ? and ? then 0 when {$runOut} > ? and {$runOut} <= ? then 1"
                 ." when {$runOut} > ? then 2 else 4 end", [$day(-7), $day(0), $day(0), $day(7), $day(-1 * (int) config('sms_reminders.lapsed_days'))])
             ->orderByDesc('remind_on');
+    }
+
+    /** Reorder chance tiers (reorderChanceSql), most likely first. */
+    public const CHANCE_SET_BY_CRA = 0;
+
+    public const CHANCE_LIKELY = 1;
+
+    public const CHANCE_MAYBE = 2;
+
+    public const CHANCE_UNLIKELY = 3;
+
+    public const CHANCE_HIGH_RTS = 4;
+
+    /**
+     * The oldest remind day texts are still sent by themselves (today less carry_days); late follow-ups are the exception.
+     */
+    public static function carryFrom(CarbonImmutable $today): string
+    {
+        return $today->subDays((int) config('sms_reminders.carry_days'))->toDateString();
+    }
+
+    /**
+     * The text's reorder chance tier as SQL, from the customer's customer_order_stats (live check of 5,246 customers
+     * texted Nov 23–Dec 10, 2026, any order within 7 days: likely 2.4%, maybe 1.1%, unlikely 0.5%):
+     * set by a CRA (scheduled follow-up or reserve text) first; high RTS (3+ orders, half or more returned) last, never
+     * prioritized; likely = 3+ orders, or within twice their usual days between orders, or ran out in the last 7 days;
+     * maybe = 2 orders, spent over ₱3,000 or ordered in the last 30 days; the rest unlikely.
+     *
+     * @return array{0: string, 1: list<mixed>}
+     */
+    public static function reorderChanceSql(CarbonImmutable $today): array
+    {
+        $stats = fn (string $condition) => 'exists (select 1 from customer_order_stats s where s.phone_key = restock_reminders.phone_key and ('.$condition.'))';
+        $from = CustomerOrderStat::RTS_FROM_ORDERS;
+
+        return ['case when restock_reminders.scheduled_by is not null or restock_reminders.sms_reservation_id is not null then '.self::CHANCE_SET_BY_CRA
+            .' when '.$stats("s.orders >= {$from} and s.returned * 2 >= s.orders").' then '.self::CHANCE_HIGH_RTS
+            .' when date(restock_reminders.run_out_on) between ? and ? or '.$stats("s.orders >= {$from} or s.rhythm_until >= ?").' then '.self::CHANCE_LIKELY
+            .' when '.$stats('s.orders >= 2 or s.spent > 3000 or s.last_ordered_on >= ?').' then '.self::CHANCE_MAYBE
+            .' else '.self::CHANCE_UNLIKELY.' end',
+            [$today->subDays(7)->toDateString(), $today->toDateString(), $today->toDateString(), $today->subDays(30)->toDateString()]];
+    }
+
+    public function scopeOrderByReorderChance(Builder $query, CarbonImmutable $today): Builder
+    {
+        [$sql, $bindings] = self::reorderChanceSql($today);
+
+        return $query->orderByRaw($sql, $bindings);
+    }
+
+    /**
+     * Customers with 3+ orders and half or more of them returned (RTS).
+     */
+    public function scopeHighRts(Builder $query): Builder
+    {
+        return $query->whereExists(fn ($q) => $q->selectRaw('1')->from('customer_order_stats as s')->whereColumn('s.phone_key', 'restock_reminders.phone_key')
+            ->where('s.orders', '>=', CustomerOrderStat::RTS_FROM_ORDERS)->whereRaw('s.returned * 2 >= s.orders'));
     }
 
     /**

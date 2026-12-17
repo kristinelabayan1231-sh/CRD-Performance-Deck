@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\CustomerOrderStat;
 use App\Models\DoNotText;
 use App\Models\RestockReminder;
 use App\Models\SmsMessage;
@@ -17,6 +18,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
@@ -39,6 +41,7 @@ class SmsReminderController extends Controller
             'cra' => ['nullable', 'integer'],
             'status' => ['nullable', Rule::in(['send', 'follow', 'sent', 'out', 'failed'])],
             'kind' => ['nullable', Rule::in([RestockReminder::REMINDER, RestockReminder::FOLLOW_UP])],
+            'rts' => ['nullable', Rule::in(['high'])],
             'per_page' => ['nullable', 'integer', Rule::in(self::PER_PAGE)],
         ]);
         $perPage = (int) ($filters['per_page'] ?? self::PER_PAGE[0]);
@@ -57,10 +60,11 @@ class SmsReminderController extends Controller
             ->when(($filters['status'] ?? null) === 'out', fn (Builder $query) => $query->whereIn('status', [RestockReminder::EXCLUDED, RestockReminder::SKIPPED]))
             ->when(($filters['status'] ?? null) === 'failed', fn (Builder $query) => $query->where('status', RestockReminder::FAILED))
             ->when($filters['kind'] ?? null, fn (Builder $query, string $kind) => $query->where('kind', $kind))
+            ->when(($filters['rts'] ?? null) === 'high', fn (Builder $query) => $query->highRts())
             ->with(['cra', 'scheduler'])->withCount('manualMessages')->withMax('manualMessages', 'sent_at')
             ->orderByRaw("case status when 'queued' then 0 when 'pending' then 1 when 'failed' then 2 when 'sent' then 3 when 'excluded' then 4 else 5 end")
-            // The same order Send now takes them in when it sends only some: earlier days' first.
-            ->orderBy('remind_on')->orderBy('customer_name')->orderBy('id')
+            // The order the queue takes them in: follow-ups, then likely to reorder first (RestockReminder::scopeOrderByPriority).
+            ->orderByPriority($today)->orderBy('customer_name')->orderBy('id')
             ->paginate($perPage)->withQueryString();
 
         // Each customer's last text before this day.
@@ -74,6 +78,12 @@ class SmsReminderController extends Controller
         });
 
         $craForActions = $craId ? $cras->firstWhere('id', $craId) : null;
+
+        // Who gets texted first: the texts still to send by reorder chance tier.
+        [$chanceSql, $chanceBindings] = RestockReminder::reorderChanceSql($today);
+        $waitingByChance = DB::query()->fromSub((clone $base)->whereIn('status', [RestockReminder::PENDING, RestockReminder::QUEUED])
+            ->selectRaw($chanceSql.' as chance', $chanceBindings)->toBase(), 'texts')
+            ->selectRaw('chance, count(*) as total')->groupBy('chance')->pluck('total', 'chance')->map(fn ($total) => (int) $total)->all();
 
         return view('sms-reminders.index', [
             'day' => $day,
@@ -89,6 +99,9 @@ class SmsReminderController extends Controller
             'perPage' => $perPage,
             'perPageOptions' => self::PER_PAGE,
             'lastTexted' => $lastTexted,
+            'orderStats' => CustomerOrderStat::whereIn('phone_key', $rows->getCollection()->pluck('phone_key')->unique()->values())->get()->keyBy('phone_key'),
+            'waitingByChance' => $waitingByChance,
+            'highRtsCount' => (clone $base)->highRts()->count(),
             'counts' => $reminders->dayCounts($day, $craId),
             // Retry failed (one CRA's day): ticks them again, as ticking each one does.
             'failedIds' => $craId ? (clone $base)->where('status', RestockReminder::FAILED)->pluck('id')->all() : [],
@@ -195,7 +208,7 @@ class SmsReminderController extends Controller
         $queued = app(RestockReminders::class)->queueFor($cra, $limit, isset($data['limit']) ? (int) $data['limit'] : null);
 
         return back()->with('status', $queued
-            ? "{$queued} texts queued: one goes out every minute from the phone (about {$queued} min). The queue holds at most today's limit ({$limit}); texts older than ".config('sms_reminders.carry_days').' days stay on the list to send by hand.'
+            ? "{$queued} texts queued: one goes out every minute from the phone (about {$queued} min). The queue holds at most today's limit ({$limit}); list texts older than ".config('sms_reminders.carry_days').' days stay on the list to send by hand.'
             : "Nothing more to queue today: the daily limit ({$limit}) is reached or already queued, or no ticked customers from the last ".config('sms_reminders.carry_days').' days are left.');
     }
 
