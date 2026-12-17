@@ -418,6 +418,20 @@
                             <div class="grid gap-1.5 px-4 py-3 text-[0.8125rem]">
                                 <div class="flex justify-between gap-3"><span class="text-[#5c5c57]">Order source</span><span class="text-right">Their last order's page</span></div>
                                 <div class="flex justify-between gap-3"><span class="text-[#5c5c57]">Seller · tag</span><span class="text-right">{{ $latest->cra?->pancake_name ?: 'the CRA' }} · {{ $latest->cra?->exclusive_tag_name ?: 'her POS tag' }}</span></div>
+                                @php($crdTag = old('crd_tag', $form['crd_tag'] ?? null))
+                                <fieldset class="flex items-center justify-between gap-3">
+                                    <legend class="float-left text-[#5c5c57]">CRD tag</legend>
+                                    <div class="grid grid-cols-2 gap-1.5">
+                                        @foreach (['segmentation' => 'Segmentation', 'broadcast' => 'Broadcast'] as $value => $label)
+                                            <label class="cursor-pointer rounded-lg border border-[#d9d9d6] bg-white px-3 py-1.5 text-center text-xs font-semibold hover:border-ink has-[:checked]:border-ink has-[:checked]:bg-ink has-[:checked]:text-white has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-brand-400">
+                                                <input type="radio" name="crd_tag" value="{{ $value }}" @checked($crdTag === $value) class="sr-only">{{ $label }}
+                                            </label>
+                                        @endforeach
+                                    </div>
+                                </fieldset>
+                                @if (! $crdTag)
+                                    <p class="text-right text-[0.6875rem] text-muted">Pick one before Create order</p>
+                                @endif
                                 <label class="flex items-center justify-between gap-3"><span class="shrink-0 text-[#5c5c57]">Note order</span><input name="note" maxlength="500" value="{{ old('note', $form['note'] ?? '') }}" placeholder="e.g. call before delivery" class="{{ $noteField }} min-w-0"></label>
                                 <label class="flex items-center justify-between gap-3"><span class="shrink-0 text-[#5c5c57]">Note print order</span><input name="note_print" maxlength="300" value="{{ old('note_print', $form['note_print'] ?? '') }}" placeholder="Printed on the waybill" class="{{ $noteField }} min-w-0"></label>
                             </div>
@@ -430,7 +444,7 @@
                                     <button type="submit" formaction="{{ route('sms-reminders.ready.draft', $phone) }}" class="h-10 rounded-lg border border-[#d9d9d6] bg-white text-xs font-semibold hover:border-ink">Save draft</button>
                                     <button type="submit" name="action" value="create" class="h-10 rounded-lg bg-ink text-[0.8125rem] font-bold text-white hover:bg-black">Create order</button>
                                 </div>
-                                <p class="text-[0.6875rem] text-muted">Totals update after Save draft. Nothing is sent until Create: it goes to Pancake POS as New, under {{ $latest->cra?->pancake_name ?: 'the CRA' }} with {{ $latest->cra?->exclusive_tag_name ?: 'her POS tag' }}.</p>
+                                <p class="text-[0.6875rem] text-muted">Totals update after Save draft. Nothing is sent until Create: it goes to Pancake POS as New, under {{ $latest->cra?->pancake_name ?: 'the CRA' }} with {{ $latest->cra?->exclusive_tag_name ?: 'her POS tag' }} + {{ \App\Services\PancakeOrderCreator::CRD_TAGS[$crdTag] ?? 'the CRD tag you pick' }}.</p>
                             </div>
                         </form>
                     @endif
