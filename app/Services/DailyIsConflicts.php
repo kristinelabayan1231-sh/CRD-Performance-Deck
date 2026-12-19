@@ -19,7 +19,7 @@ use Illuminate\Support\Str;
  * - No CRD tag: an order on a product page without CRD - BROADCAST or CRD - SEGMENTATION, so the Daily I.S. counts it
  *   while the Report Summary leaves it out.
  *
- * Covers the month of the day shown, from the 1st up to that day.
+ * Covers the month of the day shown, from the 1st up to that day, or from $from when given (the CRD Board: its three days).
  */
 class DailyIsConflicts
 {
@@ -43,9 +43,9 @@ class DailyIsConflicts
      * @param  Collection<int, User>  $cras
      * @return Collection<int, array{type: string, cra: User, day: CarbonImmutable, order_id: string, customer: ?string, page: ?string, note: ?string, amount: float}>
      */
-    public function for(Collection $cras, CarbonImmutable $day): Collection
+    public function for(Collection $cras, CarbonImmutable $day, ?CarbonImmutable $from = null): Collection
     {
-        $from = $day->startOfMonth();
+        $from ??= $day->startOfMonth();
         $byId = $cras->keyBy('id');
 
         $inStatement = [];

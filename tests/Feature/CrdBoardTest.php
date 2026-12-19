@@ -84,6 +84,25 @@ class CrdBoardTest extends TestCase
         $this->assertEqualsWithDelta($statement('2026-10-15')['net_income'], $days[1]['net'], 0.001);
     }
 
+    public function test_daily_is_conflicts_on_the_boards_days_show_a_warning_outside_the_screenshot(): void
+    {
+        $regina = $this->user('Regina', Role::CRA, 'CRD Rej Vergara');
+        $this->order($regina, '2026-10-16', 'Sinuxyl Nasal Spray', 700);
+        $this->order($regina, '2026-10-10', 'Sinuxyl Nasal Spray', 400, null);   // untagged, before the board's days
+        $sup = $this->user('Sup', Role::CRA_SUPERVISOR);
+
+        $this->actingAs($sup)->get(route('dashboard.board'))->assertOk()
+            ->assertDontSee("Don't send this board yet")
+            ->assertSee('data-board-conflicts="0"', false);
+
+        $this->order($regina, '2026-10-15', 'Some Other Page', 800);              // Report Summary only
+        $this->order($regina, '2026-10-14', 'Sinuxyl Nasal Spray', 600, null);   // Daily I.S. only
+
+        $response = $this->get(route('dashboard.board'))->assertOk()
+            ->assertSeeInOrder(["Don't send this board yet", '2 order conflicts', 'Oct 14 – Oct 16', 'data-board-conflicts="2"'], false);
+        $this->assertSame(['1375003', '1375004'], $response->viewData('conflicts')->pluck('order_id')->sort()->values()->all());
+    }
+
     public function test_a_cra_disabled_today_still_counts_on_the_days_before_and_not_from_that_day(): void
     {
         $regina = $this->user('Regina', Role::CRA, 'CRD Rej Vergara');

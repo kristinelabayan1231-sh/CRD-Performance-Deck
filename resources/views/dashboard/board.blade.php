@@ -7,8 +7,19 @@
     $label = 'margin: 0; font-size: 13px; font-weight: 600; color: #bdb6cf';
 @endphp
 
+{{-- Daily I.S. conflicts on the board's three days: a warning above the board, left out of its screenshot. --}}
+@if ($conflicts->isNotEmpty())
+    <div role="alert" class="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl bg-white px-4 py-3 text-left text-sm text-ink shadow-sm">
+        <p class="min-w-0 flex-1">
+            <span class="font-semibold text-coral-700">Don't send this board yet.</span>
+            The Daily I.S. counts some orders on these days differently from the Report Summary, so Gross Sales and Net Income don't match. Fix them first.
+        </p>
+        @include('daily-is._conflicts', ['conflicts' => $conflicts, 'day' => $today['day'], 'from' => $today['day']->subDays(2)])
+    </div>
+@endif
+
 {{-- CRD Board: Running Sales' gross sales and the Daily I.S. net income (every CRA) on a dark glass card. --}}
-<div data-board-file="CRD Board - {{ $today['day']->toDateString() }}.png" class="relative isolate flex flex-col gap-4 overflow-hidden p-5 text-center tabular-nums sm:p-7"
+<div data-board-file="CRD Board - {{ $today['day']->toDateString() }}.png" data-board-conflicts="{{ $conflicts->count() }}" class="relative isolate flex flex-col gap-4 overflow-hidden p-5 text-center tabular-nums sm:p-7"
      style="background-color: #211f2d; color: #f1eef8; border-radius: 22px;
             background-image: radial-gradient(circle at 15% 12%, rgb(124 77 255 / .5), transparent 45%), radial-gradient(circle at 95% 25%, rgb(27 207 180 / .22), transparent 40%), radial-gradient(circle at 70% 92%, rgb(160 90 255 / .35), transparent 45%)">
     <div>
