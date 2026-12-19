@@ -60,6 +60,8 @@ export function initPoster() {
     shot.addEventListener('click', async () => {
         const card = board.querySelector('[data-board-file]');
         const label = shot.querySelector('[data-poster-shot-label]');
+        const conflicts = Number(card.dataset.boardConflicts || 0);
+        if (conflicts > 0 && !confirm(`The Daily I.S. has ${conflicts} order conflict${conflicts === 1 ? '' : 's'} on these days, so this board's figures don't match yet. Save the screenshot anyway?`)) return;
         shot.disabled = true;
         label.textContent = 'Saving…';
         try {

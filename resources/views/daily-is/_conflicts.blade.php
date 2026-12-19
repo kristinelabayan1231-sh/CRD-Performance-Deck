@@ -1,6 +1,7 @@
 {{--
     Daily I.S. order conflicts (supervisors): a short summary that opens a pop-up listing every order the Daily I.S. and
-    the Report Summary / CVR count differently, grouped by CRA. From App\Services\DailyIsConflicts (the day's month to that day).
+    the Report Summary / CVR count differently, grouped by CRA. From App\Services\DailyIsConflicts (the day's month to that day,
+    or from $from when given: the CRD Board's three days).
 --}}
 @use('App\Services\DailyIsConflicts')
 @php
@@ -31,7 +32,7 @@
         <div class="flex h-full flex-col">
             <div class="flex shrink-0 items-start justify-between gap-4 border-b border-line px-5 py-4">
                 <div class="min-w-0">
-                    <h2 id="daily-is-conflicts-title" class="text-base font-semibold">Daily I.S. order conflicts · {{ $day->format('F') }} 1–{{ $day->format('j') }}</h2>
+                    <h2 id="daily-is-conflicts-title" class="text-base font-semibold">Daily I.S. order conflicts · {{ isset($from) ? $from->format('M j').' – '.$day->format('M j') : $day->format('F').' 1–'.$day->format('j') }}</h2>
                     <p class="text-sm text-muted">Orders the Daily I.S. counts differently from the Report Summary and CVR, so their gross sales don't match until these are fixed.</p>
                 </div>
                 <button type="button" onclick="this.closest('dialog').close()" aria-label="Close" class="rounded-lg p-1.5 text-muted hover:bg-canvas hover:text-ink">
