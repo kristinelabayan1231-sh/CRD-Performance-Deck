@@ -336,6 +336,44 @@ class SmsAiAgentTest extends TestCase
         $this->assertSame(SmsReply::YES, SmsReply::sole()->kind);
     }
 
+    public function test_a_hello_gets_the_promo_invite_and_a_yes_then_gets_the_promos(): void
+    {
+        $this->text('09170000001');
+        $this->promos();
+        $this->brain->says('unclear', ['summary' => 'Only said hello'], 'ready_to_order', []);
+
+        $this->reply('09170000001', 'Hello');
+
+        $this->assertStringContainsString('May promo po kami ngayon, baka po gusto nyo umorder kung ubos na po ang stock nyo.', $this->textsSent()[0]);
+        $this->assertSame(SmsAiFlow::DONE, $this->flow()->stage);
+        $this->assertNotNull(SmsReply::sole()->handled_at);
+
+        $this->reply('09170000001', 'yes po');
+        $this->assertStringContainsString('1) 2 box + 1 free - P899', $this->textsSent()[1]);
+        $this->assertSame(SmsAiFlow::OFFERED, $this->flow()->stage);
+    }
+
+    public function test_a_greeting_without_promos_still_invites_an_order_without_mentioning_a_promo(): void
+    {
+        $this->text('09170000001');
+        $this->brain->says('unclear', ['summary' => 'Greeting only']);
+
+        $this->reply('09170000001', 'Good morning po 😊');
+
+        $this->assertStringContainsString('Baka po gusto nyo umorder ulit', $this->textsSent()[0]);
+        $this->assertStringNotContainsString('promo', $this->textsSent()[0]);
+    }
+
+    public function test_only_a_reply_that_is_just_a_greeting_counts_as_one(): void
+    {
+        foreach (['Hello', 'hi po!', 'Hello maam', 'Good morning po', 'Magandang umaga po', 'Musta?', 'Gud pm ate 😊'] as $greeting) {
+            $this->assertTrue(SmsAiOrderFlow::isGreeting($greeting), $greeting);
+        }
+        foreach (['Hello, may stock pa ako', 'Hi yes', 'Hello sino to?', 'po', 'Good', ''] as $reply) {
+            $this->assertFalse(SmsAiOrderFlow::isGreeting($reply), $reply);
+        }
+    }
+
     public function test_hm_discount_read_as_unclear_still_gets_her_promos(): void
     {
         $this->text('09170000001');

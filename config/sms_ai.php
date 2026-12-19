@@ -112,6 +112,10 @@ return [
         // They'll text us themselves: their follow-up is still set, but the text doesn't say when.
         'will_text' => 'Okay {first_name}. Text ka lang kapag gusto mo na umo order. Paki save ng number na ito - {cra_name}',
         'already_ordered' => 'Salamat po {first_name}! - {cra_name}',
+        // A reply that's only a greeting ("Hello", "Hi po", "Good morning"): asks after their product and invites an order;
+        // a yes then gets the promos. Without promos in effect for them: greeting_no_promo.
+        'greeting' => 'Hello {first_name}! Kumusta po ang {product} nyo? May promo po kami ngayon, baka po gusto nyo umorder kung ubos na po ang stock nyo. Reply YES lang po kung gusto nyo. - {cra_name}',
+        'greeting_no_promo' => 'Hello {first_name}! Kumusta po ang {product} nyo? Baka po gusto nyo umorder ulit kung ubos na po ang stock nyo. Reply YES lang po kung gusto nyo. - {cra_name}',
         'opt_out' => 'Sige po, hindi na po namin kayo ite-text. Salamat po!',
         // STOP: they're opted out at once and asked why once; their answer gets no reply ("may stock pa" goes back on the
         // follow-ups: day 3, 7 and 14).
