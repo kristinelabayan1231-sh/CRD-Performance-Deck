@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\CallRecording;
 use App\Models\PancakeOrder;
 use App\Models\RestockReminder;
 use App\Models\SmsAiCall;
@@ -98,6 +99,75 @@ class SmsAiPerformance
             'products' => $this->products($live),
             'cvr' => $this->cvrCheck($cras, $live, $from, $to),
             'holdout' => $this->holdout($cras, $from, $to),
+            'handOvers' => $this->handOvers($cras, $fromUtc, $toUtc, $now),
+        ];
+    }
+
+    /**
+     * How fast CRAs answered the customers waiting on them (HandOverClock): every YES and every reply the AI handed to
+     * her (or couldn't read), one per customer a day. Answered = her first call of 10 s or more, typed text, Mark
+     * answered or order after it; the wait is in minutes of her shift. Never answered = nothing a day later. Yes → order
+     * = a YES customer with an order within SmsOrdersFromTexts::DAYS days.
+     *
+     * @param  Collection<int, User>  $cras
+     * @return array{total: int, withinHour: int, avgMinutes: ?int, never: int, yes: int, yesOrdered: int}
+     */
+    private function handOvers(Collection $cras, CarbonImmutable $fromUtc, CarbonImmutable $toUtc, CarbonImmutable $now): array
+    {
+        $byId = $cras->keyBy('id');
+        $replies = SmsReply::whereIn('user_id', $byId->keys()->all())->whereNotNull('restock_reminder_id')->whereBetween('received_at', [$fromUtc, $toUtc])
+            ->where(fn ($query) => $query->where('kind', SmsReply::YES)
+                ->orWhere(fn ($q) => $q->where('kind', SmsReply::OTHER)->where(fn ($c) => $c->whereNull('ai_category')->orWhereIn('ai_category', ['needs_cra', 'unclear']))))
+            ->orderBy('received_at')->toBase()->get(['user_id', 'phone_key', 'kind', 'received_at', 'handled_at', 'handled_by'])
+            ->unique(fn ($reply) => $reply->phone_key.'|'.CarbonImmutable::parse($reply->received_at, 'UTC')->timezone(config('segmentation.timezone'))->toDateString())
+            ->values();
+        $phones = $replies->pluck('phone_key')->unique()->values()->all();
+
+        // When something was done for each customer: typed texts, calls of 10 s+, orders (any time after the range starts).
+        $done = [];
+        $add = function ($phone, $at) use (&$done) {
+            $done[(string) $phone][] = CarbonImmutable::parse($at, 'UTC');
+        };
+        $orders = [];
+        foreach (array_chunk($phones, 1000) as $chunk) {
+            SmsMessage::join('restock_reminders', 'restock_reminders.id', '=', 'sms_messages.restock_reminder_id')
+                ->whereIn('restock_reminders.phone_key', $chunk)->whereNotNull('sms_messages.sent_by')->where('sms_messages.is_ai', false)
+                ->where('sms_messages.sent_at', '>=', $fromUtc)->toBase()->get(['restock_reminders.phone_key', 'sms_messages.sent_at'])
+                ->each(fn ($row) => $add($row->phone_key, $row->sent_at));
+            CallRecording::whereIn('phone_key', $chunk)->where('duration_seconds', '>=', 10)->where('called_at', '>=', $fromUtc)
+                ->toBase()->get(['phone_key', 'called_at'])->each(fn ($row) => $add($row->phone_key, $row->called_at));
+            PancakeOrder::counted()->whereIn('phone_key', $chunk)->where('ordered_at', '>=', $fromUtc)->toBase()->get(['phone_key', 'ordered_at'])
+                ->each(function ($row) use ($add, &$orders) {
+                    $add($row->phone_key, $row->ordered_at);
+                    $orders[(string) $row->phone_key][] = CarbonImmutable::parse($row->ordered_at, 'UTC');
+                });
+        }
+
+        $rows = $replies->map(function ($reply) use ($byId, $done, $orders, $now) {
+            $at = CarbonImmutable::parse($reply->received_at, 'UTC');
+            $acts = collect($done[(string) $reply->phone_key] ?? [])->filter(fn (CarbonImmutable $time) => $time->gt($at));
+            if ($reply->handled_at && $reply->handled_by) {
+                $acts->push(CarbonImmutable::parse($reply->handled_at, 'UTC'));
+            }
+            $first = $acts->min();
+            $cra = $byId[(int) $reply->user_id];
+
+            return [
+                'minutes' => $first ? HandOverClock::shiftMinutes($cra, $at, $first) : null,
+                'never' => $first === null && $at->lt($now->subDay()),
+                'yes' => $reply->kind === SmsReply::YES,
+                'ordered' => collect($orders[(string) $reply->phone_key] ?? [])->contains(fn (CarbonImmutable $time) => $time->gt($at) && $time->lte($at->addDays(SmsOrdersFromTexts::DAYS))),
+            ];
+        });
+        $answered = $rows->whereNotNull('minutes');
+
+        return [
+            'total' => $rows->count(),
+            'withinHour' => $answered->filter(fn (array $row) => $row['minutes'] <= HandOverClock::teamMinutes())->count(),
+            'avgMinutes' => $answered->isEmpty() ? null : (int) round($answered->avg('minutes')),
+            'never' => $rows->where('never', true)->count(),
+            'yes' => $rows->where('yes', true)->count(),
+            'yesOrdered' => $rows->where('yes', true)->where('ordered', true)->count(),
         ];
     }
 

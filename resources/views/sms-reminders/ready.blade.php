@@ -18,6 +18,8 @@
             </header>
         @endif
 
+        @include('sms-reminders._waiting', ['clocks' => $clocks])
+
         @if (session('status'))
             <div role="status" class="rounded-lg border border-teal/50 bg-teal/10 px-4 py-3 text-sm text-teal-700">{{ session('status') }}</div>
         @endif
@@ -31,7 +33,7 @@
                 <form method="GET" action="{{ route('sms-reminders.ready.index') }}" class="grid gap-2 border-b border-line p-3">
                     <input type="search" name="q" value="{{ request('q') }}" placeholder="Search name or number" aria-label="Search name or number" class="{{ $control }}">
                     @if (request('cra'))<input type="hidden" name="cra" value="{{ request('cra') }}">@endif
-                    <p class="text-xs text-muted">Replied YES or reserved, and haven't ordered since. Reserved customers sit under their day; on that day they move to the top. Newest first. Call within {{ intdiv((int) config('sms_ai.call_within_minutes'), 60) }} hours of their YES (counted in your shift): after that it turns red.</p>
+                    <p class="text-xs text-muted">Replied YES or reserved, and haven't ordered since. Reserved customers sit under their day; on that day they move to the top. Newest first. The clock counts minutes of your shift: gold after {{ \App\Services\HandOverClock::ringAgainMinutes() }} min, red (overdue, your supervisor sees it) after {{ \App\Services\HandOverClock::teamMinutes() }}.</p>
                 </form>
                 @if ($threads->isEmpty())
                     <p class="px-4 py-10 text-center text-sm text-muted">Nobody is waiting for their order.</p>
@@ -68,10 +70,9 @@
                                    class="flex min-w-0 flex-1 gap-2.5 px-3.5 py-3 hover:bg-brand-50/60">
                                     <span class="grid size-8.5 shrink-0 place-items-center rounded-full border border-brand-500 bg-white text-[0.6875rem] font-bold">{{ \Illuminate\Support\Str::of($row['name'] ?: '?')->explode(' ')->take(2)->map(fn ($part) => mb_substr($part, 0, 1))->join('') }}</span>
                                     <span class="grid min-w-0 flex-1 gap-0.5">
-                                        {{-- How long the YES has waited; red once the call is overdue (within her shift) --}}
-                                        @php($rowCra = $cras->firstWhere('id', $row['user_id']))
+                                        {{-- How long the YES has waited in minutes of her shift (HandOverClock): gold, then red when overdue --}}
                                         @php($rowReserved = $reservedOf($row))
-                                        @php($overdue = ! $rowReserved && $rowCra && now()->greaterThan(\App\Support\SmsAiSettings::callDueAt($rowCra, $row['last_at']->toImmutable())))
+                                        @php($rowClock = $rowReserved ? null : ($clocks[$row['phone_key']] ?? null))
                                         <span class="flex justify-between gap-2"><strong class="truncate text-sm">{{ $row['name'] ?: $row['number'] }}</strong>
                                             @if ($rowReserved)
                                                 {{-- Reserved: their day, Today, or how many days late --}}
@@ -84,7 +85,11 @@
                                                     <span class="shrink-0 rounded-md bg-[#ffe5a0] px-1.5 py-px text-[0.6875rem] font-semibold text-[#473821]">{{ $rowReserved->process_on->format('M j') }}</span>
                                                 @endif
                                             @else
-                                            <span @class(['shrink-0 text-[0.6875rem]', 'font-bold text-coral-700' => $overdue, 'text-muted' => ! $overdue])>@if ($overdue)Call overdue · @endif{{ $row['last_at']->timezone($tz)->isToday() ? $row['last_at']->timezone($tz)->format('g:i A') : ($row['last_at']->timezone($tz)->isYesterday() ? 'Yesterday' : $row['last_at']->timezone($tz)->format('M j')) }}</span>
+                                            @if ($rowClock)
+                                                @include('sms-reminders._clock', ['minutes' => $rowClock['minutes']])
+                                            @else
+                                                <span class="shrink-0 text-[0.6875rem] text-muted">{{ $row['last_at']->timezone($tz)->isToday() ? $row['last_at']->timezone($tz)->format('g:i A') : ($row['last_at']->timezone($tz)->isYesterday() ? 'Yesterday' : $row['last_at']->timezone($tz)->format('M j')) }}</span>
+                                            @endif
                                             @endif</span>
                                         <span class="truncate text-[0.8125rem] text-[#44443f]">“{{ $row['last_text'] }}”</span>
                                         @if ($rowReserved?->note)

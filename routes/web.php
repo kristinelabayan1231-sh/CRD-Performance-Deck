@@ -212,6 +212,8 @@ Route::middleware(['auth', EnsureUserIsActive::class])->group(function () {
             Route::post('/ready', [SmsConversationController::class, 'ready'])->name('ready');
             Route::post('/allow', [SmsConversationController::class, 'allow'])->name('allow');
             Route::post('/answered', [SmsConversationController::class, 'answered'])->name('answered');
+            // A supervisor's "Remind CRA" on a customer left waiting (HandOverClock).
+            Route::post('/remind', [SmsConversationController::class, 'remind'])->middleware('can:sms_reminders.view_all')->name('remind');
             Route::post('/call', [SmsConversationController::class, 'call'])->middleware('throttle:20,1')->name('call');
             Route::post('/ai-takeover', [SmsAiController::class, 'takeover'])->name('ai-takeover');
         });

@@ -15,7 +15,7 @@ use Illuminate\Support\Facades\Cache;
  * SmsReplyReader (still has stock, already ordered, later, not interested, wrong number) and their follow-ups changed by
  * SmsReplyFollowUps: follow_up_on is the day the customer asked to be texted again, action what the app did.
  */
-#[Fillable(['user_id', 'restock_reminder_id', 'phone_key', 'phone_number', 'body', 'kind', 'follow_up_on', 'action', 'received_at', 'handled_at', 'handled_by', 'ai_category', 'ai_summary', 'ai_read_at'])]
+#[Fillable(['user_id', 'restock_reminder_id', 'phone_key', 'phone_number', 'body', 'kind', 'follow_up_on', 'action', 'received_at', 'handled_at', 'handled_by', 'ai_category', 'ai_summary', 'ai_read_at', 'reminded_at', 'reminded_by'])]
 class SmsReply extends Model
 {
     public const YES = 'yes';
@@ -56,6 +56,7 @@ class SmsReply extends Model
     {
         return [
             'received_at' => 'datetime',
+            'reminded_at' => 'datetime',
             'handled_at' => 'datetime',
             'follow_up_on' => 'immutable_date',
             'ai_read_at' => 'datetime',
@@ -102,6 +103,12 @@ class SmsReply extends Model
     public function cra(): BelongsTo
     {
         return $this->belongsTo(User::class, 'user_id');
+    }
+
+    /** The supervisor who pressed Remind CRA (HandOverClock). */
+    public function remindedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'reminded_by');
     }
 
     public function reminder(): BelongsTo

@@ -330,7 +330,7 @@ class SmsAiAgentTest extends TestCase
             'phone_number' => '09170000003', 'body' => 'Saan po location mo?', 'sent_at' => now()->subMinutes(5)]);
 
         $this->actingAs($this->anna)->get(route('sms-reminders.conversations.index'))->assertOk()
-            ->assertSeeInOrder(['Carla Diaz', 'Ben Cruz', 'Ana Reyes', 'waiting 3h']);
+            ->assertSeeInOrder(['Carla Diaz', 'Ben Cruz', 'Ana Reyes', '3 h · Overdue']);
         $this->get(route('sms-reminders.conversations.index', ['group' => 'stock']))->assertOk()->assertSee('Ben Cruz')->assertDontSee('Ana Reyes');
     }
 

@@ -8,6 +8,7 @@ use App\Models\Setting;
 use App\Models\SmsAiCall;
 use App\Models\SmsReply;
 use App\Models\User;
+use App\Services\HandOverClock;
 use App\Services\LeadGenerator;
 use App\Services\SmsSender;
 use App\Support\SmsAiSettings;
@@ -31,6 +32,9 @@ class SmsReminderSettingController extends Controller
             'dailyCap' => SmsSettings::dailyCap(),
             'overdueBody' => SmsSettings::overdueBody(),
             'firstPromoBody' => SmsSettings::firstPromoBody(),
+            // Who gets customers left waiting over an hour (HandOverClock): anyone who sees every CRA's texts.
+            'escalationUsers' => User::where('is_active', true)->orderBy('display_name')->get()->filter(fn (User $user) => $user->can('sms_reminders.view_all'))->values(),
+            'escalateTo' => HandOverClock::escalateTo(),
             'cras' => LeadGenerator::cras()->map(fn (User $cra) => ['cra' => $cra, 'link' => SmsSender::linkFor($cra), 'hasToken' => (bool) $cra->recording_token,
                 'schedule' => SmsSettings::scheduleFor($cra), 'scheduleLabel' => SmsSettings::scheduleLabel($cra)]),
             'default' => SmsSettings::scheduleFor(null),
@@ -66,6 +70,8 @@ class SmsReminderSettingController extends Controller
             'daily_cap' => ['required', 'integer', 'min:1', 'max:1000'],
             'overdue_body' => ['nullable', 'string', 'max:480'],
             'first_promo_body' => ['nullable', 'string', 'max:480'],
+            'escalate_to' => ['nullable', 'array'],
+            'escalate_to.*' => ['integer', 'exists:users,id'],
             'windows.0.from' => ['required', 'date_format:H:i'],
             'windows.0.until' => ['required', 'date_format:H:i', 'after:windows.0.from'],
             'windows.1.from' => ['nullable', 'required_with:windows.1.until', 'date_format:H:i', 'after_or_equal:windows.0.until'],
@@ -87,6 +93,9 @@ class SmsReminderSettingController extends Controller
         }
         if ($request->has('first_promo_body')) {
             Setting::put(SmsSettings::FIRST_PROMO_BODY, trim((string) ($data['first_promo_body'] ?? '')) ?: null, $request->user());
+        }
+        if ($request->has('escalation_shown')) {
+            Setting::put(HandOverClock::ESCALATE_TO, json_encode(array_values(array_unique(array_map('intval', $data['escalate_to'] ?? [])))), $request->user());
         }
 
         return back()->with('status', 'SMS Reminders saved.');

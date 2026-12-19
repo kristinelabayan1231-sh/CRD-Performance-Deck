@@ -31,8 +31,10 @@ return [
     // A shift when the CRA has none set (Ready to order: a YES is due for her call within call_within_minutes of it).
     'default_shift' => ['06:00', '15:00'],
 
-    // A YES waiting longer than this (counted within the CRA's shift) turns red on Ready to order.
-    'call_within_minutes' => 120,
+    // Customers waiting on their CRA (a YES, or a reply the AI handed to her), timed in minutes of her shift
+    // (HandOverClock): her bell rings again at ring_again_minutes; at team_minutes it's overdue and goes to the
+    // supervisors picked in Settings → SMS Reminders. Only replies from the last `days` days count.
+    'escalation' => ['ring_again_minutes' => 30, 'team_minutes' => 60, 'days' => 7],
 
     // A customer who said YES and has no order by the next day gets one nudge text (from this hour, Manila).
     'nudge_from' => '09:00',

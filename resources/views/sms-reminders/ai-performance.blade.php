@@ -90,6 +90,23 @@
             </section>
         @endif
 
+        {{-- How fast customers waiting on their CRA were answered (HandOverClock) --}}
+        @php($hand = $report['handOvers'])
+        @if ($hand['total'] > 0)
+            <section aria-labelledby="handovers-title" class="flex flex-col gap-3 rounded-xl border border-line bg-white px-4 py-3.5 shadow-sm">
+                <div class="flex flex-wrap items-baseline justify-between gap-2">
+                    <h2 id="handovers-title" class="text-sm font-semibold">Customers waiting on the CRA</h2>
+                    <p class="text-xs text-muted">{{ number_format($hand['total']) }} YES and hand-overs from the AI, one per customer a day. Answered = a call of 10 s+, a typed text, Mark answered or an order; wait counted in her shift.</p>
+                </div>
+                <div class="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+                    <div class="flex flex-col gap-1 rounded-lg border border-line p-3"><p class="text-xs">Answered within {{ \App\Services\HandOverClock::teamMinutes() }} min</p><p class="text-2xl font-extrabold tabular-nums">{{ $pct($hand['withinHour'], $hand['total']) }}</p><p class="text-xs text-muted tabular-nums">{{ number_format($hand['withinHour']) }} of {{ number_format($hand['total']) }}</p></div>
+                    <div class="flex flex-col gap-1 rounded-lg border border-line p-3"><p class="text-xs">Average wait</p><p class="text-2xl font-extrabold tabular-nums">{{ $hand['avgMinutes'] === null ? '—' : \App\Services\HandOverClock::label($hand['avgMinutes']) }}</p><p class="text-xs text-muted">of shift time, answered ones</p></div>
+                    <div @class(['flex flex-col gap-1 rounded-lg border p-3', 'border-coral/40 bg-coral/10' => $hand['never'], 'border-line' => ! $hand['never']])><p class="text-xs">Never answered</p><p @class(['text-2xl font-extrabold tabular-nums', 'text-coral-700' => $hand['never']])>{{ number_format($hand['never']) }}</p><p class="text-xs text-muted">no call, text or order a day later</p></div>
+                    <div class="flex flex-col gap-1 rounded-lg border border-line p-3"><p class="text-xs">Yes → order</p><p class="text-2xl font-extrabold tabular-nums">{{ $pct($hand['yesOrdered'], $hand['yes']) }}</p><p class="text-xs text-muted tabular-nums">{{ number_format($hand['yesOrdered']) }} of {{ number_format($hand['yes']) }} within {{ \App\Services\SmsOrdersFromTexts::DAYS }} days</p></div>
+                </div>
+            </section>
+        @endif
+
         {{-- By CRA --}}
         <section aria-labelledby="by-cra" class="overflow-hidden rounded-xl border border-line bg-white shadow-sm">
             <header class="flex flex-wrap items-baseline gap-2 px-4 py-3.5">

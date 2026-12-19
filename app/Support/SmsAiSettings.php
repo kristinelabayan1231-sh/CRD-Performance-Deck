@@ -143,25 +143,6 @@ class SmsAiSettings
         return self::sendingWindow($cra, $now ?? SmsSettings::now()) !== null;
     }
 
-    /**
-     * When a YES that came in at $at is due for her call: call_within_minutes into her shift (from the shift start when
-     * it came in before it, the next day's when after it). Days off aren't skipped.
-     */
-    public static function callDueAt(User $cra, CarbonImmutable $at): CarbonImmutable
-    {
-        $shift = self::shiftOf($cra);
-        $local = $at->timezone(config('segmentation.timezone'));
-        $start = $local->setTimeFromTimeString($shift['from']);
-        $end = $local->setTimeFromTimeString($shift['until']);
-        $from = match (true) {
-            $local->lt($start) => $start,
-            $local->gte($end) => $start->addDay(),
-            default => $local,
-        };
-
-        return $from->addMinutes((int) config('sms_ai.call_within_minutes'));
-    }
-
     public static function timeLabel(string $time): string
     {
         return CarbonImmutable::createFromFormat('H:i', $time)->format('g:i A');
