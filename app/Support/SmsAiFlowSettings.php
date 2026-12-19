@@ -35,6 +35,8 @@ class SmsAiFlowSettings
         'later' => 'Later',
         'will_text' => 'They’ll text us',
         'already_ordered' => 'Says they ordered',
+        'greeting' => 'Greeting (only “Hello”), with promos',
+        'greeting_no_promo' => 'Greeting (only “Hello”), no promos',
         'stop_ask' => 'Ask why they stopped',
         'wrong_number' => 'Sorry text (wrong number)',
         'yes_nudge' => 'Nudge',

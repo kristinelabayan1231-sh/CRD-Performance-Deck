@@ -78,6 +78,13 @@ class SmsAiOrderFlow
         if ($decision['category'] === 'needs_cra' && self::saysYes($ctx['body'])) {
             return $this->handOver($state, $decision['summary'] ?: 'Said yes with a question', $ctx, ordering: true);
         }
+        // Only a greeting ("Hello", "Hi po"): ask after their product and invite an order instead of leaving them waiting.
+        if (self::isGreeting($ctx['body'])) {
+            $text = $this->promosAllowed($ctx) ? 'greeting' : 'greeting_no_promo';
+
+            return $this->result([...$state, 'stage' => SmsAiFlow::DONE], [$this->text($text, $ctx, ['{product}' => $ctx['product_name']])],
+                SmsReply::OTHER, true, event: 'Greeted back with '.($text === 'greeting' ? 'the promo invite' : 'an order invite'));
+        }
 
         return match ($decision['category']) {
             'ready_to_order', 'picked', 'confirmed' => $this->startOrder(self::blank(), $ctx),
@@ -97,6 +104,25 @@ class SmsAiOrderFlow
     }
 
     /**
+     * Whether the reply is only a greeting: "Hello", "Hi po", "Good morning maam", "Magandang umaga po", "Musta?" (any
+     * case, punctuation or emoji), nothing else.
+     */
+    public static function isGreeting(string $body): bool
+    {
+        $words = preg_split('/[^\p{L}]+/u', mb_strtolower($body), -1, PREG_SPLIT_NO_EMPTY);
+        $greetings = ['hello', 'helo', 'hellow', 'hellooo', 'helloo', 'hi', 'hii', 'hiii', 'hey', 'good', 'gud', 'morning', 'afternoon', 'evening', 'eve', 'day',
+            'am', 'pm', 'magandang', 'umaga', 'hapon', 'gabi', 'tanghali', 'kumusta', 'kamusta', 'musta', 'mustah'];
+        $fillers = ['po', 'poh', 'maam', 'ma', 'am', 'mam', 'madam', 'miss', 'sir', 'ate', 'kuya', 'te', 'there', 'ulit'];
+        $core = ['hello', 'helo', 'hellow', 'hellooo', 'helloo', 'hi', 'hii', 'hiii', 'hey', 'kumusta', 'kamusta', 'musta', 'mustah'];
+        // "Good" / "magandang" only with a time of day ("good morning", "gud pm", "magandang gabi").
+        $timeOfDay = ['morning', 'afternoon', 'evening', 'eve', 'day', 'am', 'pm', 'umaga', 'hapon', 'gabi', 'tanghali'];
+        $timed = array_intersect($words, ['good', 'gud', 'magandang']) !== [] && array_intersect($words, $timeOfDay) !== [];
+
+        return $words !== [] && (array_intersect($words, $core) !== [] || $timed)
+            && array_diff($words, $greetings, $fillers) === [];
+    }
+
+    /**
      * Whether the reply opens with a yes (sms_reminders.yes_words, "yes po", "opo", "sige").
      */
     public static function saysYes(string $body): bool
@@ -111,11 +137,7 @@ class SmsAiOrderFlow
      */
     private function startOrder(array $state, array $ctx): array
     {
-        // "Promos in effect?" with the supervisors' conditions (AI conversation flow), e.g. not for one delivery area.
-        $promosAllowed = $ctx['promos'] !== [] && SmsAiFlowSettings::promosAllowed(
-            fn () => self::provinceOf((string) ((($ctx['last_order'])() ?? [])['location'] ?? '')), $ctx['product_id'], $ctx['cra_id'] ?? null, SmsSettings::now());
-
-        if ($promosAllowed) {
+        if ($this->promosAllowed($ctx)) {
             $offered = array_values(array_map(fn (array $promo, int $index) => ['number' => $index + 1, ...$promo], $ctx['promos'], array_keys($ctx['promos'])));
             $body = trim(strtr($ctx['promo_body'], [
                 '{first_name}' => $ctx['first_name'], '{product}' => $ctx['product_name'], '{cra_name}' => $ctx['cra_name'], '{promos}' => self::promoLines($offered),
@@ -125,6 +147,15 @@ class SmsAiOrderFlow
         }
 
         return $this->askSame($state, $ctx, $ctx['promos'] === [] ? 'No promo in effect' : 'Promos not for this customer (flow conditions)');
+    }
+
+    /**
+     * "Promos in effect?" with the supervisors' conditions (AI conversation flow), e.g. not for one delivery area.
+     */
+    private function promosAllowed(array $ctx): bool
+    {
+        return $ctx['promos'] !== [] && SmsAiFlowSettings::promosAllowed(
+            fn () => self::provinceOf((string) ((($ctx['last_order'])() ?? [])['location'] ?? '')), $ctx['product_id'], $ctx['cra_id'] ?? null, SmsSettings::now());
     }
 
     private function askSame(array $state, array $ctx, string $why): array

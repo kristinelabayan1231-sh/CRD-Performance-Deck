@@ -100,6 +100,11 @@ return [
     'reserve_body' => 'Hi {first_name}! Nag-pa-reserve ka ng order sa {product} noong {reserved_on}. Reply YES para ma-process ng personal order assistant ang order mo at matawagan ka. Salamat! - {cra_name}',
 
     // Added to every text that doesn't already say it.
+    // The built-in first text with promos: for a first-time or lapsed customer (ran out lapsed_days or more ago) when
+    // their CRA has no "First text with promos" of her own but has promos in effect for the product. {promos} lists
+    // them all, numbered; the AI takes the number they reply. Settings → SMS Reminders can change it.
+    'first_promo_body' => "Hi {first_name}! Kumusta po ang {product} nyo? Baka paubos na po. Promo po ngayon:\n{promos}\nReply lang po ng number ng gusto nyo. - {cra_name}",
+
     'opt_out_line' => 'Reply STOP to opt out.',
 
     // Replies (whole message, any case) that mean the customer wants to reorder, or never wants a text again.

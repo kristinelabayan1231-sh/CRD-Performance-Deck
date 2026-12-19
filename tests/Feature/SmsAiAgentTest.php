@@ -215,6 +215,59 @@ class SmsAiAgentTest extends TestCase
         $this->assertSame('First', app(RestockReminders::class)->templateFor($first->fresh())?->name);
     }
 
+    public function test_a_lapsed_customer_gets_the_built_in_first_text_listing_every_promo_and_their_number_starts_the_order(): void
+    {
+        $this->promos();
+        $first = $this->text('09170000001', RestockReminder::QUEUED);
+        $first->update(['run_out_on' => '2026-09-30']);
+        $this->lastOrder();
+        $this->brain->says('picked', ['promo_number' => 2]);
+
+        $this->artisan('reminders:send');
+        $this->assertSame("Hi Maria! Kumusta po ang CanPro Guyabano nyo? Baka paubos na po. Promo po ngayon:\n1) 2 box + 1 free - P899\n2) 3 box + 2 free - P1,399\nReply lang po ng number ng gusto nyo. - Gina Reply STOP to opt out.",
+            $this->textsSent()[0]);
+        $this->assertSame([1, 2], array_column($this->flow()->offered, 'number'));
+        $this->assertNull($first->fresh()->sms_template_id);
+
+        $first->update(['status' => RestockReminder::SENT, 'sent_at' => now()]);
+        $this->reply('09170000001', '2');
+        $this->assertStringContainsString("Order: 5x CanPro Guyabano (3 box + 2 free)\nTotal Bill: Php 1,399 (FREE SHIPPING)", $this->textsSent()[1]);
+    }
+
+    public function test_the_built_in_promo_text_skips_repeat_customers_not_lapsed_cras_without_promos_and_cras_with_their_own_first_text(): void
+    {
+        $repeat = $this->text('09170000001', RestockReminder::QUEUED);
+        $first = $this->text('09170000002', RestockReminder::QUEUED);
+        $first->update(['customer_type' => 'first']);
+
+        // No promos yet: the plain text.
+        $this->assertTrue(app(RestockReminders::class)->firstPromosFor($first)->isEmpty());
+
+        $this->promos();
+        $reminders = app(RestockReminders::class);
+        $this->assertTrue($reminders->firstPromosFor($repeat)->isEmpty());
+        $this->assertSame(['2 box + 1 free', '3 box + 2 free'], $reminders->firstPromosFor($first)->pluck('name')->all());
+
+        SmsTemplate::create(['user_id' => $this->anna->id, 'name' => 'Own', 'purpose' => SmsTemplate::FIRST_TIME, 'is_active' => true, 'body' => 'Promo po: {promos}']);
+        $this->assertTrue(app(RestockReminders::class)->firstPromosFor($first->fresh())->isEmpty());
+        $this->assertStringStartsWith('Promo po: 1) 2 box + 1 free', app(RestockReminders::class)->messageFor($first->fresh()));
+    }
+
+    public function test_supervisors_change_the_built_in_promo_text_in_settings(): void
+    {
+        $admin = User::create(['email' => 'admin@example.com', 'display_name' => 'Admin', 'role_id' => Role::firstWhere('slug', Role::SUPER_ADMIN)->id, 'is_active' => true]);
+        $this->promos();
+        $first = $this->text('09170000001', RestockReminder::QUEUED);
+        $first->update(['customer_type' => 'first']);
+
+        $this->actingAs($admin)->put(route('settings.sms-reminders.update'), [
+            'send_time' => '07:00', 'daily_cap' => 300, 'windows' => [['from' => '07:00', 'until' => '12:00']],
+            'first_promo_body' => 'Hello {first_name}! Promo: {promos} Reply number - {cra_name}',
+        ])->assertRedirect();
+
+        $this->assertSame("Hello Maria! Promo: 1) 2 box + 1 free - P899\n2) 3 box + 2 free - P1,399 Reply number - Gina Reply STOP to opt out.", app(RestockReminders::class)->messageFor($first));
+    }
+
     public function test_the_ai_texts_customers_who_just_ran_out_before_lapsed_ones(): void
     {
         $lapsed = $this->text('09170000001', RestockReminder::QUEUED);
@@ -277,7 +330,7 @@ class SmsAiAgentTest extends TestCase
             'phone_number' => '09170000003', 'body' => 'Saan po location mo?', 'sent_at' => now()->subMinutes(5)]);
 
         $this->actingAs($this->anna)->get(route('sms-reminders.conversations.index'))->assertOk()
-            ->assertSeeInOrder(['Carla Diaz', 'Ben Cruz', 'Ana Reyes', 'waiting 3h']);
+            ->assertSeeInOrder(['Carla Diaz', 'Ben Cruz', 'Ana Reyes', '3 h · Overdue']);
         $this->get(route('sms-reminders.conversations.index', ['group' => 'stock']))->assertOk()->assertSee('Ben Cruz')->assertDontSee('Ana Reyes');
     }
 
@@ -334,6 +387,44 @@ class SmsAiAgentTest extends TestCase
         $this->assertStringContainsString("1) 2 box + 1 free - P899\n2) 3 box + 2 free - P1,399", $this->textsSent()[0]);
         $this->assertSame(SmsAiFlow::OFFERED, $this->flow()->stage);
         $this->assertSame(SmsReply::YES, SmsReply::sole()->kind);
+    }
+
+    public function test_a_hello_gets_the_promo_invite_and_a_yes_then_gets_the_promos(): void
+    {
+        $this->text('09170000001');
+        $this->promos();
+        $this->brain->says('unclear', ['summary' => 'Only said hello'], 'ready_to_order', []);
+
+        $this->reply('09170000001', 'Hello');
+
+        $this->assertStringContainsString('May promo po kami ngayon, baka po gusto nyo umorder kung ubos na po ang stock nyo.', $this->textsSent()[0]);
+        $this->assertSame(SmsAiFlow::DONE, $this->flow()->stage);
+        $this->assertNotNull(SmsReply::sole()->handled_at);
+
+        $this->reply('09170000001', 'yes po');
+        $this->assertStringContainsString('1) 2 box + 1 free - P899', $this->textsSent()[1]);
+        $this->assertSame(SmsAiFlow::OFFERED, $this->flow()->stage);
+    }
+
+    public function test_a_greeting_without_promos_still_invites_an_order_without_mentioning_a_promo(): void
+    {
+        $this->text('09170000001');
+        $this->brain->says('unclear', ['summary' => 'Greeting only']);
+
+        $this->reply('09170000001', 'Good morning po 😊');
+
+        $this->assertStringContainsString('Baka po gusto nyo umorder ulit', $this->textsSent()[0]);
+        $this->assertStringNotContainsString('promo', $this->textsSent()[0]);
+    }
+
+    public function test_only_a_reply_that_is_just_a_greeting_counts_as_one(): void
+    {
+        foreach (['Hello', 'hi po!', 'Hello maam', 'Good morning po', 'Magandang umaga po', 'Musta?', 'Gud pm ate 😊'] as $greeting) {
+            $this->assertTrue(SmsAiOrderFlow::isGreeting($greeting), $greeting);
+        }
+        foreach (['Hello, may stock pa ako', 'Hi yes', 'Hello sino to?', 'po', 'Good', ''] as $reply) {
+            $this->assertFalse(SmsAiOrderFlow::isGreeting($reply), $reply);
+        }
     }
 
     public function test_hm_discount_read_as_unclear_still_gets_her_promos(): void

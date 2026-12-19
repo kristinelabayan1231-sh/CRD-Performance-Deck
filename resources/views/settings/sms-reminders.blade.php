@@ -56,7 +56,7 @@
         @csrf @method('PUT')
         <div>
             <h2 class="text-base font-semibold">CRA shifts</h2>
-            <p class="text-sm text-muted">The AI agent works every day from {{ \App\Support\SmsAiSettings::timeLabel(\App\Support\SmsAiSettings::hours()['from']) }} to {{ \App\Support\SmsAiSettings::timeLabel(\App\Support\SmsAiSettings::hours()['until']) }} for each CRA ticked here, whatever her shift. The shift sets when her Ready to order calls are due: a YES should be called within {{ intdiv((int) config('sms_ai.call_within_minutes'), 60) }} hours of it, counted in her shift, or it turns red.</p>
+            <p class="text-sm text-muted">The AI agent works every day from {{ \App\Support\SmsAiSettings::timeLabel(\App\Support\SmsAiSettings::hours()['from']) }} to {{ \App\Support\SmsAiSettings::timeLabel(\App\Support\SmsAiSettings::hours()['until']) }} for each CRA ticked here, whatever her shift. The shift times her waiting customers: a YES or a reply handed to her rings again after {{ \App\Services\HandOverClock::ringAgainMinutes() }} minutes of her shift, and after {{ \App\Services\HandOverClock::teamMinutes() }} it is overdue and goes to the supervisors below.</p>
         </div>
         @error('shifts')
             <p role="alert" class="rounded-lg border border-coral/60 bg-coral/10 px-3 py-2 text-sm text-coral-700">{{ $message }}</p>
@@ -120,6 +120,24 @@
             <span class="text-xs font-normal text-muted">Sent in place of the built-in default when the out-of-stock date has passed (the tracker runs about a month behind, leftovers more), so no "malapit na maubos" or old date. A CRA with their own reminder template gets that template instead. Can use {{ implode(', ', array_diff(array_keys(config('sms_reminders.placeholders')), ['{run_out_date}'])) }}. Leave blank for the built-in text.</span>
             <textarea name="overdue_body" rows="3" maxlength="480" class="rounded-lg border border-line bg-white px-3 py-2 text-sm font-normal focus:border-brand-500 focus:ring-2 focus:ring-brand-200 focus:outline-none">{{ old('schedule_for') ? $overdueBody : old('overdue_body', $overdueBody) }}</textarea>
         </label>
+        <label class="flex flex-col gap-1.5 text-sm font-semibold">
+            First text with promos
+            <span class="text-xs font-normal text-muted">Goes to first-time buyers and customers who ran out {{ config('sms_reminders.lapsed_days') }}+ days ago when their CRA has promos in effect for the product but no "First text with promos" of her own. {promos} lists all her promos in effect, numbered (e.g. "1) 2 + 1 free - P899"); the AI takes the number they reply. Usually goes as 2 SMS. Can also use {first_name}, {product}, {cra_name}. Leave blank for the built-in text.</span>
+            <textarea name="first_promo_body" rows="3" maxlength="480" class="rounded-lg border border-line bg-white px-3 py-2 text-sm font-normal focus:border-brand-500 focus:ring-2 focus:ring-brand-200 focus:outline-none">{{ old('schedule_for') ? $firstPromoBody : old('first_promo_body', $firstPromoBody) }}</textarea>
+        </label>
+        <fieldset class="flex flex-col gap-1.5">
+            <legend class="text-sm font-semibold">Customers waiting over {{ \App\Services\HandOverClock::teamMinutes() }} min go to</legend>
+            <p class="text-xs text-muted">A YES or a reply the AI handed to a CRA, nothing done for {{ \App\Services\HandOverClock::teamMinutes() }} minutes of her shift (no call, text, order or Mark answered). Their bell rings with the customer and CRA, and they can Remind CRA from Ready to order or Conversations. The CRA's own bell already rang again at {{ \App\Services\HandOverClock::ringAgainMinutes() }} min.</p>
+            <input type="hidden" name="escalation_shown" value="1">
+            <div class="flex flex-wrap gap-x-5 gap-y-2">
+                @foreach ($escalationUsers as $escalationUser)
+                    <label class="flex items-center gap-2 text-sm">
+                        <input type="checkbox" name="escalate_to[]" value="{{ $escalationUser->id }}" @checked(in_array($escalationUser->id, old('escalate_to', $escalateTo))) class="size-4.5 rounded accent-brand-600">
+                        {{ $escalationUser->displayName() }}
+                    </label>
+                @endforeach
+            </div>
+        </fieldset>
         <fieldset class="flex flex-wrap items-end gap-4">
             <legend class="mb-1.5 text-sm font-semibold">Default sending windows</legend>
             @foreach (['Morning', 'Afternoon'] as $index => $name)

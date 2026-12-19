@@ -5,16 +5,20 @@ namespace App\Support;
 use App\Models\SmsReply;
 use App\Models\User;
 use App\Services\CustomerReassignment;
+use App\Services\HandOverClock;
 use App\Services\SmsConversations;
 use App\Services\SmsReservations;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 
 /**
  * Sound alerts in the top bar: what each CRA is waiting on (customers ready to order, replies needing an answer, the
  * phone failing, reserved orders due, own customers open for claim), read by the once-a-minute alerts check, and each
- * user's own sound settings.
+ * user's own sound settings. Hand-overs (HandOverClock) always ring, whatever the settings: a customer waiting 30 min
+ * of her shift ("waiting"), a supervisor's Remind CRA ("reminded"), and for the supervisors picked in Settings → SMS
+ * Reminders, customers overdue on any CRA ("overdue").
  */
 class CraAlerts
 {
@@ -22,6 +26,11 @@ class CraAlerts
      * The alerts, most urgent first: when several go up in one check only the first one's sound plays.
      */
     public const KINDS = ['ready', 'answer', 'phone', 'reserved', 'claim'];
+
+    /**
+     * Hand-over alerts that can't be switched off, most urgent first (before KINDS).
+     */
+    public const ALWAYS = ['overdue', 'reminded', 'waiting'];
 
     /**
      * Minutes between rings while an alert is unseen (0 = once).
@@ -108,6 +117,8 @@ class CraAlerts
             ],
         ];
 
+        $items = [...self::handOvers($user), ...$items];
+
         if ($settings['team'] && $user->can('sms_reminders.view_all')) {
             $team = SmsReply::wantsToReorder()->count();
             $items['team'] = [
@@ -118,7 +129,57 @@ class CraAlerts
             ];
         }
 
-        return ['inShift' => $time >= $shift['from'] && $time < $shift['until'], 'items' => $items];
+        // Overdue hand-overs ring for the supervisors picked whatever their own shift: the CRAs' shifts already timed them.
+        $inShift = ($time >= $shift['from'] && $time < $shift['until']) || ($items['overdue']['count'] ?? 0) > 0;
+
+        return ['inShift' => $inShift, 'items' => $items];
+    }
+
+    /**
+     * The hand-over alerts (HandOverClock): her customers waiting ring_again_minutes or more of her shift, those a
+     * supervisor reminded her of, and for the supervisors picked, every CRA's overdue customers.
+     *
+     * @return array<string, array{count: int, title: string, lines: list<string>, url: string}>
+     */
+    private static function handOvers(User $user): array
+    {
+        $clock = app(HandOverClock::class);
+        $mine = $clock->waiting($user->id);
+        $waiting = $mine->filter(fn (array $row) => $row['minutes'] >= HandOverClock::ringAgainMinutes())->values();
+        $reminded = $mine->where('reminded', true)->values();
+        $line = fn (array $row) => $row['name'].' · '.HandOverClock::label($row['minutes']);
+        $url = fn (Collection $rows) => ($rows->first()['yes'] ?? true)
+            ? route('sms-reminders.ready.index', ['phone' => $rows->first()['phone_key'] ?? null])
+            : route('sms-reminders.conversations.index', ['phone' => $rows->first()['phone_key'], 'filter' => 'needs']);
+        $supervisor = $reminded->isEmpty() ? null : SmsReply::whereIn('phone_key', $reminded->pluck('phone_key'))->whereNotNull('reminded_by')
+            ->latest('reminded_at')->first()?->remindedBy?->displayName();
+
+        $items = [
+            'reminded' => [
+                'count' => $reminded->count(),
+                'title' => ($supervisor ?? 'Your supervisor').' is waiting on '.($reminded->count() === 1 ? $reminded->first()['name'] : $reminded->count().' customers'),
+                'lines' => $reminded->take(3)->map($line)->all(),
+                'url' => $reminded->isEmpty() ? route('sms-reminders.ready.index') : $url($reminded),
+            ],
+            'waiting' => [
+                'count' => $waiting->count(),
+                'title' => $waiting->count() === 1 ? $waiting->first()['name'].' is still waiting' : "{$waiting->count()} customers still waiting",
+                'lines' => $waiting->take(3)->map($line)->all(),
+                'url' => $waiting->isEmpty() ? route('sms-reminders.ready.index') : $url($waiting),
+            ],
+        ];
+
+        if (HandOverClock::escalatesTo($user)) {
+            $overdue = $clock->waiting()->filter(fn (array $row) => $row['minutes'] >= HandOverClock::teamMinutes())->values();
+            $items = ['overdue' => [
+                'count' => $overdue->count(),
+                'title' => $overdue->count() === 1 ? 'Team: 1 customer waiting over 1 hour' : "Team: {$overdue->count()} customers waiting over 1 hour",
+                'lines' => $overdue->take(3)->map(fn (array $row) => $row['name'].' · '.($row['cra']?->displayName() ?? 'No CRA').' · '.HandOverClock::label($row['minutes']))->all(),
+                'url' => route('sms-reminders.ready.index', ['cra' => '']),
+            ], ...$items];
+        }
+
+        return $items;
     }
 
     /**

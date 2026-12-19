@@ -2,12 +2,14 @@
 // App\Support\CraAlerts). One open tab does the checking (the "leader") and shares each answer with the others through
 // localStorage, so several tabs make one request and one sound. The check keeps running while the site is in a
 // background tab. A kind rings when its count goes up, and again every few minutes (settings.repeat) while unseen;
-// several at once play only the most urgent one's sound. No sound outside the CRA's shift.
+// several at once play only the most urgent one's sound. No sound outside the CRA's shift. Hand-over alerts (overdue,
+// reminded, waiting: HandOverClock) always ring, whatever the settings.
 
 const EVERY_MS = 60_000;
 const LEADER_STALE_MS = 90_000;
-const ORDER = ['ready', 'answer', 'phone', 'reserved', 'claim', 'team'];
-const DOTS = { ready: '#11734b', answer: '#ffc21a', phone: '#f97362', reserved: '#7c5cff', claim: '#14b8a6', team: '#11734b' };
+const ALWAYS = ['overdue', 'reminded', 'waiting'];
+const ORDER = [...ALWAYS, 'ready', 'answer', 'phone', 'reserved', 'claim', 'team'];
+const DOTS = { overdue: '#b42318', reminded: '#b42318', waiting: '#e0a800', ready: '#11734b', answer: '#ffc21a', phone: '#f97362', reserved: '#7c5cff', claim: '#14b8a6', team: '#11734b' };
 // [frequency Hz, start s, length s]
 const SOUNDS = {
     ready: [[880, 0, 0.18], [1318, 0.16, 0.3]],
@@ -17,6 +19,9 @@ const SOUNDS = {
     claim: [[1568, 0, 0.06]],
 };
 SOUNDS.team = SOUNDS.ready;
+SOUNDS.waiting = [[988, 0, 0.14], [988, 0.2, 0.14]];
+SOUNDS.reminded = [[784, 0, 0.14], [988, 0.16, 0.14], [1175, 0.32, 0.22]];
+SOUNDS.overdue = SOUNDS.reminded;
 
 const KEYS = { payload: 'craAlerts:payload', leader: 'craAlerts:leader', last: 'craAlerts:last', rung: 'craAlerts:rung' };
 const seenKey = () => `craAlerts:seen:${new Date().toDateString()}`;
@@ -155,7 +160,7 @@ export function initCraAlerts() {
     const ring = () => {
         const items = payload.alerts.items;
         const last = read(KEYS.last, {});
-        const wanted = (kind) => (kind === 'team' ? settings.team : settings.kinds[kind]);
+        const wanted = (kind) => ALWAYS.includes(kind) || (kind === 'team' ? settings.team : settings.kinds[kind]);
         const unseen = unseenKinds().filter(wanted);
         const fresh = unseen.filter((kind) => (items[kind]?.count ?? 0) > (last[kind] ?? 0));
         write(KEYS.last, Object.fromEntries(ORDER.map((kind) => [kind, items[kind]?.count ?? 0])));

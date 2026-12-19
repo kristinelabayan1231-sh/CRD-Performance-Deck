@@ -134,10 +134,10 @@ class SendRestockSms extends Command
             $reminder->update(match (true) {
                 // A phone marked ready by hand doesn't confirm: sent once it takes the text.
                 $result === SmsSender::SENT && $cra->sms_marked_ready_by !== null => ['status' => RestockReminder::SENT, 'handed_at' => now(), 'sent_at' => now(),
-                    'message' => $message, 'sms_template_id' => $reminders->templateFor($reminder)?->id, 'attempts' => $attempts, 'error' => null],
+                    'message' => $message, 'sms_template_id' => $reminders->sentTemplateFor($reminder)?->id, 'attempts' => $attempts, 'error' => null],
                 // Sent once the phone confirms it (POST /api/sms-sent); until then it shows Sending….
                 $result === SmsSender::SENT => ['handed_at' => now(), 'message' => $message,
-                    'sms_template_id' => $reminders->templateFor($reminder)?->id, 'attempts' => $attempts, 'error' => null],
+                    'sms_template_id' => $reminders->sentTemplateFor($reminder)?->id, 'attempts' => $attempts, 'error' => null],
                 // Not set up for texts: back to "to send", kept until the phone is ready.
                 $result === SmsSender::NOT_READY => ['status' => RestockReminder::PENDING, 'queued_at' => null, 'error' => SmsSender::explain($result)],
                 $result === SmsSender::NO_ANSWER && $attempts < config('sms_reminders.max_attempts') => [

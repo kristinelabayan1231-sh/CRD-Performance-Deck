@@ -10,6 +10,7 @@ use App\Models\SmsDeclineReason;
 use App\Models\SmsReply;
 use App\Models\SmsReservation;
 use App\Models\User;
+use App\Services\HandOverClock;
 use App\Services\PancakeClient;
 use App\Services\PancakeCustomerPanel;
 use App\Services\PancakeOrderCreator;
@@ -29,7 +30,7 @@ use Throwable;
  * the customer in Pancake) and latest orders with waybills (PancakeCustomerPanel). Create order is the order filled in
  * from their last Pancake order (PancakeOrderCreator); Save draft keeps it here, Create makes it in Pancake POS. Not
  * interested takes off a customer who said yes but didn't want it on the call, with the reason. Each YES shows how long
- * it has waited and turns red when the CRA's call is overdue (SmsAiSettings::callDueAt). A CRA sees her own customers;
+ * it has waited in minutes of the CRA's shift, gold then red when overdue (HandOverClock). A CRA sees her own customers;
  * who sees every CRA's texts picks the CRA. Reserved customers (SmsReservations) wait here too: Process today on and
  * after their day, Reserved · upcoming before it.
  */
@@ -93,6 +94,7 @@ class ReadyToOrderController extends Controller
             'drafts' => $drafts,
             'aiFlows' => $aiFlows,
             'reserved' => $reserved,
+            'clocks' => app(HandOverClock::class)->waiting($craId ? (int) $craId : null)->keyBy('phone_key'),
             'form' => $form,
             'formError' => $formError,
             'products' => $form !== null ? rescue(fn () => $pancake->productVariations(), [], false) : [],

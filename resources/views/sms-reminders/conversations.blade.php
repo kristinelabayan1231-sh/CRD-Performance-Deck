@@ -41,6 +41,7 @@
                 @include('exclusive-leads._texts-strip')
             @endif
         @endif
+        @include('sms-reminders._waiting', ['clocks' => $clocks ?? collect()])
 
         @if (session('status'))
             <div role="status" class="rounded-lg border border-teal/50 bg-teal/10 px-4 py-3 text-sm text-teal-700">{{ session('status') }}</div>
@@ -187,6 +188,8 @@
                                         </span>
                                         @if ($row['waiting_since'] && $part === 'earlier')
                                             <span class="shrink-0 text-xs text-muted">{{ $row['waiting_since']->timezone($tz)->format('M j') }}</span>
+                                        @elseif ($row['waiting_since'] && isset($clocks[$row['phone_key']]))
+                                            @include('sms-reminders._clock', ['minutes' => $clocks[$row['phone_key']]['minutes']])
                                         @elseif ($row['waiting_since'])
                                             <span class="shrink-0 text-xs font-bold text-coral-700">waiting {{ $row['waiting_since']->diffForHumans(now(), \Carbon\CarbonInterface::DIFF_ABSOLUTE, true) }}</span>
                                         @else

@@ -170,15 +170,16 @@ class ReadyToOrderTest extends TestCase
         $this->assertSame(0, SmsDeclineReason::count());
     }
 
-    public function test_a_yes_shows_call_overdue_two_hours_into_the_cras_shift(): void
+    public function test_a_yes_turns_overdue_an_hour_into_the_cras_shift(): void
     {
         $this->regina->update(['shift_start' => '06:00', 'shift_end' => '15:00']);
         $this->saidYes('09171234567');
+        SmsReply::query()->update(['received_at' => now()]);
 
-        $this->actingAs($this->regina)->get(route('sms-reminders.ready.index'))->assertOk()->assertDontSee('Call overdue');
+        $this->actingAs($this->regina)->get(route('sms-reminders.ready.index'))->assertOk()->assertDontSee('· Overdue');
 
-        $this->travel(2)->hours();
-        $this->get(route('sms-reminders.ready.index'))->assertOk()->assertSee('Call overdue');
+        $this->travel(1)->hours();
+        $this->get(route('sms-reminders.ready.index'))->assertOk()->assertSee('1 h · Overdue');
     }
 
     public function test_a_reply_the_app_missed_is_marked_ready_to_order_by_the_cra(): void

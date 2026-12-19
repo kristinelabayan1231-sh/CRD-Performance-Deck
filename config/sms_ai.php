@@ -31,8 +31,10 @@ return [
     // A shift when the CRA has none set (Ready to order: a YES is due for her call within call_within_minutes of it).
     'default_shift' => ['06:00', '15:00'],
 
-    // A YES waiting longer than this (counted within the CRA's shift) turns red on Ready to order.
-    'call_within_minutes' => 120,
+    // Customers waiting on their CRA (a YES, or a reply the AI handed to her), timed in minutes of her shift
+    // (HandOverClock): her bell rings again at ring_again_minutes; at team_minutes it's overdue and goes to the
+    // supervisors picked in Settings → SMS Reminders. Only replies from the last `days` days count.
+    'escalation' => ['ring_again_minutes' => 30, 'team_minutes' => 60, 'days' => 7],
 
     // A customer who said YES and has no order by the next day gets one nudge text (from this hour, Manila).
     'nudge_from' => '09:00',
@@ -112,6 +114,10 @@ return [
         // They'll text us themselves: their follow-up is still set, but the text doesn't say when.
         'will_text' => 'Okay {first_name}. Text ka lang kapag gusto mo na umo order. Paki save ng number na ito - {cra_name}',
         'already_ordered' => 'Salamat po {first_name}! - {cra_name}',
+        // A reply that's only a greeting ("Hello", "Hi po", "Good morning"): asks after their product and invites an order;
+        // a yes then gets the promos. Without promos in effect for them: greeting_no_promo.
+        'greeting' => 'Hello {first_name}! Kumusta po ang {product} nyo? May promo po kami ngayon, baka po gusto nyo umorder kung ubos na po ang stock nyo. Reply YES lang po kung gusto nyo. - {cra_name}',
+        'greeting_no_promo' => 'Hello {first_name}! Kumusta po ang {product} nyo? Baka po gusto nyo umorder ulit kung ubos na po ang stock nyo. Reply YES lang po kung gusto nyo. - {cra_name}',
         'opt_out' => 'Sige po, hindi na po namin kayo ite-text. Salamat po!',
         // STOP: they're opted out at once and asked why once; their answer gets no reply ("may stock pa" goes back on the
         // follow-ups: day 3, 7 and 14).

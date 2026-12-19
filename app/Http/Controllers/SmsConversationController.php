@@ -11,6 +11,7 @@ use App\Models\SmsMessage;
 use App\Models\SmsReply;
 use App\Models\SmsTemplate;
 use App\Models\User;
+use App\Services\HandOverClock;
 use App\Services\PancakeOrderCreator;
 use App\Services\PhoneDialer;
 use App\Services\RestockReminders;
@@ -69,6 +70,7 @@ class SmsConversationController extends Controller
             ...$conversations->page($user, $craId, $filters['phone'] ?? $threads->first()['phone_key'] ?? null, (bool) ($filters['all'] ?? false)),
             'box' => 'replies',
             'threads' => $threads,
+            'clocks' => app(HandOverClock::class)->waiting($craId ? (int) $craId : null)->keyBy('phone_key'),
             'show' => $show,
             'group' => $group,
             'day' => $day,
@@ -236,6 +238,18 @@ class SmsConversationController extends Controller
         $this->answerReplies($phoneKey, $request->user());
 
         return back()->with('status', 'Replies marked answered.');
+    }
+
+    /**
+     * Remind CRA (supervisors): the CRA's bell rings again with "<supervisor> is waiting on <customer>".
+     */
+    public function remind(Request $request, string $phoneKey, HandOverClock $clock): RedirectResponse
+    {
+        $latest = $this->latestFor($request->user(), $phoneKey);
+
+        return back()->with('status', $clock->remind($phoneKey, $request->user())
+            ? 'Reminded '.($latest->cra?->displayName() ?? 'the CRA').' about '.($latest->customer_name ?: 'the customer').'.'
+            : 'Nothing to remind: the customer was already answered.');
     }
 
     /**
