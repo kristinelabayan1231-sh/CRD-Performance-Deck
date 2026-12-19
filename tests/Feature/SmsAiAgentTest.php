@@ -215,6 +215,58 @@ class SmsAiAgentTest extends TestCase
         $this->assertSame('First', app(RestockReminders::class)->templateFor($first->fresh())?->name);
     }
 
+    public function test_a_lapsed_customer_gets_the_built_in_first_text_with_her_biggest_promo_and_a_yes_gets_all_promos(): void
+    {
+        $this->promos();
+        $first = $this->text('09170000001', RestockReminder::QUEUED);
+        $first->update(['run_out_on' => '2026-09-30']);
+        $this->lastOrder();
+        $this->brain->says('ready_to_order', []);
+
+        $this->artisan('reminders:send');
+        $this->assertSame('Hi Maria! Kumusta po ang CanPro Guyabano nyo? Baka paubos na po. Promo po ngayon: 3 box + 2 free - P1,399. Reply YES po para ma-order. - Gina Reply STOP to opt out.',
+            $this->textsSent()[0]);
+
+        $first->update(['status' => RestockReminder::SENT, 'sent_at' => now()]);
+        $this->reply('09170000001', 'Yes');
+        $this->assertStringContainsString("1) 2 box + 1 free - P899\n2) 3 box + 2 free - P1,399", $this->textsSent()[1]);
+    }
+
+    public function test_the_built_in_promo_text_skips_repeat_customers_not_lapsed_cras_without_promos_and_cras_with_their_own_first_text(): void
+    {
+        $reminders = app(RestockReminders::class);
+        $repeat = $this->text('09170000001', RestockReminder::QUEUED);
+        $first = $this->text('09170000002', RestockReminder::QUEUED);
+        $first->update(['customer_type' => 'first']);
+
+        // No promos yet: the plain text.
+        $this->assertNull($reminders->firstPromoFor($first));
+
+        $this->promos();
+        $reminders = app(RestockReminders::class);
+        $this->assertNull($reminders->firstPromoFor($repeat));
+        $this->assertSame('3 box + 2 free', $reminders->firstPromoFor($first)?->name);
+
+        SmsTemplate::create(['user_id' => $this->anna->id, 'name' => 'Own', 'purpose' => SmsTemplate::FIRST_TIME, 'is_active' => true, 'body' => 'Promo po: {promos}']);
+        $this->assertNull(app(RestockReminders::class)->firstPromoFor($first->fresh()));
+        $this->assertStringStartsWith('Promo po: 1) 2 box + 1 free', app(RestockReminders::class)->messageFor($first->fresh()));
+    }
+
+    public function test_supervisors_change_the_built_in_promo_text_in_settings(): void
+    {
+        $admin = User::create(['email' => 'admin@example.com', 'display_name' => 'Admin', 'role_id' => Role::firstWhere('slug', Role::SUPER_ADMIN)->id, 'is_active' => true]);
+        $this->promos();
+        $first = $this->text('09170000001', RestockReminder::QUEUED);
+        $first->update(['customer_type' => 'first']);
+
+        $this->actingAs($admin)->put(route('settings.sms-reminders.update'), [
+            'send_time' => '07:00', 'daily_cap' => 300, 'windows' => [['from' => '07:00', 'until' => '12:00']],
+            'first_promo_body' => 'Hello {first_name}! {promo} po ngayon. Reply YES - {cra_name}',
+        ])->assertRedirect();
+
+        $this->assertSame('Hello Maria! 3 box + 2 free - P1,399 po ngayon. Reply YES - Gina Reply STOP to opt out.', app(RestockReminders::class)->messageFor($first));
+    }
+
     public function test_the_ai_texts_customers_who_just_ran_out_before_lapsed_ones(): void
     {
         $lapsed = $this->text('09170000001', RestockReminder::QUEUED);

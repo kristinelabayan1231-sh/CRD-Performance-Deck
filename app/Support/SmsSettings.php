@@ -24,6 +24,9 @@ class SmsSettings
     public const OVERDUE_BODY = 'sms_reminders.overdue_body';
 
     /** JSON list of {from, until} (HH:MM, Manila). */
+    /** The built-in first text with a promo (RestockReminders::firstPromoFor). */
+    public const FIRST_PROMO_BODY = 'sms_reminders.first_promo_body';
+
     public const WINDOWS = 'sms_reminders.windows';
 
     /**
@@ -91,6 +94,11 @@ class SmsSettings
     public static function overdueBody(): string
     {
         return (string) (Setting::value(self::OVERDUE_BODY) ?: config('sms_reminders.overdue_body'));
+    }
+
+    public static function firstPromoBody(): string
+    {
+        return (string) (Setting::value(self::FIRST_PROMO_BODY) ?: config('sms_reminders.first_promo_body'));
     }
 
     /** The most texts any CRA's phone sends a day (Settings → SMS Reminders). */

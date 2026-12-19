@@ -30,6 +30,7 @@ class SmsReminderSettingController extends Controller
             'sendTime' => SmsSettings::sendTime(),
             'dailyCap' => SmsSettings::dailyCap(),
             'overdueBody' => SmsSettings::overdueBody(),
+            'firstPromoBody' => SmsSettings::firstPromoBody(),
             'cras' => LeadGenerator::cras()->map(fn (User $cra) => ['cra' => $cra, 'link' => SmsSender::linkFor($cra), 'hasToken' => (bool) $cra->recording_token,
                 'schedule' => SmsSettings::scheduleFor($cra), 'scheduleLabel' => SmsSettings::scheduleLabel($cra)]),
             'default' => SmsSettings::scheduleFor(null),
@@ -64,6 +65,7 @@ class SmsReminderSettingController extends Controller
             'send_time' => ['required', 'date_format:H:i'],
             'daily_cap' => ['required', 'integer', 'min:1', 'max:1000'],
             'overdue_body' => ['nullable', 'string', 'max:480'],
+            'first_promo_body' => ['nullable', 'string', 'max:480'],
             'windows.0.from' => ['required', 'date_format:H:i'],
             'windows.0.until' => ['required', 'date_format:H:i', 'after:windows.0.from'],
             'windows.1.from' => ['nullable', 'required_with:windows.1.until', 'date_format:H:i', 'after_or_equal:windows.0.until'],
@@ -82,6 +84,9 @@ class SmsReminderSettingController extends Controller
         if ($request->has('overdue_body')) {
             // Blank goes back to the built-in text.
             Setting::put(SmsSettings::OVERDUE_BODY, trim((string) ($data['overdue_body'] ?? '')) ?: null, $request->user());
+        }
+        if ($request->has('first_promo_body')) {
+            Setting::put(SmsSettings::FIRST_PROMO_BODY, trim((string) ($data['first_promo_body'] ?? '')) ?: null, $request->user());
         }
 
         return back()->with('status', 'SMS Reminders saved.');

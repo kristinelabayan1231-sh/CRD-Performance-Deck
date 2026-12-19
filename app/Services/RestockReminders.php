@@ -14,6 +14,7 @@ use App\Models\SmsReply;
 use App\Models\SmsTemplate;
 use App\Models\User;
 use App\Support\NicheRules;
+use App\Support\SmsAiFlowSettings;
 use App\Support\SmsHoldout;
 use App\Support\SmsSettings;
 use App\Support\WorkingDate;
@@ -971,11 +972,42 @@ class RestockReminders
     }
 
     /**
+     * The promo the built-in first text offers (sms_reminders.first_promo_body): for a list text to a first-time buyer or
+     * a lapsed customer whose CRA has no "First text with promos" for them, her biggest promo in effect for the product
+     * (most pieces, then the lower price). Null when she has none, or when the AI conversation flow limits promos by
+     * delivery area (the area isn't known before the text goes out).
+     */
+    public function firstPromoFor(RestockReminder $reminder): ?SmsPromo
+    {
+        if ($reminder->isFollowUp() || $reminder->isReserveText() || ! $reminder->product_id || ! $reminder->user_id
+            || ! ($reminder->customer_type === 'first' || $reminder->isLapsedOn(WorkingDate::realToday()))
+            || $this->templateFor($reminder)?->purpose === SmsTemplate::FIRST_TIME) {
+            return null;
+        }
+
+        $rules = SmsAiFlowSettings::current()['promo_rules']['rules'] ?? [];
+        if (collect($rules)->contains('field', 'area')
+            || ! SmsAiFlowSettings::promosAllowed(fn () => '', $reminder->product_id, $reminder->user_id, SmsSettings::now())) {
+            return null;
+        }
+
+        $key = $reminder->user_id.':'.$reminder->product_id;
+        $this->promos[$key] ??= SmsPromo::inEffect()->where('user_id', $reminder->user_id)->where('product_id', $reminder->product_id)->orderBy('price')->orderBy('id')->get();
+
+        return $this->promos[$key]->sortBy([['quantity', 'desc'], ['price', 'asc']])->first();
+    }
+
+    /**
      * The text the customer gets: their CRA's template, else the built-in default (or the general text for a product
-     * that already ran out), filled in, with the opt-out line.
+     * that already ran out), filled in, with the opt-out line. A first-time or lapsed customer whose CRA has a promo in
+     * effect but no first text of her own gets the built-in first text with that promo (firstPromoFor).
      */
     public function messageFor(RestockReminder $reminder, ?User $cra = null): string
     {
+        if ($promo = $this->firstPromoFor($reminder)) {
+            return $this->fill(strtr(SmsSettings::firstPromoBody(), ['{promo}' => $promo->name.' - '.$promo->priceForText()]), $reminder, $cra ?? $reminder->cra);
+        }
+
         $default = match (true) {
             $reminder->isReserveText() => config('sms_reminders.reserve_body'),
             $reminder->isFollowUp() => config('sms_reminders.follow_up_body'),
