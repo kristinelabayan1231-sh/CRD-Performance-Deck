@@ -215,40 +215,41 @@ class SmsAiAgentTest extends TestCase
         $this->assertSame('First', app(RestockReminders::class)->templateFor($first->fresh())?->name);
     }
 
-    public function test_a_lapsed_customer_gets_the_built_in_first_text_with_her_biggest_promo_and_a_yes_gets_all_promos(): void
+    public function test_a_lapsed_customer_gets_the_built_in_first_text_listing_every_promo_and_their_number_starts_the_order(): void
     {
         $this->promos();
         $first = $this->text('09170000001', RestockReminder::QUEUED);
         $first->update(['run_out_on' => '2026-09-30']);
         $this->lastOrder();
-        $this->brain->says('ready_to_order', []);
+        $this->brain->says('picked', ['promo_number' => 2]);
 
         $this->artisan('reminders:send');
-        $this->assertSame('Hi Maria! Kumusta po ang CanPro Guyabano nyo? Baka paubos na po. Promo po ngayon: 3 box + 2 free - P1,399. Reply YES po para ma-order. - Gina Reply STOP to opt out.',
+        $this->assertSame("Hi Maria! Kumusta po ang CanPro Guyabano nyo? Baka paubos na po. Promo po ngayon:\n1) 2 box + 1 free - P899\n2) 3 box + 2 free - P1,399\nReply lang po ng number ng gusto nyo. - Gina Reply STOP to opt out.",
             $this->textsSent()[0]);
+        $this->assertSame([1, 2], array_column($this->flow()->offered, 'number'));
+        $this->assertNull($first->fresh()->sms_template_id);
 
         $first->update(['status' => RestockReminder::SENT, 'sent_at' => now()]);
-        $this->reply('09170000001', 'Yes');
-        $this->assertStringContainsString("1) 2 box + 1 free - P899\n2) 3 box + 2 free - P1,399", $this->textsSent()[1]);
+        $this->reply('09170000001', '2');
+        $this->assertStringContainsString("Order: 5x CanPro Guyabano (3 box + 2 free)\nTotal Bill: Php 1,399 (FREE SHIPPING)", $this->textsSent()[1]);
     }
 
     public function test_the_built_in_promo_text_skips_repeat_customers_not_lapsed_cras_without_promos_and_cras_with_their_own_first_text(): void
     {
-        $reminders = app(RestockReminders::class);
         $repeat = $this->text('09170000001', RestockReminder::QUEUED);
         $first = $this->text('09170000002', RestockReminder::QUEUED);
         $first->update(['customer_type' => 'first']);
 
         // No promos yet: the plain text.
-        $this->assertNull($reminders->firstPromoFor($first));
+        $this->assertTrue(app(RestockReminders::class)->firstPromosFor($first)->isEmpty());
 
         $this->promos();
         $reminders = app(RestockReminders::class);
-        $this->assertNull($reminders->firstPromoFor($repeat));
-        $this->assertSame('3 box + 2 free', $reminders->firstPromoFor($first)?->name);
+        $this->assertTrue($reminders->firstPromosFor($repeat)->isEmpty());
+        $this->assertSame(['2 box + 1 free', '3 box + 2 free'], $reminders->firstPromosFor($first)->pluck('name')->all());
 
         SmsTemplate::create(['user_id' => $this->anna->id, 'name' => 'Own', 'purpose' => SmsTemplate::FIRST_TIME, 'is_active' => true, 'body' => 'Promo po: {promos}']);
-        $this->assertNull(app(RestockReminders::class)->firstPromoFor($first->fresh()));
+        $this->assertTrue(app(RestockReminders::class)->firstPromosFor($first->fresh())->isEmpty());
         $this->assertStringStartsWith('Promo po: 1) 2 box + 1 free', app(RestockReminders::class)->messageFor($first->fresh()));
     }
 
@@ -261,10 +262,10 @@ class SmsAiAgentTest extends TestCase
 
         $this->actingAs($admin)->put(route('settings.sms-reminders.update'), [
             'send_time' => '07:00', 'daily_cap' => 300, 'windows' => [['from' => '07:00', 'until' => '12:00']],
-            'first_promo_body' => 'Hello {first_name}! {promo} po ngayon. Reply YES - {cra_name}',
+            'first_promo_body' => 'Hello {first_name}! Promo: {promos} Reply number - {cra_name}',
         ])->assertRedirect();
 
-        $this->assertSame('Hello Maria! 3 box + 2 free - P1,399 po ngayon. Reply YES - Gina Reply STOP to opt out.', app(RestockReminders::class)->messageFor($first));
+        $this->assertSame("Hello Maria! Promo: 1) 2 box + 1 free - P899\n2) 3 box + 2 free - P1,399 Reply number - Gina Reply STOP to opt out.", app(RestockReminders::class)->messageFor($first));
     }
 
     public function test_the_ai_texts_customers_who_just_ran_out_before_lapsed_ones(): void

@@ -121,8 +121,8 @@
             <textarea name="overdue_body" rows="3" maxlength="480" class="rounded-lg border border-line bg-white px-3 py-2 text-sm font-normal focus:border-brand-500 focus:ring-2 focus:ring-brand-200 focus:outline-none">{{ old('schedule_for') ? $overdueBody : old('overdue_body', $overdueBody) }}</textarea>
         </label>
         <label class="flex flex-col gap-1.5 text-sm font-semibold">
-            First text with a promo
-            <span class="text-xs font-normal text-muted">Goes to first-time buyers and customers who ran out {{ config('sms_reminders.lapsed_days') }}+ days ago when their CRA has a promo in effect for the product but no "First text with promos" of her own. {promo} is her biggest promo, e.g. "3 + 2 free - P1,399"; a YES gets all her promos from the AI. Keep it under 160 characters with the opt-out line so it goes as 1 SMS. Can also use {first_name}, {product}, {cra_name}. Leave blank for the built-in text.</span>
+            First text with promos
+            <span class="text-xs font-normal text-muted">Goes to first-time buyers and customers who ran out {{ config('sms_reminders.lapsed_days') }}+ days ago when their CRA has promos in effect for the product but no "First text with promos" of her own. {promos} lists all her promos in effect, numbered (e.g. "1) 2 + 1 free - P899"); the AI takes the number they reply. Usually goes as 2 SMS. Can also use {first_name}, {product}, {cra_name}. Leave blank for the built-in text.</span>
             <textarea name="first_promo_body" rows="3" maxlength="480" class="rounded-lg border border-line bg-white px-3 py-2 text-sm font-normal focus:border-brand-500 focus:ring-2 focus:ring-brand-200 focus:outline-none">{{ old('schedule_for') ? $firstPromoBody : old('first_promo_body', $firstPromoBody) }}</textarea>
         </label>
         <fieldset class="flex flex-wrap items-end gap-4">

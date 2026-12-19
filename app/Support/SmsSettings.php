@@ -24,7 +24,7 @@ class SmsSettings
     public const OVERDUE_BODY = 'sms_reminders.overdue_body';
 
     /** JSON list of {from, until} (HH:MM, Manila). */
-    /** The built-in first text with a promo (RestockReminders::firstPromoFor). */
+    /** The built-in first text with promos (RestockReminders::firstPromosFor). */
     public const FIRST_PROMO_BODY = 'sms_reminders.first_promo_body';
 
     public const WINDOWS = 'sms_reminders.windows';

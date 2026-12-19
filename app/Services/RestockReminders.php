@@ -954,6 +954,12 @@ class RestockReminders
     public function offeredIn(RestockReminder $reminder): array
     {
         $template = $this->templateFor($reminder);
+        $builtIn = $this->firstPromosFor($reminder);
+        if ($builtIn->isNotEmpty()) {
+            return $builtIn->values()
+                ->map(fn (SmsPromo $promo, int $index) => ['number' => $index + 1, 'promo_id' => $promo->id, 'name' => $promo->name, 'price' => $promo->price, 'quantity' => $promo->quantity])
+                ->all();
+        }
 
         return $template ? $this->promosFor($template, $reminder)->values()
             ->map(fn (SmsPromo $promo, int $index) => ['number' => $index + 1, 'promo_id' => $promo->id, 'name' => $promo->name, 'price' => $promo->price, 'quantity' => $promo->quantity])
@@ -972,40 +978,50 @@ class RestockReminders
     }
 
     /**
-     * The promo the built-in first text offers (sms_reminders.first_promo_body): for a list text to a first-time buyer or
-     * a lapsed customer whose CRA has no "First text with promos" for them, her biggest promo in effect for the product
-     * (most pieces, then the lower price). Null when she has none, or when the AI conversation flow limits promos by
-     * delivery area (the area isn't known before the text goes out).
+     * The promos the built-in first text lists (sms_reminders.first_promo_body): for a list text to a first-time buyer or
+     * a lapsed customer whose CRA has no "First text with promos" for them, all her promos in effect for the product,
+     * cheapest first, so the customer can pick any by number. None when she has none, or when the AI conversation flow
+     * limits promos by delivery area (the area isn't known before the text goes out).
+     *
+     * @return Collection<int, SmsPromo>
      */
-    public function firstPromoFor(RestockReminder $reminder): ?SmsPromo
+    public function firstPromosFor(RestockReminder $reminder): Collection
     {
         if ($reminder->isFollowUp() || $reminder->isReserveText() || ! $reminder->product_id || ! $reminder->user_id
             || ! ($reminder->customer_type === 'first' || $reminder->isLapsedOn(WorkingDate::realToday()))
             || $this->templateFor($reminder)?->purpose === SmsTemplate::FIRST_TIME) {
-            return null;
+            return collect();
         }
 
         $rules = SmsAiFlowSettings::current()['promo_rules']['rules'] ?? [];
         if (collect($rules)->contains('field', 'area')
             || ! SmsAiFlowSettings::promosAllowed(fn () => '', $reminder->product_id, $reminder->user_id, SmsSettings::now())) {
-            return null;
+            return collect();
         }
 
         $key = $reminder->user_id.':'.$reminder->product_id;
-        $this->promos[$key] ??= SmsPromo::inEffect()->where('user_id', $reminder->user_id)->where('product_id', $reminder->product_id)->orderBy('price')->orderBy('id')->get();
 
-        return $this->promos[$key]->sortBy([['quantity', 'desc'], ['price', 'asc']])->first();
+        return $this->promos[$key] ??= SmsPromo::inEffect()->where('user_id', $reminder->user_id)->where('product_id', $reminder->product_id)->orderBy('price')->orderBy('id')->get();
+    }
+
+    /**
+     * The template a text is sent with: none when it goes as the built-in first text with promos (firstPromosFor).
+     */
+    public function sentTemplateFor(RestockReminder $reminder): ?SmsTemplate
+    {
+        return $this->firstPromosFor($reminder)->isNotEmpty() ? null : $this->templateFor($reminder);
     }
 
     /**
      * The text the customer gets: their CRA's template, else the built-in default (or the general text for a product
      * that already ran out), filled in, with the opt-out line. A first-time or lapsed customer whose CRA has a promo in
-     * effect but no first text of her own gets the built-in first text with that promo (firstPromoFor).
+     * effect but no first text of her own gets the built-in first text listing them (firstPromosFor).
      */
     public function messageFor(RestockReminder $reminder, ?User $cra = null): string
     {
-        if ($promo = $this->firstPromoFor($reminder)) {
-            return $this->fill(strtr(SmsSettings::firstPromoBody(), ['{promo}' => $promo->name.' - '.$promo->priceForText()]), $reminder, $cra ?? $reminder->cra);
+        $builtIn = $this->firstPromosFor($reminder);
+        if ($builtIn->isNotEmpty()) {
+            return $this->fill(SmsSettings::firstPromoBody(), $reminder, $cra ?? $reminder->cra, promos: $builtIn);
         }
 
         $default = match (true) {
