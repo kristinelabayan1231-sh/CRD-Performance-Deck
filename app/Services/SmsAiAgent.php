@@ -123,7 +123,8 @@ class SmsAiAgent
      * the confirmation) since before today, nor its follow-ups (followUpQuietOrders; or quiet over two days when those
      * couldn't go out), go where the AI conversation flow says: Ready to order for the CRA's call (a hand-over, the
      * default), the CRA's Needs an answer, or a follow-up in N days. A yes gets no automatic follow-ups, so they'd
-     * otherwise be on no list. Those who ordered since or opted out are closed instead.
+     * otherwise be on no list. Those who ordered since or opted out are closed instead; those only sent a list text with
+     * promos, who never replied, are left alone.
      *
      * @return int customers handed over
      */
@@ -135,7 +136,7 @@ class SmsAiAgent
 
         $end = SmsAiFlowSettings::quiet();
 
-        SmsAiFlow::whereIn('stage', SmsAiFlow::ORDERING)->where('updated_at', '<', $before)
+        SmsAiFlow::answered()->whereIn('stage', SmsAiFlow::ORDERING)->where('updated_at', '<', $before)
             ->where(function ($query) use ($before) {
                 // Every follow-up of their path sent (the last at least 2 hours ago), or quiet over two days.
                 foreach (array_keys(SmsAiFlowSettings::QUIET_PATHS) as $stage) {
@@ -400,8 +401,8 @@ class SmsAiAgent
     /**
      * Customers of these CRAs quiet mid-order (promos, "same as last?", the order confirmation): follow-up 1 a set time
      * after the AI's last text, each next one on a later day from a set hour, by where they stopped (the AI conversation
-     * flow's follow-ups, up to 3 a path), never the order confirmation again. Not those who replied since, ordered, opted
-     * out, or whose chat the CRA took. Up to $most a run.
+     * flow's follow-ups, up to 3 a path), never the order confirmation again. Not those who never replied (only sent a list
+     * text with promos), replied since, ordered, opted out, or whose chat the CRA took. Up to $most a run.
      *
      * @param  list<int>  $craIds
      * @return int follow-ups sent
@@ -415,7 +416,7 @@ class SmsAiAgent
         $now = SmsSettings::now();
         $tz = config('segmentation.timezone');
         $quiet = SmsAiFlowSettings::quiet();
-        $flows = SmsAiFlow::with(['cra', 'reminder'])->whereIn('user_id', $craIds)->whereIn('stage', SmsAiFlow::ORDERING)
+        $flows = SmsAiFlow::answered()->with(['cra', 'reminder'])->whereIn('user_id', $craIds)->whereIn('stage', SmsAiFlow::ORDERING)
             ->where('follow_ups', '<', SmsAiFlowSettings::MAX_FOLLOW_UPS)
             ->where('updated_at', '<=', now()->subMinutes(max(1, (int) $quiet['first_after_minutes'])))
             ->where('updated_at', '>=', now()->subDays(SmsAiFlow::EXPIRES_DAYS))
