@@ -25,7 +25,8 @@ class SmsReplyReader
 
     /** Spellings that mean the same word. */
     private const SPELLINGS = [
-        'p' => 'pa', 'papo' => 'pa', 'n' => 'na', 'napo' => 'na',
+        'p' => 'pa', 'papo' => 'pa', 'n' => 'na', 'napo' => 'na', 'npo' => 'na',
+        'botle' => 'bottle', 'botles' => 'bottles', 'bottel' => 'bottle', 'botol' => 'bottle',
         'hnd' => 'hindi', 'hinde' => 'hindi', 'indi' => 'hindi', 'di' => 'hindi', 'd' => 'hindi',
         'mayron' => 'meron', 'mayroon' => 'meron', 'myron' => 'meron', 'merun' => 'meron', 'mayrun' => 'meron', 'mron' => 'meron',
         'my' => 'may', 'aq' => 'ako', 'q' => 'ako', 'akung' => 'akong',
@@ -60,7 +61,7 @@ class SmsReplyReader
     private const NOT_INTERESTED = [
         '/\bhindi na (ako |kami )?(oorder|o order|mag ?order|bibili|bumili|kukuha|uulit|umorder)\b/',
         '/\bayaw (ko )?na\b/',
-        '/\b(wag|huwag) na\b/',
+        '/\b(wag|huwag) na\b(?! muna)/',
         '/\bnot interested\b/',
         '/\bno thanks?\b/',
         '/\b(walang|wala) (kwenta|kuwenta|epekto|bisa|silbi)\b/',
@@ -91,6 +92,7 @@ class SmsReplyReader
     ];
 
     private const LATER = [
+        '/\b(wag|huwag|hindi) (na )?muna\b/',
         '/\bwala (pa )?(akong |ako |ang |kong )?(pera|pambayad|pang bayad|budget|pambili|pang bili)\b/',
         '/\b(sahod|sweldo|suweldo|payday|pay day|katapusan)\b/',
         '/\b(next|susunod na|isang) (week|linggo|month|buwan)\b/',
@@ -109,6 +111,9 @@ class SmsReplyReader
     /** A quantity of a product ("1 bottle only", "2 box po", "isang bote lang"): an order, unless they ask the price. */
     private const ORDER_QUANTITY = '/\b(\d{1,2}|isa|isang|dalawa|dalawang|tatlo|tatlong|apat|one|two|three|four) ?(bottles?|bote|botelya|box|boxes|kahon|packs?|pcs|pieces?|sachets?)\b/';
 
+    private const QUANTITY_WORDS = ['isa' => 1, 'isang' => 1, 'one' => 1, 'dalawa' => 2, 'dalawang' => 2, 'two' => 2,
+        'tatlo' => 3, 'tatlong' => 3, 'three' => 3, 'apat' => 4, 'four' => 4];
+
     private const PRICE_WORDS = '/\b(magkano|how much|price|presyo|halaga)\b/';
 
     /** Month names and their first letters in English and Filipino ("mayo", never "may": it's a Tagalog word). */
@@ -119,9 +124,9 @@ class SmsReplyReader
 
     /**
      * What $body means and, for still has stock / later, the day to text them again: their own day; else for later 7 days
-     * on, and for still has stock none (their follow-ups stay on day 3, 7 and 14).
+     * on, and for still has stock none (their follow-ups stay on schedule, or go by pieces_left: how many they have left).
      *
-     * @return array{kind: string, follow_up_on: ?CarbonImmutable}
+     * @return array{kind: string, follow_up_on: ?CarbonImmutable, pieces_left: ?int}
      */
     public static function read(string $body, CarbonImmutable $today): array
     {
@@ -132,7 +137,11 @@ class SmsReplyReader
             default => null,
         };
 
-        return ['kind' => $kind, 'follow_up_on' => $followUpOn];
+        $left = $kind === SmsReply::HAS_STOCK && preg_match(self::ORDER_QUANTITY, self::normalize($body), $match)
+            ? (self::QUANTITY_WORDS[$match[1]] ?? (int) $match[1])
+            : null;
+
+        return ['kind' => $kind, 'follow_up_on' => $followUpOn, 'pieces_left' => $left ?: null];
     }
 
     public static function kindOf(string $body): string
@@ -148,11 +157,13 @@ class SmsReplyReader
         $words = explode(' ', trim($text));
         $yesWords = array_map('strtolower', config('sms_reminders.yes_words'));
         $isQuestion = str_contains($body, '?') && count($words) <= self::SHORT_QUESTION_WORDS;
+        // "Wag na po, may 3 bottle pa ako": the "wag na" is because they still have stock, not a no for good.
+        $no = self::matches($text, self::HAS_STOCK, true) ? (string) preg_replace('/\b(wag|huwag) na\b/', '', $text) : $text;
 
         return match (true) {
             in_array(strtoupper($words[0]), $stopWords, true) || self::matches($text, self::STOP) => SmsReply::STOP,
             self::matches($text, self::WRONG_NUMBER) => SmsReply::WRONG_NUMBER,
-            self::matches($text, self::NOT_INTERESTED) => SmsReply::NOT_INTERESTED,
+            self::matches($no, self::NOT_INTERESTED) => SmsReply::NOT_INTERESTED,
             $isQuestion => SmsReply::OTHER,
             self::matches($text, self::ORDERED, true) => SmsReply::ORDERED,
             self::matches($text, self::HAS_STOCK, true) => SmsReply::HAS_STOCK,
@@ -170,6 +181,8 @@ class SmsReplyReader
     public static function normalize(string $body): string
     {
         $text = str_replace(["ma'am", 'ma’am'], 'maam', mb_strtolower($body));
+        // "3botle", "2box": the number apart from the word.
+        $text = (string) preg_replace('/(\d)(?=(bot|box|kahon|pack|pcs|piece|sachet))/u', '$1 ', $text);
         $words = [];
         foreach (preg_split('/[^\p{L}\p{N}]+/u', $text, -1, PREG_SPLIT_NO_EMPTY) as $word) {
             $word = self::SPELLINGS[$word] ?? $word;

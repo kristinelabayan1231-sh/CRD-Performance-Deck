@@ -117,7 +117,7 @@ class SmsAiPerformance
         $byId = $cras->keyBy('id');
         $replies = SmsReply::whereIn('user_id', $byId->keys()->all())->whereNotNull('restock_reminder_id')->whereBetween('received_at', [$fromUtc, $toUtc])
             ->where(fn ($query) => $query->where('kind', SmsReply::YES)
-                ->orWhere(fn ($q) => $q->where('kind', SmsReply::OTHER)->where(fn ($c) => $c->whereNull('ai_category')->orWhereIn('ai_category', ['needs_cra', 'unclear']))))
+                ->orWhere(fn ($q) => $q->where('kind', SmsReply::OTHER)->where(fn ($c) => $c->whereNull('ai_category')->orWhereIn('ai_category', ['needs_cra', 'complaint', 'unclear']))))
             ->orderBy('received_at')->toBase()->get(['user_id', 'phone_key', 'kind', 'received_at', 'handled_at', 'handled_by'])
             ->unique(fn ($reply) => $reply->phone_key.'|'.CarbonImmutable::parse($reply->received_at, 'UTC')->timezone(config('segmentation.timezone'))->toDateString())
             ->values();
