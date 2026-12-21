@@ -324,7 +324,7 @@
                     ['name' => 'FSD leads', 'leads' => 'fsd_leads', 'wait' => 'fsd_waiting', 'bought' => 'retained', 'base' => 'retained_base', 'rate' => 'retained_rate', 'lost' => 'fsd_lost', 'due' => 'fsd_due', 'churn' => 'fsd_churn_rate', 'boughtName' => 'Retained', 'color' => $fsd, 'tint' => $fsdTint, 'added' => true, 'id' => 'fsd'],
                     ['name' => 'CRD leads', 'leads' => 'crd_leads', 'wait' => 'crd_waiting', 'bought' => 'repeat', 'base' => 'repeat_base', 'rate' => 'repeat_rate', 'lost' => 'crd_lost', 'due' => 'crd_due', 'churn' => 'crd_churn_rate', 'boughtName' => 'Repeat', 'color' => $crd, 'tint' => $crdTint, 'added' => false, 'id' => 'crd'],
                 ];
-                $sections = ['totals' => 'Totals'] + ($firstMonth ? ['side-by-side' => 'Side by side'] : []) + ['short' => 'In short', 'rates' => 'Rates', 'months' => 'Month by month', 'sales-split' => 'Seg vs Broadcast', 'products-title' => 'Top products', 'cra-performance' => 'CRAs']
+                $sections = ['totals' => 'Totals'] + ($texting ? ['texting' => 'Texting + AI'] : []) + ($firstMonth ? ['side-by-side' => 'Side by side'] : []) + ['short' => 'In short', 'rates' => 'Rates', 'months' => 'Month by month', 'sales-split' => 'Seg vs Broadcast', 'products-title' => 'Top products', 'cra-performance' => 'CRAs']
                     + ($exclusive ? ['exclusive' => 'Exclusive leads'] : [])
                     + ['customers' => 'Leads', 'details' => 'Daily / weekly', 'churn' => 'Churn', 'counted' => 'How counted'];
             @endphp
@@ -510,6 +510,8 @@
                     </div>
                 @endforeach
             </section>
+
+            @includeWhen($texting !== null, 'presentation-board._texting')
 
             {{-- Side by side: every month of the range as a column, or two months picked; only when a range is picked. --}}
             @if ($firstMonth)
