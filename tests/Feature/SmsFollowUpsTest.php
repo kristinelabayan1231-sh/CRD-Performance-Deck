@@ -277,6 +277,10 @@ class SmsFollowUpsTest extends TestCase
         $this->assertSame('2026-11-21', $dayOf('Bukas na lang po'));
         $this->assertSame('2026-12-20', $dayOf('Meron pa, sa Dec 20 na lang'));
         $this->assertNull($dayOf('nakabili na po ako'));
+        $this->assertSame('2026-11-27', $dayOf('wag muna ngayon may byahe ako'));
+        $this->assertSame([SmsReply::HAS_STOCK, 3], array_values(array_intersect_key(SmsReplyReader::read('Wag npo may 3botle pa ako', $friday), ['kind' => 1, 'pieces_left' => 1])));
+        $this->assertSame(SmsReply::NOT_INTERESTED, SmsReplyReader::kindOf('Wag na po'));
+        $this->assertSame(SmsReply::LATER, SmsReplyReader::kindOf('Wag na muna po'));
     }
 
     public function test_a_reply_moves_or_stops_the_customers_automatic_follow_ups_and_shows_in_the_chat(): void

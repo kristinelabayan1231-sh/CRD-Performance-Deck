@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\CustomerLink;
 use App\Models\DoNotText;
+use App\Models\Product;
 use App\Models\RestockReminder;
 use App\Models\SmsReply;
 use App\Models\User;
@@ -48,7 +49,7 @@ class SmsReplyUploadController extends Controller
             ->where(fn ($query) => $query->where('status', RestockReminder::SENT)->orWhereHas('manualMessages'))
             ->latest('id')->first();
 
-        ['kind' => $kind, 'follow_up_on' => $followUpOn] = SmsReplyReader::read($data['message'], WorkingDate::realToday());
+        ['kind' => $kind, 'follow_up_on' => $followUpOn, 'pieces_left' => $piecesLeft] = SmsReplyReader::read($data['message'], WorkingDate::realToday());
 
         if (! $reminder) {
             // A reply to a test text (Settings → SMS Reminders) within a day is saved too, so the setup can be checked;
@@ -63,6 +64,12 @@ class SmsReplyUploadController extends Controller
                 'body' => $data['message'], 'kind' => $kind, 'received_at' => now()]);
 
             return response()->json(['message' => 'Test reply saved.', 'kind' => $kind], 201);
+        }
+
+        // "May 3 bottle pa": texted again when those run out.
+        if ($piecesLeft && ! $followUpOn) {
+            $productId = $reminder->coveredItems()[0]['product_id'] ?? $reminder->product_id;
+            $followUpOn = SmsReplyFollowUps::stockDay($piecesLeft, Product::whereKey($productId)->value('consumption_days'), WorkingDate::realToday());
         }
 
         $reply = SmsReply::create([

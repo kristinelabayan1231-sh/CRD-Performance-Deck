@@ -22,8 +22,24 @@ class SmsReplyFollowUps
     /** Why follow-ups stop after a YES. */
     public const SAID_YES = 'Said yes (Ready to order)';
 
+    /** A customer with stock left is texted this many days before it runs out, at most MAX_STOCK_DAYS from now. */
+    private const STOCK_LEAD_DAYS = 3;
+
+    private const MAX_STOCK_DAYS = 180;
+
     /** How many days on a follow-up may move when its day already has a text for the customer. */
     private const FREE_DAY_TRIES = 7;
+
+    /**
+     * The day to text a customer who said how many they have left ("may 3 bottle pa"): a few days before they run out,
+     * never before tomorrow. Null without a number, or for a product with no consumption days.
+     */
+    public static function stockDay(?int $piecesLeft, ?int $daysEach, CarbonImmutable $today): ?CarbonImmutable
+    {
+        return $piecesLeft && $daysEach
+            ? $today->addDays(max(1, min(self::MAX_STOCK_DAYS, $piecesLeft * $daysEach - self::STOCK_LEAD_DAYS)))
+            : null;
+    }
 
     public function apply(SmsReply $reply): void
     {

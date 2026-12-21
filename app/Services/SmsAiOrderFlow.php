@@ -42,6 +42,11 @@ class SmsAiOrderFlow
     {
         $category = $decision['category'];
 
+        // Handed to the CRA and she hasn't stepped in yet, or opted out and texting again: read, but no order is started.
+        if ($state['stage'] === SmsAiFlow::HANDED_OVER || ($state['stage'] === null && ($ctx['opted_out'] ?? false))) {
+            return $this->waitingForCra($state, $decision, $ctx);
+        }
+
         // After STOP: their answer to why is saved. Still has stock goes back on the follow-ups; the rest stay opted out.
         if ($state['stage'] === SmsAiFlow::STOP_ASKED) {
             return $this->stopAnswered($state, $decision, $ctx);
@@ -56,12 +61,60 @@ class SmsAiOrderFlow
             return $this->handOver($state, 'To Call', $ctx, askedForCall: true);
         }
 
+        // A complaint is never a yes, even as the answer to promos: Needs an answer, with no text.
+        if ($category === 'complaint') {
+            return $this->handOver($state, $decision['summary'] ?: 'Complaint', $ctx, ordering: false);
+        }
+
         return match ($state['stage']) {
             SmsAiFlow::OFFERED, SmsAiFlow::ASKED_SAME => $this->choosing($state, $decision, $ctx),
             SmsAiFlow::CONFIRMING => $this->confirming($state, $decision, $ctx),
             SmsAiFlow::REASON_ASKED => $this->reasonGiven($state, $decision, $ctx),
             default => $this->fresh($state, $decision, $ctx),
         };
+    }
+
+    /**
+     * A reply while they wait for the CRA (or after they opted out). Not now, still has stock, ordered, a no or STOP is
+     * answered as usual, which closes their open YES (SmsAiAgent::apply) and sets the next follow-up. Wanting to order
+     * waits in Ready to order for her call, anything else in Needs an answer, both with no text. With a complaint open,
+     * or opted out, a not now gets no text either and they keep waiting for her.
+     */
+    private function waitingForCra(array $state, array $decision, array $ctx): array
+    {
+        $category = $decision['category'];
+
+        if (in_array($category, ['opt_out', 'wrong_number'], true)) {
+            return $this->optOut(self::blank(), $category, $ctx);
+        }
+
+        if (in_array($category, ['later', 'has_stock', 'already_ordered', 'not_interested'], true)) {
+            // Their YES cancelled the follow-ups, so "still has stock" with no day needs one of its own.
+            if ($category === 'has_stock' && ! $this->stockDay($decision, $ctx)) {
+                $decision['follow_up_on'] = $this->followUpOn($decision, $ctx, 'later');
+            }
+            $step = $category === 'not_interested' ? $this->declined(self::blank(), $decision, $ctx) : $this->notNow(self::blank(), $decision, $ctx);
+
+            return ($ctx['complaint_open'] ?? false) || ($ctx['opted_out'] ?? false) ? [...$step, 'state' => $state, 'texts' => []] : $step;
+        }
+
+        $wantsToOrder = in_array($category, ['ready_to_order', 'picked', 'confirmed'], true);
+        $note = $decision['summary'] ?: ($wantsToOrder ? 'Wants to order' : 'Needs the CRA');
+
+        return $this->result([...$state, 'stage' => SmsAiFlow::HANDED_OVER, 'note' => $state['note'] ?? mb_substr($note, 0, 250)], [],
+            $wantsToOrder ? SmsReply::YES : SmsReply::OTHER, false, takeover: true, event: $wantsToOrder ? 'Wants to order: waits for the CRA\'s call' : 'Waits for the CRA');
+    }
+
+    /**
+     * The day to text a customer who still has stock: the one they named, else just before what they have left runs out
+     * ("may 3 bottle pa"); null when they said neither.
+     */
+    private function stockDay(array $decision, array $ctx): ?string
+    {
+        $named = $decision['follow_up_on'] ? CarbonImmutable::parse($decision['follow_up_on']) : null;
+
+        return $named?->isAfter($ctx['today']) ? $named->toDateString()
+            : SmsReplyFollowUps::stockDay($decision['pieces_left'] ?? null, $ctx['days_each'] ?? null, $ctx['today'])?->toDateString();
     }
 
     /**
@@ -304,9 +357,9 @@ class SmsAiOrderFlow
                 reason: $reason, event: 'Says they ordered: follow-ups stopped');
         }
 
-        // Still has stock: no reply; their follow-ups stay on day 3, 7 and 14 unless they named a day.
+        // Still has stock: no reply; their follow-ups stay on schedule unless they named a day or how many they have left.
         if ($category === 'has_stock') {
-            $named = $decision['follow_up_on'] && CarbonImmutable::parse($decision['follow_up_on'])->isAfter($ctx['today']) ? $decision['follow_up_on'] : null;
+            $named = $this->stockDay($decision, $ctx);
 
             return $this->result([...$state, 'stage' => SmsAiFlow::DONE], [], SmsReply::HAS_STOCK, true, followUpOn: $named, reason: $reason,
                 event: $named ? 'Still has stock: next follow-up '.$this->day($named) : 'Still has stock: follow-ups stay on schedule');
@@ -364,7 +417,7 @@ class SmsAiOrderFlow
         $category = $decision['category'];
 
         if ($category === 'has_stock') {
-            $date = $ctx['today']->addDays(RestockReminder::followUpGap(1))->toDateString();
+            $date = $this->stockDay($decision, $ctx) ?? $ctx['today']->addDays(RestockReminder::followUpGap(1))->toDateString();
 
             return $this->result([...$state, 'stage' => SmsAiFlow::DONE], [], SmsReply::HAS_STOCK, true, followUpOn: $date, optIn: true,
                 reason: ['id' => $state['reason_id'], 'category' => 'has_stock', 'text' => $ctx['body']], event: 'Stopped, still has stock: follow-ups again from '.$this->day($date));
@@ -374,7 +427,12 @@ class SmsAiOrderFlow
             return $this->result([...$state, 'stage' => SmsAiFlow::DONE], [], SmsReply::STOP, true, event: 'Stays opted out');
         }
 
-        $reason = in_array($category, ['not_interested', 'reason', 'later', 'already_ordered'], true) ? $this->reasonCategory($decision) : 'opted_out';
+        // They want to order after all: Ready to order for the CRA's call, with no text (they're opted out).
+        if (in_array($category, ['ready_to_order', 'picked', 'confirmed'], true)) {
+            return $this->waitingForCra([...$state, 'note' => null], $decision, $ctx);
+        }
+
+        $reason = in_array($category, ['not_interested', 'reason', 'later', 'already_ordered', 'complaint'], true) ? $this->reasonCategory($decision) : 'opted_out';
 
         return $this->result([...$state, 'stage' => SmsAiFlow::DONE], [], SmsReply::NOT_INTERESTED, true,
             reason: ['id' => $state['reason_id'], 'category' => $reason, 'text' => $ctx['body']], event: 'Stays opted out: reason saved');

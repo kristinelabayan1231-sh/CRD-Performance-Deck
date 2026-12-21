@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\CallRecording;
 use App\Models\DoNotText;
 use App\Models\OrderDraft;
 use App\Models\Product;
@@ -313,6 +314,121 @@ class SmsAiAgentTest extends TestCase
         $this->artisan('reminders:send');
         $this->assertSame(['Hi Maria, tuloy pa po ba ang order ninyo? Reply YES at may tatawag po na personal order assistant para i-process ito. Salamat po!'], $this->textsSent());
         $this->assertTrue(SmsMessage::sole()->is_ai);
+    }
+
+    public function test_a_yes_followed_by_another_kind_of_reply_gets_no_nudge(): void
+    {
+        $text = $this->text('09170000001');
+        foreach ([['YES', SmsReply::YES, 20], ['salamat, may tanong pa po ako', SmsReply::OTHER, 10]] as [$body, $kind, $minutesAgo]) {
+            SmsReply::create(['user_id' => $this->anna->id, 'restock_reminder_id' => $text->id, 'phone_key' => '9170000001', 'phone_number' => '09170000001',
+                'body' => $body, 'kind' => $kind, 'received_at' => now()->subMinutes($minutesAgo), 'ai_read_at' => now()]);
+        }
+
+        $this->travelTo(CarbonImmutable::parse('2026-11-21 09:30', 'Asia/Manila'));
+        $this->artisan('reminders:send');
+
+        $this->assertSame([], $this->textsSent());
+    }
+
+    public function test_a_complaint_after_the_promos_waits_for_an_answer_not_in_ready_to_order_and_stops_automatic_texts(): void
+    {
+        $this->text('09170000001');
+        $this->promos();
+        $this->brain->says('ready_to_order', [], 'complaint', ['summary' => 'No effect']);
+
+        $this->reply('09170000001', 'order po');
+        $this->reply('09170000001', 'di gumaling mata ko');
+
+        $this->assertCount(1, $this->textsSent());
+        $complaint = SmsReply::latest('id')->first();
+        $this->assertSame([SmsReply::OTHER, null, 'complaint'], [$complaint->kind, $complaint->handled_at, $complaint->ai_category]);
+        $this->assertSame(0, SmsReply::wantsToReorder()->count());
+
+        $this->artisan('reminders:follow-up');
+        $this->assertSame(0, RestockReminder::where('kind', RestockReminder::FOLLOW_UP)->count());
+
+        $this->travelTo(CarbonImmutable::parse('2026-11-21 09:30', 'Asia/Manila'));
+        $this->artisan('reminders:send');
+        $this->assertCount(1, $this->textsSent());
+    }
+
+    public function test_may_stock_pa_after_a_complaint_sets_the_follow_up_with_no_text_and_the_complaint_still_waits(): void
+    {
+        $this->text('09170000001');
+        $this->brain->says('complaint', [], 'has_stock', ['pieces_left' => 3], 'later', []);
+
+        $this->reply('09170000001', 'fake yata gamot');
+        $this->reply('09170000001', 'Wag npo may 3botle pa ako');
+
+        // 3 boxes of 30 days, 3 days before they run out.
+        $this->assertSame('2027-02-15', RestockReminder::where('kind', RestockReminder::FOLLOW_UP)->sole()->remind_on->toDateString());
+        $this->reply('09170000001', 'wag muna ngayon');
+
+        $this->assertSame([], $this->textsSent());
+        $this->assertSame(['complaint'], SmsReply::needsAnswer()->pluck('ai_category')->all());
+        $this->assertTrue(SmsAiTakeover::has('9170000001'));
+    }
+
+    public function test_later_after_a_hand_over_takes_their_yes_off_ready_to_order_and_the_ai_answers_them_again(): void
+    {
+        $this->text('09170000001');
+        $this->promos();
+        $this->brain->says('ready_to_order', [], 'unclear', [], 'later', [], 'ready_to_order', []);
+
+        $this->reply('09170000001', 'order po');
+        $this->reply('09170000001', 'may 5 box po ba na mas mura?');
+        $this->assertSame(1, SmsReply::wantsToReorder()->count());
+
+        $this->reply('09170000001', 'wag muna po pala');
+        $this->assertSame(0, SmsReply::wantsToReorder()->count());
+        $this->assertSame('2026-11-27', RestockReminder::where('kind', RestockReminder::FOLLOW_UP)->sole()->remind_on->toDateString());
+        $this->assertStringContainsString('Text ka lang dito', $this->textsSent()[2]);
+
+        $this->reply('09170000001', 'sige order na ako');
+        $this->assertStringContainsString('1) 2 box + 1 free', $this->textsSent()[3]);
+    }
+
+    public function test_a_yes_after_a_hand_over_goes_to_ready_to_order_with_no_text(): void
+    {
+        $this->text('09170000001');
+        $this->brain->says('needs_cra', [], 'picked', ['items' => [['product' => '', 'quantity' => 1]]]);
+
+        $this->reply('09170000001', 'paano po ito gamitin?');
+        $this->reply('09170000001', 'Isa lang');
+
+        $this->assertSame(['Isa lang'], SmsReply::wantsToReorder()->pluck('body')->all());
+        $this->assertSame([], $this->textsSent());
+    }
+
+    public function test_the_ai_stops_reading_a_handed_over_customer_once_the_cra_took_over_or_called(): void
+    {
+        foreach (['09170000001', '09170000002'] as $phone) {
+            $this->text($phone);
+            $this->brain->says('needs_cra', []);
+            $this->reply($phone, 'paano po ito gamitin?');
+        }
+        SmsAiTakeover::where('phone_key', '9170000001')->update(['user_id' => $this->anna->id]);
+        CallRecording::create(['user_id' => $this->anna->id, 'phone_key' => '9170000002', 'phone_number' => '09170000002', 'called_at' => now()->addMinute(),
+            'duration_seconds' => 40, 'drive_file_id' => 'drive-1', 'mime_type' => 'audio/mp4', 'size_bytes' => 1]);
+
+        $this->reply('09170000001', 'okay lang po ba ito');
+        $this->reply('09170000002', 'okay lang po ba ito');
+
+        $this->assertSame(2, SmsAiCall::count());
+    }
+
+    public function test_a_customer_who_stopped_and_asks_if_it_is_available_waits_in_ready_to_order_with_no_promo_text(): void
+    {
+        $this->text('09170000001');
+        $this->promos();
+        DoNotText::create(['phone_key' => '9170000001', 'reason' => 'Replied STOP']);
+        $this->brain->says('ready_to_order', ['summary' => 'Asks if still available']);
+
+        $this->reply('09170000001', 'Available pa ba ang canpro?');
+
+        $this->assertSame(1, SmsReply::wantsToReorder()->count());
+        $this->assertSame([], $this->textsSent());
+        $this->assertTrue(DoNotText::has('9170000001'));
     }
 
     public function test_replies_are_listed_latest_first_and_a_customer_the_cra_just_answered_stays_on_top(): void
