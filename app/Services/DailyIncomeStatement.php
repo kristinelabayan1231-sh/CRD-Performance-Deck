@@ -24,7 +24,8 @@ use Illuminate\Support\Str;
  * order the CVR Tracker counts for another CRA goes to that CRA, as in the Conversion Breakdown.
  * Gross Sales = the sales of every one of those orders but deleted ones (Shecom's amount once synced), canceled included.
  * Conversion rate = orders ÷ engagements; AOV = Gross Sales ÷ orders.
- * Actual Cancelled = those orders now Canceled or Waiting for goods, by their status today: one that comes back
+ * Actual Cancelled = those orders now Canceled, by their status today (Waiting for goods is only restocking, so it counts
+ * as any other order; Actual Income's Cancelled still has it, orderFigures()): one that comes back
  * leaves an earlier day's Actual Cancelled. Projected Returns = Gross Sales × the month's % Projected Returns (typed once
  * a month, for every card). Projected Delivered = Gross Sales − Actual Cancelled − Projected Returns. Product Cost = from
  * SHECOM_COSTS_FROM, Shecom's product cost of each order (as Shecom's sales report per CRA and product) once synced; else each
@@ -170,7 +171,7 @@ class DailyIncomeStatement
             $product['orders']++;
             $product['orders_not_canceled'] += $order['counted'] ? 1 : 0;
             $product['gross'] += $order['sales'];
-            $product['cancelled'] += in_array($order['status'], PancakeOrder::CANCELLED_OR_WAITING_STATUSES, true) ? $order['sales'] : 0;
+            $product['cancelled'] += $order['status'] === PancakeOrder::CANCELED ? $order['sales'] : 0;
             $product['product_cost'] += $costs[$order['id']] ?? 0;
             unset($product);
         }

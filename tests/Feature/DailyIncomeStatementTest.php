@@ -127,6 +127,23 @@ class DailyIncomeStatementTest extends TestCase
         $this->assertEqualsWithDelta(0, $show()['cras'][$regina->id]['products']['sinuxyl']['cancelled'], 0.001);
     }
 
+    public function test_an_order_waiting_for_goods_counts_in_net_income_like_a_confirmed_one(): void
+    {
+        $regina = $this->user('Regina', Role::CRA, 'CRD Rej Vergara');
+        $this->order($regina, 'Sinuxyl Nasal Spray', 949, ['pancake_order_id' => 'waiting-1']);
+        $card = fn () => app(DailyIncomeStatement::class)->day(collect([$regina]), CarbonImmutable::parse(self::DAY))['cras'][$regina->id]['total'];
+        $confirmed = $card();
+
+        PancakeOrder::where('pancake_order_id', 'waiting-1')->update(['status' => PancakeOrder::WAITING]);
+        $this->assertEqualsWithDelta(0, $card()['cancelled'], 0.001);
+        $this->assertEqualsWithDelta($confirmed['net_income'], $card()['net_income'], 0.001);
+
+        // Canceled is still taken out: its sale, less the 2.24% COD Fee, the ₱75 shipping and the ₱25 fulfillment.
+        PancakeOrder::where('pancake_order_id', 'waiting-1')->update(['status' => PancakeOrder::CANCELED]);
+        $this->assertEqualsWithDelta(949, $card()['cancelled'], 0.001);
+        $this->assertEqualsWithDelta($confirmed['net_income'] - 949 * (1 - 0.0224) + 100, $card()['net_income'], 0.001);
+    }
+
     public function test_a_product_group_added_today_counts_from_today_only(): void
     {
         $regina = $this->user('Regina', Role::CRA, 'CRD Rej Vergara');
