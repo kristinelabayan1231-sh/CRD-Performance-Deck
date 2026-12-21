@@ -174,6 +174,13 @@ Schedule::command('presentation-board:refresh-cras')
     ->withoutOverlapping(60)
     ->runInBackground();
 
+// Presentation Board → what texting and the AI agent contributed this month, after the board (its share is out of the board's sales).
+Schedule::command('presentation-board:refresh-texting')
+    ->cron('50 */2 * * *')
+    ->timezone(config('segmentation.timezone'))
+    ->withoutOverlapping(60)
+    ->runInBackground();
+
 // Presentation Board: older orders' Pancake pages, a little at a time (the web service and syncs share one instance); does nothing once finished.
 Schedule::command('pancake:backfill-pages --minutes=8')
     ->cron('8-59/10 * * * *')

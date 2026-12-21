@@ -8,6 +8,7 @@ use App\Services\ExclusiveLeads;
 use App\Services\PancakePageBackfill;
 use App\Services\PresentationBoard;
 use App\Services\PresentationBoardCras;
+use App\Services\PresentationBoardTexting;
 use App\Support\UpsellBreakdown;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
@@ -16,7 +17,7 @@ use Illuminate\View\View;
 
 class PresentationBoardController extends Controller
 {
-    public function __invoke(Request $request, PresentationBoard $board, PresentationBoardCras $cras, PancakePageBackfill $backfill, ExclusiveLeads $exclusive): View
+    public function __invoke(Request $request, PresentationBoard $board, PresentationBoardCras $cras, PancakePageBackfill $backfill, ExclusiveLeads $exclusive, PresentationBoardTexting $texting): View
     {
         $filters = $request->validate([
             'from' => ['nullable', 'date_format:Y-m'],
@@ -70,6 +71,10 @@ class PresentationBoardController extends Controller
             // The month range's products, as the other figures.
             'insights' => $board->insights($figures['months'], $figures['totals'], $figures['products']),
             'wins' => $board->wins($figures['months'], $figures['totals'], CarbonImmutable::parse($snapshot['today'])),
+            // The last month shown; its sales are the board's own, so the shares match the Totals.
+            'texting' => $texting->summary($to),
+            'textingSales' => collect($snapshot['days'])->filter(fn (array $day, string $date) => str_starts_with($date, $to))
+                ->pipe(fn ($days) => ['gross' => (float) $days->sum('gross'), 'orders' => (int) $days->sum('orders')]),
             'snapshot' => $snapshot,
             'monthOptions' => collect($months)->mapWithKeys(fn (string $month) => [$month => CarbonImmutable::parse($month.'-01')->format('M Y')])->all(),
             'from' => $from,

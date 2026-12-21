@@ -51,6 +51,7 @@ use App\Http\Controllers\PancakeReservationController;
 use App\Http\Controllers\PcReportController;
 use App\Http\Controllers\PresentationBoardController;
 use App\Http\Controllers\PresentationBoardCustomersController;
+use App\Http\Controllers\PresentationBoardTextingController;
 use App\Http\Controllers\ProductConsumptionController;
 use App\Http\Controllers\ProductPerformanceController;
 use App\Http\Controllers\ProductPhotoController;
@@ -291,6 +292,7 @@ Route::middleware(['auth', EnsureUserIsActive::class])->group(function () {
     // Segmentation → Segmentation Summary: the tracker's leads added up; Product Performance's access, as before it moved.
     Route::get('/segmentation-summary', [SegmentationSummaryController::class, 'index'])->middleware('can:product_performance.view')->name('segmentation-summary.index');
     Route::get('/presentation-board', PresentationBoardController::class)->middleware('can:presentation_board.view')->name('presentation-board.index');
+    Route::get('/presentation-board/texting', PresentationBoardTextingController::class)->middleware('can:presentation_board.view')->name('presentation-board.texting');
     Route::get('/presentation-board/customers', PresentationBoardCustomersController::class)->middleware('can:presentation_board.view')->name('presentation-board.customers');
     Route::get('/report-summary', [ReportSummaryController::class, 'index'])->middleware('can:report_summary.view')->name('report-summary.index');
     Route::get('/report-summary/quick-view', [ReportSummaryController::class, 'quickView'])->middleware('can:report_summary.view')->name('report-summary.quick-view');

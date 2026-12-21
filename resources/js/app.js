@@ -15,6 +15,7 @@ import { initPageSkin } from './page-skin';
 import { initPcReport, initProductGroups } from './pc-report';
 import { initPoster } from './poster';
 import { initPresentationBoard } from './presentation-board';
+import { initPresentationBoardTexting } from './presentation-board-texting';
 import { initProductPerformance } from './product-performance';
 import { initProductTargetMarket } from './product-target-market';
 import { initReportSummaryQuickView } from './report-summary-quick-view';
@@ -45,6 +46,7 @@ document.addEventListener('DOMContentLoaded', () => {
     initSmsPanel();
     initPoster();
     initPresentationBoard();
+    initPresentationBoardTexting();
     initDailyIsShot();
     initReportSummaryShot();
     initReportSummaryQuickView();
