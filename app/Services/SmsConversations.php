@@ -232,7 +232,7 @@ class SmsConversations
         $latestReminder = RestockReminder::whereIn('phone_key', $pageKeys)->orderByDesc('remind_on')->get(['phone_key', 'customer_name', 'phone_number', 'products', 'user_id'])->unique('phone_key')->keyBy('phone_key');
         $latestReply = SmsReply::whereIn('phone_key', $pageKeys)->latest('received_at')->get(['phone_key', 'body', 'kind', 'follow_up_on', 'received_at'])->unique('phone_key')->keyBy('phone_key');
         $latestSent = RestockReminder::whereIn('phone_key', $pageKeys)->where('status', RestockReminder::SENT)->latest('sent_at')->get(['phone_key', 'message', 'sent_at'])->unique('phone_key')->keyBy('phone_key');
-        $aiStage = SmsAiFlow::whereIn('phone_key', $pageKeys)->where('updated_at', '>=', $since)->orderBy('id')->pluck('stage', 'phone_key');
+        $aiStage = SmsAiFlow::answered()->whereIn('phone_key', $pageKeys)->where('updated_at', '>=', $since)->orderBy('id')->pluck('stage', 'phone_key');
 
         $rows = collect($pageKeys)->map(function (string $key) use ($last, $openCounts, $latestReminder, $latestReply, $latestSent, $aiStage, $grouped) {
             $reply = $latestReply[$key] ?? null;
@@ -273,7 +273,7 @@ class SmsConversations
      */
     private static function aiHandling(): Builder
     {
-        return SmsAiFlow::whereIn('stage', SmsAiFlow::OPEN)->where('updated_at', '>=', now()->subDays(SmsAiFlow::EXPIRES_DAYS));
+        return SmsAiFlow::answered()->whereIn('stage', SmsAiFlow::OPEN)->where('updated_at', '>=', now()->subDays(SmsAiFlow::EXPIRES_DAYS));
     }
 
     /**

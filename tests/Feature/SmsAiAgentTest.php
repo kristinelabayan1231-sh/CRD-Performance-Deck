@@ -616,6 +616,35 @@ class SmsAiAgentTest extends TestCase
         $this->assertStringContainsString('They already said yes to reordering', end($this->brain->contexts));
     }
 
+    public function test_a_customer_only_sent_a_promo_text_gets_no_mid_order_follow_up_and_never_goes_to_ready_to_order(): void
+    {
+        // 2026-12-20: list texts with promos open a flow, so customers who never replied were asked which promo they'd take.
+        // A reply to an older text doesn't count as answering this one.
+        $this->promos();
+        $older = $this->text('09170000001');
+        SmsReply::create(['user_id' => $this->anna->id, 'restock_reminder_id' => $older->id, 'phone_key' => '9170000001', 'phone_number' => '09170000001',
+            'body' => 'Salamat po', 'kind' => SmsReply::HAS_STOCK, 'received_at' => now()->subMinutes(30)]);
+        $older->delete();
+        $first = $this->text('09170000001', RestockReminder::QUEUED);
+        $first->update(['run_out_on' => '2026-09-30']);
+        $this->artisan('reminders:send');
+        $first->update(['status' => RestockReminder::SENT, 'sent_at' => now()]);
+        $this->assertSame(SmsAiFlow::OFFERED, $this->flow()->stage);
+
+        $this->travelTo(CarbonImmutable::parse('2026-11-20 13:00', 'Asia/Manila'));
+        $this->artisan('reminders:send');
+        $this->travelTo(CarbonImmutable::parse('2026-11-21 09:30', 'Asia/Manila'));
+        $this->artisan('reminders:send');
+        $this->assertCount(1, $this->textsSent());
+
+        // Even those already sent both follow-ups, or quiet over two days, aren't handed to the CRA as a yes.
+        $this->flow()->update(['follow_ups' => 2, 'followed_up_at' => now()]);
+        $this->travelTo(CarbonImmutable::parse('2026-11-23 22:05', 'Asia/Manila'));
+        $this->artisan('reminders:follow-up');
+        $this->assertSame(SmsAiFlow::OFFERED, $this->flow()->stage);
+        $this->assertFalse(SmsAiTakeover::has('9170000001'));
+    }
+
     public function test_a_quiet_customer_after_the_order_confirmation_gets_two_follow_ups_and_their_yes_still_confirms(): void
     {
         $this->text('09170000001');

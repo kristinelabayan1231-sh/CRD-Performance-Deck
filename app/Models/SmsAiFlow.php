@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
@@ -76,6 +77,19 @@ class SmsAiFlow extends Model
     public static function openFor(string $phoneKey): ?self
     {
         return self::where('phone_key', $phoneKey)->whereIn('stage', self::OPEN)->where('updated_at', '>=', now()->subDays(self::EXPIRES_DAYS))->latest('id')->first();
+    }
+
+    /**
+     * Flows of customers who wrote back. A list text with promos opens a flow too (SmsAiAgent::offered), so their "1" is
+     * read as a pick; until they reply they aren't ordering, only texted.
+     *
+     * @param  Builder<SmsAiFlow>  $query
+     */
+    public function scopeAnswered(Builder $query): void
+    {
+        $query->whereExists(SmsReply::selectRaw('1')->whereColumn('sms_replies.phone_key', 'sms_ai_flows.phone_key')
+            ->where(fn (Builder $reply) => $reply->whereColumn('sms_replies.restock_reminder_id', 'sms_ai_flows.restock_reminder_id')
+                ->orWhereColumn('sms_replies.received_at', '>=', 'sms_ai_flows.created_at')));
     }
 
     public function cra(): BelongsTo
