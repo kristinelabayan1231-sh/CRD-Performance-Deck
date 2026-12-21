@@ -76,58 +76,63 @@ class PresentationBoardTextingTest extends TestCase
         return app(PresentationBoardTexting::class)->build(CarbonImmutable::parse('2026-12-01'), CarbonImmutable::now());
     }
 
-    public function test_only_cra_orders_within_seven_days_of_a_text_count_once_per_text(): void
+    /**
+     * An order made on the website for the customer (Create order), which confirms it came from the text.
+     */
+    private function madeHere(PancakeOrder $order, bool $byAi = false): void
+    {
+        OrderDraft::create(['pancake_order_id' => $order->pancake_order_id, 'phone_key' => $order->phone_key, 'user_id' => $this->cra->id, 'data' => [], 'is_ai' => $byAi]);
+    }
+
+    public function test_only_orders_confirmed_from_a_text_and_sold_by_a_cra_count(): void
     {
         $this->text('9170000001', '2026-12-05 09:00');
-        $this->order('9170000001', '2026-12-06 09:00', 1000);
-        $this->order('9170000001', '2026-12-07 09:00', 500); // same text again
+        $this->madeHere($this->order('9170000001', '2026-12-06 09:00', 1000));
         $this->text('9170000002', '2026-12-05 09:00');
-        $this->order('9170000002', '2026-12-12 09:01', 700); // past 7 days
+        $this->order('9170000002', '2026-12-06 09:00', 700); // soon after a text, but not confirmed
         $this->text('9170000003', '2026-12-05 09:00');
-        $this->order('9170000003', '2026-12-06 09:00', 700, status: PancakeOrder::CANCELED);
+        $this->madeHere($this->order('9170000003', '2026-12-06 09:00', 700, status: PancakeOrder::CANCELED));
         $this->text('9170000004', '2026-12-05 09:00');
-        $this->order('9170000004', '2026-12-06 09:00', 700, 'FSD SELLER');
-        $this->text('9170000005', '2026-12-05 09:00');
-        $this->order('9170000005', '2026-12-04 09:00', 700); // before the text
-        $this->text('9170000006', '2026-11-28 09:00');
-        $this->order('9170000006', '2026-12-02 09:00', 300); // a late November text, ordered in December
+        $this->madeHere($this->order('9170000004', '2026-12-13 09:00', 700)); // past 7 days
+        $this->text('9170000005', '2026-11-28 09:00');
+        $this->madeHere($this->order('9170000005', '2026-12-02 09:00', 300)); // a late November text, ordered in December
 
-        $summary = $this->build()['summary'];
+        $built = $this->build();
 
-        $this->assertSame(['orders' => 2, 'sales' => 1300.0], $summary['after']);
-        $this->assertSame(['orders' => 0, 'sales' => 0.0], $summary['confirmed']);
+        $this->assertSame(['orders' => 2, 'sales' => 1300.0], $built['summary']['orders']);
+        $this->assertSame(['orders' => 0, 'sales' => 0.0], $built['summary']['ai']);
+        $this->assertSame(2, array_sum(array_column($built['summary']['days'], 'orders')));
     }
 
     public function test_an_order_counts_under_the_last_text_and_follow_ups_are_told_apart(): void
     {
         $this->text('9170000001', '2026-12-05 09:00');
         $this->text('9170000001', '2026-12-09 09:00', RestockReminder::FOLLOW_UP);
-        $this->order('9170000001', '2026-12-10 09:00', 1000);
+        $this->madeHere($this->order('9170000001', '2026-12-10 09:00', 1000));
 
         $built = $this->build();
 
-        $this->assertSame(['confirmed' => 0, 'all' => 1], $built['summary']['follow_up_orders']);
-        $this->assertSame('Follow-up 1', $built['details']['after'][0]['what']);
+        $this->assertSame(1, $built['summary']['follow_up_orders']);
+        $this->assertSame('Follow-up 1', $built['details']['orders'][0]['what']);
         $this->assertSame(['Restock text', 'Follow-up 1'], array_column($built['details']['steps'], 'what'));
         $this->assertSame([0, 1], array_column($built['details']['steps'], 'settled_orders'));
     }
 
-    public function test_confirmed_and_ai_orders_are_part_of_the_orders_after_a_text(): void
+    public function test_the_ai_orders_are_part_of_the_orders_from_texts(): void
     {
         $text = $this->text('9170000001', '2026-12-09 09:00');
         $this->reply($text, '2026-12-09 16:00', 'Yes po', SmsReply::YES, readByAi: true);
         SmsMessage::create(['restock_reminder_id' => $text->id, 'phone_user_id' => $this->cra->id, 'phone_number' => $text->phone_number, 'body' => 'Address: 12 Mabini St', 'is_ai' => true,
             'sent_at' => CarbonImmutable::parse('2026-12-09 16:00:20', 'Asia/Manila')->utc()]);
-        $order = $this->order('9170000001', '2026-12-09 17:00', 1000);
-        OrderDraft::create(['pancake_order_id' => $order->pancake_order_id, 'phone_key' => '9170000001', 'user_id' => $this->cra->id, 'data' => [], 'is_ai' => true]);
+        $this->madeHere($this->order('9170000001', '2026-12-09 17:00', 1000), byAi: true);
 
         $built = $this->build();
 
         $one = ['orders' => 1, 'sales' => 1000.0];
-        $this->assertSame([$one, $one, $one, $one], [$built['summary']['after'], $built['summary']['confirmed'], $built['summary']['ai'], $built['summary']['agent']['full']]);
+        $this->assertSame([$one, $one, $one], [$built['summary']['orders'], $built['summary']['ai'], $built['summary']['agent']['full']]);
         // Answered within a minute, after the 6 AM–3 PM shift.
         $this->assertSame([1, 1, 1, 1], [$built['summary']['agent']['read'], $built['summary']['agent']['quick'], $built['summary']['agent']['late'], $built['summary']['agent']['wanted']]);
-        $this->assertSame(['Yes po', '(Message with their name and address)'], array_column($built['details']['orders'][0]['chat'], 2));
+        $this->assertSame(['Yes po', '(Message with their name and address)'], array_column($built['details']['chats'][0]['chat'], 2));
         $this->assertStringNotContainsString('9170000001', json_encode($built));
     }
 
@@ -183,7 +188,7 @@ class PresentationBoardTextingTest extends TestCase
     public function test_the_board_shows_the_section_from_december_and_fetches_the_rows_on_a_click(): void
     {
         $this->text('9170000001', '2026-12-05 09:00');
-        $this->order('9170000001', '2026-12-06 09:00', 1000);
+        $this->madeHere($this->order('9170000001', '2026-12-06 09:00', 1000));
         app(PresentationBoard::class)->refresh();
 
         $this->actingAs($this->supervisor)->get(route('presentation-board.index'))->assertOk()->assertDontSee('what texting and the AI contributed');
@@ -191,7 +196,7 @@ class PresentationBoardTextingTest extends TestCase
 
         $this->get(route('presentation-board.index'))->assertOk()->assertSee('December sales: what texting and the AI contributed')->assertSee('100.0%');
         $this->get(route('presentation-board.index', ['from' => '2026-10', 'to' => '2026-11']))->assertOk()->assertDontSee('what texting and the AI contributed');
-        $this->getJson(route('presentation-board.texting', ['month' => '2026-12']))->assertOk()->assertJsonPath('after.0.n', 'Juan C.')->assertJsonPath('after.0.p', '0001');
+        $this->getJson(route('presentation-board.texting', ['month' => '2026-12']))->assertOk()->assertJsonPath('orders.0.n', 'Juan C.')->assertJsonPath('orders.0.p', '0001');
         $this->getJson(route('presentation-board.texting', ['month' => '2026-11']))->assertNotFound();
         $this->actingAs($this->cra)->getJson(route('presentation-board.texting', ['month' => '2026-12']))->assertForbidden();
     }

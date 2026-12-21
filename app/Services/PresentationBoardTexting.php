@@ -19,11 +19,11 @@ use Illuminate\Support\Facades\Cache;
 
 /**
  * Presentation Board → what texting and the AI agent contributed to a month's CRA sales, kept as a snapshot per month
- * (presentation-board:refresh-texting) because it reads the month's orders, texts and replies. Three nested figures,
- * never added up: ordered within 7 days of our text (the first CRA order after each text, before the next one; canceled
- * left out) ⊃ confirmed from a text (Orders Confirmed, SmsOrdersFromTexts) ⊃ the AI read a reply between the text and
- * the order. Only orders the CRAs sold count (ConversionBreakdown::craOrders), as in the board's gross sales, so each is
- * a true share of it. The small figures (summary) load with the page; the rows behind them (details) on the first click.
+ * (presentation-board:refresh-texting) because it reads the month's texts and replies. Only orders confirmed from a text
+ * count (the Orders Confirmed tab, SmsOrdersFromTexts), canceled ones left out; an order that only came some days after a
+ * text doesn't. The AI agent's are those where it read a reply between the text and the order. Only orders the CRAs sold
+ * (ConversionBreakdown::craOrders) count, as in the board's gross sales, so each is a true share of it. The small figures
+ * (summary) load with the page; the rows behind them (details) on the first click.
  */
 class PresentationBoardTexting
 {
@@ -129,7 +129,6 @@ class PresentationBoardTexting
                 'replied' => $replies->where('day', $key)->unique('phone')->count(), 'orders' => $placed->count(), 'sales' => (float) $placed->sum('amount')];
         }
 
-        $confirmed = $orders->where('confirmed', true);
         $helped = $orders->where('ai', true)->values();
         $read = $replies->where('ai', true);
         $quick = $read->where('quick', true);
@@ -137,16 +136,14 @@ class PresentationBoardTexting
         $reasons = $this->reasons($replies);
         $calls = $this->calls($range);
         $figure = fn (Collection $rows) => ['orders' => $rows->count(), 'sales' => (float) $rows->sum('amount')];
-        $followUps = $orders->where('follow_up', true);
 
         $summary = [
             'built_at' => now()->toIso8601String(),
             'from' => $from->toDateString(),
             'to' => $until->toDateString(),
-            'after' => $figure($orders),
-            'confirmed' => $figure($confirmed),
+            'orders' => $figure($orders),
             'ai' => $figure($helped),
-            'follow_up_orders' => ['confirmed' => $followUps->where('confirmed', true)->count(), 'all' => $followUps->count()],
+            'follow_up_orders' => $orders->where('follow_up', true)->count(),
             'texts' => ['sent' => $texts['sent'], 'follow_ups' => $texts['follow_ups'], 'customers' => $texts['customers'], 'listed' => $texts['listed'], 'waiting' => $texts['waiting']],
             'replied' => ['customers' => $replies->unique('phone')->count(), 'yes' => $wants->unique('phone')->count(),
                 'stop' => $replies->where('kind', SmsReply::STOP)->unique('phone')->count()],
@@ -172,9 +169,9 @@ class PresentationBoardTexting
         $row = fn (array $item) => ['n' => $item['name'], 'p' => substr($item['phone'], -4), 'cra' => $item['cra']];
 
         return ['summary' => $summary, 'details' => [
-            'after' => $orders->sortByDesc('at')->map(fn (array $order) => [...$row($order), 'what' => $order['what'], 'sent' => $order['sent'], 'ord' => $order['at']->format('M j, g:i A'),
-                'items' => $order['items'], 'amt' => $order['amount'], 'st' => $order['status'], 'c' => $order['confirmed'], 'ai' => $order['ai'], 'back' => $order['returned']])->values(),
-            'orders' => $this->chats($helped, $replies)->map(fn (array $order) => [...$row($order), 'full' => $order['full'], 'ord' => $order['at']->format('M j, g:i A'),
+            'orders' => $orders->sortByDesc('at')->map(fn (array $order) => [...$row($order), 'what' => $order['what'], 'sent' => $order['sent'], 'ord' => $order['at']->format('M j, g:i A'),
+                'items' => $order['items'], 'amt' => $order['amount'], 'st' => $order['status'], 'ai' => $order['ai'], 'back' => $order['returned']])->values(),
+            'chats' => $this->chats($helped, $replies)->map(fn (array $order) => [...$row($order), 'full' => $order['full'], 'ord' => $order['at']->format('M j, g:i A'),
                 'items' => $order['items'], 'amt' => $order['amount'], 'st' => $order['status'], 'chat' => $order['chat']])->values(),
             'replies' => $replies->map(fn (array $reply) => [...$row($reply), 'id' => $reply['customer'], 'at' => $reply['at']->format('M j, g:i A'), 'k' => $reply['label'], 'b' => self::shown($reply['body']),
                 'ai' => $reply['ai'], 'q' => $reply['quick'], 'late' => $reply['late']])->values(),
@@ -282,8 +279,7 @@ class PresentationBoardTexting
     }
 
     /**
-     * The CRAs' orders of the range that came within 7 days of our text: the first after each text, under the last text
-     * sent before it, and every confirmed one.
+     * The confirmed orders of the range that a CRA account sold, under the last text sent before each, oldest first.
      *
      * @param  Collection<int, array<string, mixed>>  $replies
      * @param  Collection<int, User>  $cras
@@ -293,14 +289,14 @@ class PresentationBoardTexting
     {
         $tz = config('segmentation.timezone');
         $accounts = ConversionBreakdown::accounts(LeadGenerator::crasBetween($from->startOfDay(), $until->startOfDay()));
-        if ($accounts->isEmpty()) {
+        $confirmed = $this->confirmed($from, $until);
+        if ($accounts->isEmpty() || $confirmed === []) {
             return collect();
         }
 
+        // Order ids are digits: PHP turns those keys into numbers, the column is text.
         $sold = ConversionBreakdown::craOrders($accounts, $from->startOfDay(), $until->startOfDay())
-            ->where(fn ($query) => $query->whereNull('pancake_orders.status')->orWhere('pancake_orders.status', '!=', PancakeOrder::CANCELED))
-            ->whereNotNull('pancake_orders.phone_key')->where('pancake_orders.ordered_at', '<=', $until->utc())
-            ->orderBy('pancake_orders.ordered_at')->get();
+            ->whereIn('pancake_orders.pancake_order_id', array_map('strval', array_keys($confirmed)))->orderBy('pancake_orders.ordered_at')->get();
         $texts = collect();
         foreach ($sold->pluck('phone_key')->unique()->chunk(self::CHUNK) as $phones) {
             $texts = $texts->concat(RestockReminder::where('status', RestockReminder::SENT)->whereIn('phone_key', $phones->all())
@@ -308,20 +304,15 @@ class PresentationBoardTexting
                 ->orderBy('sent_at')->toBase()->get(['id', 'user_id', 'phone_key', 'customer_name', 'kind', 'follow_up_number', 'sent_at']));
         }
         $texts = $texts->groupBy('phone_key');
-        $confirmed = $this->confirmed($from, $until);
         $readBy = $replies->where('ai', true)->groupBy('phone');
 
-        $counted = [];
-
-        return $sold->map(function (PancakeOrder $order) use ($texts, $confirmed, $readBy, $cras, $tz, &$counted) {
+        return $sold->map(function (PancakeOrder $order) use ($texts, $confirmed, $readBy, $cras, $tz) {
             $at = CarbonImmutable::parse($order->ordered_at);
             $text = ($texts[$order->phone_key] ?? collect())
-                ->last(fn ($sent) => $at->gte(CarbonImmutable::parse($sent->sent_at, 'UTC')) && $at->lt(CarbonImmutable::parse($sent->sent_at, 'UTC')->addDays(SmsOrdersFromTexts::DAYS)));
-            $source = $confirmed[(string) $order->pancake_order_id] ?? null;
-            if (! $text || (isset($counted[$text->id]) && $source === null)) {
+                ->last(fn ($sent) => $at->gte(CarbonImmutable::parse($sent->sent_at, 'UTC')) && $at->lte(CarbonImmutable::parse($sent->sent_at, 'UTC')->addDays(SmsOrdersFromTexts::DAYS)));
+            if (! $text) {
                 return null;
             }
-            $counted[$text->id] = true;
             $sentAt = CarbonImmutable::parse($text->sent_at, 'UTC')->timezone($tz);
             $isFollowUp = $text->kind === RestockReminder::FOLLOW_UP;
 
@@ -339,9 +330,8 @@ class PresentationBoardTexting
                 'amount' => $order->sales(),
                 'status' => self::statusLabel($order->status_name),
                 'returned' => str_starts_with((string) $order->status_name, 'return'),
-                'confirmed' => $source !== null,
-                'ai' => $source !== null && ($readBy[$order->phone_key] ?? collect())->contains(fn (array $reply) => $reply['at']->gte($sentAt) && $reply['at']->lte($at)),
-                'full' => $source === 'ai',
+                'ai' => ($readBy[$order->phone_key] ?? collect())->contains(fn (array $reply) => $reply['at']->gte($sentAt) && $reply['at']->lte($at)),
+                'full' => $confirmed[(string) $order->pancake_order_id] === 'ai',
             ];
         })->filter()->values();
     }
@@ -534,7 +524,7 @@ class PresentationBoardTexting
         return collect($steps)->map(function (array $step, string $what) use ($orders, $replied, $settled, $until) {
             $mine = $orders->where('what', $what);
 
-            return ['what' => $what, 'sent' => $step['sent'], 'replied' => $replied[$what] ?? 0, 'orders' => $mine->count(), 'confirmed' => $mine->where('confirmed', true)->count(),
+            return ['what' => $what, 'sent' => $step['sent'], 'replied' => $replied[$what] ?? 0, 'orders' => $mine->count(),
                 'sales' => (float) $mine->sum('amount'), 'settled' => $step['settled'],
                 'settled_orders' => $mine->filter(fn (array $order) => $order['sent_at']->gte($until->startOfMonth()) && $order['sent_at']->lt($settled))->count()];
         })->values()->all();

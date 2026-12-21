@@ -11,24 +11,23 @@
     $agent = $texting['agent'];
     $sinceDay = $agent['since'] ? \Carbon\CarbonImmutable::parse($agent['since']) : null;
     $sinceLabel = $sinceDay?->gt($fromDay) && ! $sinceDay->isSameDay($toDay) ? $sinceDay->format('F j').' – '.$toDay->format('j').', since launch' : $rangeLabel;
-    ['after' => $after, 'confirmed' => $sure, 'ai' => $byAi, 'texts' => $texts, 'replied' => $replied, 'backlog' => $backlog, 'follow_up_orders' => $followUp] = $texting;
+    ['orders' => $sure, 'ai' => $byAi, 'texts' => $texts, 'replied' => $replied, 'backlog' => $backlog, 'follow_up_orders' => $followUp] = $texting;
     $parts = [
-        ['after', '#ffc21a', 'SMS sending', 'Ordered within 7 days of our text. Some may have ordered anyway', $after],
-        ['sure', 'var(--pb-added)', 'Confirmed from a text', 'Surely from the text. Already part of the SMS number above', $sure],
-        ['orders', 'var(--pb-crd)', 'AI agent', 'The AI read or answered the customer first. Part of the confirmed orders', $byAi],
+        ['orders', '#ffc21a', 'SMS sending', 'Orders confirmed from our texts, the same as Orders Confirmed', $sure],
+        ['chats', 'var(--pb-crd)', 'AI agent', 'The AI read or answered the customer first. Part of the SMS orders above', $byAi],
     ];
     // [pop-up, colour, label, value, out of, of what, line]
     $smsCards = [
-        ['cras', '--pb-crd', 'Customers texted', $texts['customers'], $texts['listed'], 'of customers on the '.$monthName.' text lists', $number($texts['sent']).' texts, '.$number($texts['follow_ups']).' of them follow-ups'],
-        ['followups', '--pb-fsd', 'Confirmed orders from follow-ups', $followUp['confirmed'], $sure['orders'], 'of confirmed orders', 'The other '.$number($sure['orders'] - $followUp['confirmed']).' came from the first text'],
-        ['replies', '--pb-added', 'Customers who replied', $replied['customers'], $texts['customers'], 'of customers texted', $number($replied['yes']).' want to reorder, '.$number($replied['stop']).' asked to stop'],
-        ['backlog', '--pb-bc', 'Backlog customers reached', $backlog['reached'], $backlog['reached'] + $backlog['left'], 'of customers in the backlog', $number($backlog['reordered']).' of those reached have reordered'],
+        ['cras', '--pb-crd', 'Customers texted', $texts['customers'], $texts['listed'], 'customers on the '.$monthName.' text lists', $number($texts['sent']).' texts, '.$number($texts['follow_ups']).' of them follow-ups'],
+        ['followups', '--pb-fsd', 'Confirmed orders from follow-ups', $followUp, $sure['orders'], 'orders from texts', 'The other '.$number($sure['orders'] - $followUp).' came from the first text'],
+        ['replies', '--pb-added', 'Customers who replied', $replied['customers'], $texts['customers'], 'customers texted', $number($replied['yes']).' want to reorder, '.$number($replied['stop']).' asked to stop'],
+        ['backlog', '--pb-bc', 'Backlog customers reached', $backlog['reached'], $backlog['reached'] + $backlog['left'], 'customers in the backlog', $pct($backlog['texted'], $backlog['reached']).' of those reached got our text'],
     ];
     $aiCards = [
-        ['orders', '--pb-sales', 'Orders the AI helped bring in', $byAi['orders'], $agent['wanted'], 'of customers who told the AI they want to reorder', $peso($byAi['sales']).' in sales'],
-        ['full', '--pb-crd', 'Full orders taken by text', $agent['full']['orders'], $byAi['orders'], 'of the orders the AI helped with', $peso($agent['full']['sales']).'. Details confirmed before a CRA called'],
-        ['fast', '--pb-added', 'Answered within a minute', $agent['quick'], $agent['read'], 'of the replies the AI read', $number($agent['quick_stops']).' were requests to stop'],
-        ['late', '--pb-fsd', 'Answered while the CRA was off', $agent['late'], $agent['quick'], 'of the AI’s quick answers', 'No wait until the next shift'],
+        ['chats', '--pb-sales', 'Orders the AI helped bring in', $byAi['orders'], $agent['wanted'], 'customers who told the AI they want to reorder', $peso($byAi['sales']).' in sales'],
+        ['full', '--pb-crd', 'Full orders taken by text', $agent['full']['orders'], $byAi['orders'], 'orders the AI helped bring in', $peso($agent['full']['sales']).'. Details confirmed before a CRA called'],
+        ['fast', '--pb-added', 'Answered within a minute', $agent['quick'], $agent['read'], 'replies the AI read', $number($agent['quick_stops']).' were requests to stop'],
+        ['late', '--pb-fsd', 'Answered while the CRA was off', $agent['late'], $agent['quick'], 'replies answered within a minute', 'No wait until the next shift'],
         ['cost', '--pb-sales', 'AI cost so far', '$'.number_format($agent['cost'], 2), 0, 'For reading '.$number($agent['read']).' replies', 'From '.$number($agent['read_customers']).' customers'],
     ];
     $topTexts = max(1, ...array_map(fn (array $day) => $day['restock'] + $day['follow_ups'], $texting['days']));
@@ -112,16 +111,15 @@
     </header>
 
     <div class="ai-hero">
-        <button type="button" class="ai-card ai-sales" data-texting-open="after" aria-haspopup="dialog">
+        <button type="button" class="ai-card ai-sales" data-texting-open="orders" aria-haspopup="dialog">
             <span class="ai-lab"><i style="background: var(--pb-sales)"></i>{{ $monthName }} sales, all CRAs</span>
             <strong class="ai-big">{{ $peso($textingSales['gross']) }}</strong>
             <span class="ai-line">{{ $number($textingSales['orders']) }} orders, {{ $rangeLabel }}</span>
             <span class="ai-share" aria-hidden="true">
                 <i title="With the AI’s help" style="width: {{ $share($byAi['sales']) }}%; background: var(--pb-crd)"></i>
-                <i title="Other confirmed orders" style="width: {{ $share($sure['sales'] - $byAi['sales']) }}%; background: var(--pb-added)"></i>
-                <i title="Other orders within 7 days of a text" style="width: {{ $share($after['sales'] - $sure['sales']) }}%; background: #ffc21a"></i>
+                <i title="Other orders from texts" style="width: {{ $share($sure['sales'] - $byAi['sales']) }}%; background: #ffc21a"></i>
             </span>
-            <span class="ai-line">The coloured part, {{ number_format($share($after['sales']), 1) }}%, came within 7 days of our text</span>
+            <span class="ai-line">The coloured part, {{ number_format($share($sure['sales']), 1) }}%, came from our texts</span>
             <span class="ai-go">See the orders behind it ›</span>
         </button>
         <div class="ai-parts">
@@ -137,7 +135,7 @@
 
     <div class="ai-days"><button type="button" class="ai-card" data-texting-open="days" aria-haspopup="dialog">
         <span class="ai-goalhead"><span class="ai-lab"><i style="background: var(--pb-fsd)"></i>{{ $monthName }} day by day</span>
-            <span class="ai-key"><span><i style="background: var(--pb-crd)"></i>Restock texts</span><span><i style="background: var(--pb-fsd)"></i>Follow-ups</span><span><i style="background: #ffc21a"></i>Orders after a text</span></span></span>
+            <span class="ai-key"><span><i style="background: var(--pb-crd)"></i>Restock texts</span><span><i style="background: var(--pb-fsd)"></i>Follow-ups</span><span><i style="background: #ffc21a"></i>Orders from texts</span></span></span>
         <span class="ai-chart" style="grid-template-columns: repeat({{ count($texting['days']) }}, minmax(0, 1fr))">
             @foreach ($texting['days'] as $day)
                 @php $sentThatDay = $day['restock'] + $day['follow_ups']; @endphp
@@ -179,9 +177,9 @@
             @foreach ($cards as [$open, $color, $label, $value, $whole, $noun, $line])
                 <button type="button" class="ai-card" data-texting-open="{{ $open }}" aria-haspopup="dialog">
                     <span class="ai-lab"><i style="background: var({{ $color }})"></i>{{ $label }}</span>
-                    <strong class="ai-num">{{ is_int($value) ? $number($value) : $value }}@if ($whole)<small> of {{ $number($whole) }}</small>@endif</strong>
+                    <strong class="ai-num">{{ is_int($value) ? $number($value) : $value }}</strong>
                     @if ($whole)
-                        <span class="ai-line ai-of"><b>{{ $pct($value, $whole) }}</b> {{ $noun }}</span>
+                        <span class="ai-line ai-of">Out of <b>{{ $number($whole) }}</b> {{ $noun }}: <b>{{ $pct($value, $whole) }}</b></span>
                         <span class="ai-track"><i style="width: {{ min(100, $value / $whole * 100) }}%; background: var({{ $color }})"></i></span>
                     @else
                         <span class="ai-line">{{ $noun }}</span>

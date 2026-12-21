@@ -40,18 +40,18 @@ export function initPresentationBoardTexting() {
     const kinds = (rows) => Object.entries(rows.reduce((counts, row) => ({ ...counts, [row.k]: (counts[row.k] || 0) + 1 }), {})).sort((a, b) => b[1] - a[1]);
 
     const orderRows = (base) => {
-        const rows = mine(base).filter((order) => !picked || (picked === 'confirmed' ? order.c : order.what === picked));
+        const rows = mine(base).filter((order) => !picked || order.what === picked);
         const steps = data.steps.map((step) => step.what).filter((what) => base.some((order) => order.what === what));
 
-        return facts([[num(rows.length), 'Orders'], [peso(sum(rows, (o) => o.amt)), 'Sales'], [share(sum(rows, (o) => o.amt)), `Of ${month.month} sales`], [num(rows.filter((o) => o.c).length), 'Confirmed from the text']])
+        return facts([[num(rows.length), 'Orders'], [peso(sum(rows, (o) => o.amt)), 'Sales'], [share(sum(rows, (o) => o.amt)), `Of ${month.month} sales`], [num(rows.filter((o) => o.ai).length), 'With the AI’s help']])
             + craFilter(base)
-            + (view === 'sure' ? '' : chips('Which text', [['', 'All texts'], ['confirmed', 'Confirmed only'], ...steps.map((what) => [what, what])]))
-            + table(['Customer', 'Text', 'Ordered', 'Product', 'Sales'], rows.map((o) => [who(o), `${esc(o.what)}<small>${esc(o.sent)} · ${esc(o.cra)}</small>`, `${esc(o.ord)}<small>${esc(o.st)}</small>`, `${esc(o.items)}${o.ai ? '<small>AI helped</small>' : ''}`, `<b>${peso(o.amt)}</b>${o.c ? '<small>Confirmed</small>' : ''}`]));
+            + (steps.length > 1 ? chips('Which text', [['', 'All texts'], ...steps.map((what) => [what, what])]) : '')
+            + table(['Customer', 'Text', 'Ordered', 'Product', 'Sales'], rows.map((o) => [who(o), `${esc(o.what)}<small>${esc(o.sent)} · ${esc(o.cra)}</small>`, `${esc(o.ord)}<small>${esc(o.st)}</small>`, `${esc(o.items)}${o.ai ? '<small>AI helped</small>' : ''}`, `<b>${peso(o.amt)}</b>`]));
     };
-    const limits = () => {
-        const back = data.after.filter((o) => o.back).length;
+    const rule = () => {
+        const back = data.orders.filter((o) => o.back).length;
 
-        return note(`Some of these customers may have ordered without the text. Only the confirmed ones are sure: made on this site after the text, or the customer said yes and was marked reordered. Only orders sold by a CRA account count, as in the ${month.month} total; canceled ones are left out.${back ? ` ${back} were returned or are on the way back.` : ''}`);
+        return note(`An order counts when it was made on this site after our text, or the customer said yes and was marked reordered, within 7 days of the text. Only orders sold by a CRA account count, as in the ${month.month} total; canceled ones are left out.${back ? ` ${back} ${back === 1 ? 'was' : 'were'} returned or on the way back.` : ''}`);
     };
     const chat = (o) => `<details class="ai-ord"><summary><span><b>${esc(o.n)}</b><small>ending ${esc(o.p)} · ${esc(o.cra)}</small></span><span>${esc(o.items)}<small>Ordered ${esc(o.ord)}</small></span><span class="r"><b>${peso(o.amt)}</b><small>${esc(o.st)} · chat ▾</small></span></summary>
         <div class="ai-chat"><span><span class="ai-tag${o.full ? '' : ' p'}">${o.full ? 'Full order taken by the AI' : 'AI read the reply, CRA closed it'}</span></span>${o.chat.map(([at, from, text]) => `<div class="ai-msg ${from === 'c' ? 'c' : 'a'}"><small>${from === 'c' ? 'Customer' : 'AI'} · ${esc(at)}</small>${esc(text)}</div>`).join('')}<div class="ai-msg e">Order placed ${esc(o.ord)} · ${peso(o.amt)}</div></div></details>`;
@@ -59,26 +59,21 @@ export function initPresentationBoardTexting() {
         + table(['Customer', 'What they said', 'Read as', 'Replied', 'CRA'], mine(rows).map((r) => [who(r), esc(r.b), esc(r.k), esc(r.at), esc(r.cra)]));
 
     const views = {
-        after: () => head('Orders within 7 days of a text', 'One order per text, counted under the last text the customer got before ordering.') + orderRows(data.after) + limits(),
-        sure: () => head('Orders confirmed from a text', 'From the Orders Confirmed tab: the ones sold by a CRA account and not canceled.') + orderRows(data.after.filter((o) => o.c)),
-        followups: () => {
-            const { confirmed, all } = month.follow_up_orders;
-
-            return head('Orders after a follow-up', `${num(confirmed)} are confirmed from the follow-up. The other ${num(all - confirmed)} ordered within 7 days of one, but we can’t be sure it was because of the text.`)
-                + orderRows(data.after.filter((o) => o.what !== 'Restock text')) + limits() + '<p class="ai-h4">Each step of the follow-ups</p>'
-                + table(['Text', 'Sent', 'Got a reply', 'Orders within 7 days', 'Confirmed', 'Sales', 'Order rate'], data.steps.map((s) => [`<b>${esc(s.what)}</b>`, num(s.sent), `${num(s.replied)}<small>${pct(s.replied, s.sent)}</small>`, num(s.orders), `<b>${num(s.confirmed)}</b>`, peso(s.sales),
-                    s.settled ? `<b>${pct(s.settled_orders, s.settled)}</b><small>${num(s.settled_orders)} of ${num(s.settled)}</small>` : '<span class="ai-mut">Too early</span>']))
-                + note(`Order rate counts only texts sent more than 7 days ago, so new texts don’t pull it down. Orders are the ones placed in ${month.month}.`);
-        },
+        orders: () => head('Orders from our texts', 'The same orders as the Orders Confirmed tab, counted under the last text the customer got before ordering.') + orderRows(data.orders) + rule(),
+        followups: () => head('Orders from follow-ups', 'Confirmed orders where the last text before ordering was a follow-up.')
+            + orderRows(data.orders.filter((o) => o.what !== 'Restock text')) + rule() + '<p class="ai-h4">Each step of the follow-ups</p>'
+            + table(['Text', 'Sent', 'Got a reply', 'Orders', 'Sales', 'Order rate'], data.steps.map((s) => [`<b>${esc(s.what)}</b>`, num(s.sent), `${num(s.replied)}<small>${pct(s.replied, s.sent)}</small>`, `<b>${num(s.orders)}</b>`, peso(s.sales),
+                s.settled ? `<b>${s.settled_orders ? ((s.settled_orders / s.settled) * 100).toFixed(2) : 0}%</b><small>${num(s.settled_orders)} of ${num(s.settled)}</small>` : '<span class="ai-mut">Too early</span>']))
+            + note('Order rate counts only texts sent more than 7 days ago, so new texts don’t pull it down.'),
         cras: () => head('Texting by CRA', `Restock texts and follow-ups sent ${month.range}.`)
-            + facts([[num(month.texts.sent), 'Texts sent'], [num(month.texts.customers), `Customers texted, of ${num(month.texts.listed)} on the lists`], [num(month.replied.customers), 'Customers replied'], [num(month.after.orders), 'Orders after a text']])
-            + table(['CRA', 'Texts sent', 'Of which follow-ups', 'Customers replied', 'Orders after a text', 'Sales'], data.cras.map((c) => [`<b>${esc(c.cra)}</b>`, num(c.sent), num(c.follow_ups), num(c.replied), `<b>${num(c.orders)}</b>`, peso(c.sales)]))
+            + facts([[num(month.texts.sent), 'Texts sent'], [num(month.texts.customers), `Customers texted, of ${num(month.texts.listed)} on the lists`], [num(month.replied.customers), 'Customers replied'], [num(month.orders.orders), 'Orders from texts']])
+            + table(['CRA', 'Texts sent', 'Of which follow-ups', 'Customers replied', 'Orders from texts', 'Sales'], data.cras.map((c) => [`<b>${esc(c.cra)}</b>`, num(c.sent), num(c.follow_ups), num(c.replied), `<b>${num(c.orders)}</b>`, peso(c.sales)]))
             + note(`Of the customers on the lists, ${num(month.texts.waiting)} not texted yet are still waiting for their turn. Texts that did not go through are not counted. A customer who replied to two CRAs counts once in the total.`),
         days: () => {
             const quiet = month.days.filter((d) => d.restock + d.follow_ups === 0).map((d) => d.day);
 
             return head(`${month.month} day by day`, 'Texts sent, customers who replied and orders placed each day.')
-                + table(['Day', 'Restock texts', 'Follow-ups', 'Customers replied', 'Orders after a text', 'Sales'], [...month.days].reverse().map((d) => [`<b>${esc(d.day)}</b>`, num(d.restock), num(d.follow_ups), num(d.replied), `<b>${num(d.orders)}</b>`, peso(d.sales)]))
+                + table(['Day', 'Restock texts', 'Follow-ups', 'Customers replied', 'Orders from texts', 'Sales'], [...month.days].reverse().map((d) => [`<b>${esc(d.day)}</b>`, num(d.restock), num(d.follow_ups), num(d.replied), `<b>${num(d.orders)}</b>`, peso(d.sales)]))
                 + (quiet.length ? note(`No texts went out on ${esc(quiet.join(', '))}.`) : '');
         },
         replies: () => {
@@ -97,11 +92,11 @@ export function initPresentationBoardTexting() {
                 + table(['Customer', 'What they said', 'Reason', 'When', 'CRA'], rows.map((r) => [who(r), esc(r.b), `${esc(r.k)}${r.stop && !r.k.startsWith('Opted') ? '<small>Opted out</small>' : ''}`, esc(r.at), esc(r.cra)]))
                 + note(`${month.month === 'December' ? 'Replies to December 21 were sorted by reading each one; later ones' : 'Replies are sorted'} by the AI agent’s reading and key words, so a few may be sorted wrong. “No result from the product” includes customers who lost at sabong with the medallion or oil.`);
         },
-        orders: () => head('Orders the AI helped bring in', 'Orders within 7 days of our text where the AI read or answered the customer. Open one to read the chat.')
+        chats: () => head('Orders the AI helped bring in', 'Orders from our texts where the AI read or answered the customer. Open one to read the chat.')
             + facts([[peso(month.ai.sales), 'Sales'], [num(month.ai.orders), 'Orders, none canceled'], [month.ai.orders ? peso(month.ai.sales / month.ai.orders) : '—', 'Average order'], [share(month.ai.sales), `Of ${month.month} sales`]])
-            + craFilter(data.orders, `${num(mine(data.orders).length)} orders`) + `<div>${mine(data.orders).map(chat).join('')}</div>`
+            + craFilter(data.chats, `${num(mine(data.chats).length)} orders`) + `<div>${mine(data.chats).map(chat).join('')}</div>`
             + note('Complaints that were read as a yes are not counted as wanting to reorder.'),
-        full: () => head('Full orders taken by text', 'The AI offered, took the order and got the customer’s OK. A CRA then called to process it.') + `<div>${data.orders.filter((o) => o.full).map(chat).join('')}</div>`,
+        full: () => head('Full orders taken by text', 'The AI offered, took the order and got the customer’s OK. A CRA then called to process it.') + `<div>${data.chats.filter((o) => o.full).map(chat).join('')}</div>`,
         fast: () => head('Replies answered within a minute', 'Replies the AI answered with a text in under a minute.') + answered(data.replies.filter((r) => r.q))
             + note(`The AI read ${num(month.agent.read)} replies. The others needed no text (such as “may stock pa”), waited for the AI’s hours, or went to a CRA.`),
         late: () => head('Answered while the CRA was off', 'The same quick answers, only those outside the CRA’s shift.') + answered(data.replies.filter((r) => r.q && r.late)),
@@ -118,7 +113,7 @@ export function initPresentationBoardTexting() {
                 + '<p class="ai-h4">Still not reached, by when their supply ran out</p>' + `<div class="ai-wk">${data.left.map(([label, n]) => `<span>${esc(label)}</span><span class="ai-track"><i style="width:${(n / most) * 100}%"></i></span><b>${num(n)}</b>`).join('')}</div>`
                 + '<p class="ai-h4">Backlog customers who reordered</p>' + craFilter(data.backlog, `${num(rows.length)} customers`)
                 + table(['Customer', 'Product', 'Ran out', 'Reordered', 'CRA'], rows.map((r) => [who(r), esc(r.prod), esc(r.est), `<b>${esc(r.on)}</b>`, esc(r.cra)]))
-                + note('Reached and reordered are counted from the day the customer was handed out. A reorder is not always because of a text or sold by a CRA.');
+                + note('Reached and reordered are counted from the day the customer was handed out. These reorders came in any way (a call, a chat, on their own), so they are not counted as orders from texts.');
         },
     };
 
