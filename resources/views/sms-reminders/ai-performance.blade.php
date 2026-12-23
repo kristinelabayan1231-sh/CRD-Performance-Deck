@@ -50,7 +50,7 @@
             @endif
             <button type="submit" class="h-9 rounded-lg bg-ink px-4 text-sm font-semibold text-white hover:bg-black">Show</button>
         </form>
-        <p class="text-xs leading-relaxed text-muted">What the restock texts, follow-ups and the AI agent did for each CRA. <b class="text-ink">Orders from texts</b> are the same as Orders Confirmed: made on the website (Create order) or marked reordered after a YES, within {{ \App\Services\SmsOrdersFromTexts::DAYS }} days of our text. Orders made straight in Pancake are not counted here, only in the CVR check at the bottom.</p>
+        <p class="text-xs leading-relaxed text-muted">What the restock texts, follow-ups and the AI agent did for each CRA. <b class="text-ink">Orders from texts</b> are the same as Orders Confirmed: made on the website (Create order) or marked reordered after a YES, within {{ \App\Services\SmsOrdersFromTexts::DAYS }} days of our text ({{ \App\Services\SmsOrdersFromTexts::WEBSITE_DAYS }} for a website order after a YES). Orders made straight in Pancake are not counted here, only in the CVR check at the bottom.</p>
 
         {{-- Tiles --}}
         <section aria-label="Totals, {{ $range }}" class="grid gap-2.5 sm:grid-cols-3 xl:grid-cols-7">

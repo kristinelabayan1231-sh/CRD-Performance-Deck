@@ -187,4 +187,26 @@ class OrdersConfirmedTest extends TestCase
 
         $this->get(route('sms-reminders.orders-confirmed.index', ['show' => 'website']))->assertSee('Website Order')->assertDontSee('Pancake Order');
     }
+
+    public function test_a_website_order_after_a_yes_counts_up_to_30_days_after_the_text_others_only_7(): void
+    {
+        // Said yes, the CRA made the order with Create order 12 days later.
+        $this->saidYesAndMarked($this->texted('09170000001', 'Late Website Order', '2026-11-22 09:00'), '2026-11-22 10:00', marked: false);
+        $this->ordered('09170000001', '2026-12-04 10:00', 899, id: 'POS-LATE');
+        OrderDraft::create(['phone_key' => '9170000001', 'user_id' => $this->anna->id, 'is_ai' => false, 'data' => [], 'pancake_order_id' => 'POS-LATE', 'created_in_pancake_at' => now()]);
+        // Same 12 days, website order but no yes.
+        $this->texted('09170000002', 'Late No Yes', '2026-11-22 09:00');
+        $this->ordered('09170000002', '2026-12-04 10:00', 899, id: 'POS-NOYES');
+        OrderDraft::create(['phone_key' => '9170000002', 'user_id' => $this->anna->id, 'is_ai' => false, 'data' => [], 'pancake_order_id' => 'POS-NOYES', 'created_in_pancake_at' => now()]);
+        // Same 12 days, yes and marked, but made in Pancake.
+        $this->saidYesAndMarked($this->texted('09170000003', 'Late Pancake Order', '2026-11-22 09:00'), '2026-11-22 10:00');
+        $this->ordered('09170000003', '2026-12-04 10:00', 600);
+        // Website order after a yes, but 31 days after the text.
+        $this->saidYesAndMarked($this->texted('09170000004', 'Too Late', '2026-11-03 09:00'), '2026-11-03 10:00', marked: false);
+        $this->ordered('09170000004', '2026-12-04 10:00', 899, id: 'POS-OLD');
+        OrderDraft::create(['phone_key' => '9170000004', 'user_id' => $this->anna->id, 'is_ai' => false, 'data' => [], 'pancake_order_id' => 'POS-OLD', 'created_in_pancake_at' => now()]);
+
+        $this->actingAs($this->anna)->get(route('sms-reminders.orders-confirmed.index'))->assertOk()
+            ->assertSee('Late Website Order')->assertDontSee('Late No Yes')->assertDontSee('Late Pancake Order')->assertDontSee('Too Late');
+    }
 }
