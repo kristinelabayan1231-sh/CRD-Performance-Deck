@@ -315,4 +315,26 @@ class PancakePagesTest extends TestCase
         $this->assertNotContains('Clear Sight Eye Relief PH', ProductGroups::on(CarbonImmutable::parse('2026-11-30'))[0]['pages']);
         $this->assertContains('Clear Sight Eye Relief PH', ProductGroups::on(CarbonImmutable::parse('2026-12-12'))[0]['pages']);
     }
+
+    public function test_clearsight_cataract_support_joins_the_clearsight_product_group(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-12-23 10:00', 'Asia/Manila'));
+        PancakePage::create(['name' => 'ClearSight Eye Drop', 'page_id' => '1219523551234706', 'access_token' => 't1']);
+        PancakePage::create(['name' => 'ClearSight - Cataract Support', 'page_id' => '999', 'access_token' => 't3', 'counts_from' => '2026-12-20']);
+        ProductGroups::save([
+            ['name' => 'Clear Sight', 'pages' => ['ClearSight Eye Drop'], 'added_on' => '2026-10-26'],
+            ['name' => 'Sinuxyl', 'pages' => ['Sinuxyl Nasal Care PH'], 'added_on' => null],
+        ]);
+        $migration = require database_path('migrations/2026_12_23_090000_add_clearsight_cataract_support_to_the_clearsight_product_group.php');
+
+        $migration->up();
+        $migration->up(); // a second run changes nothing
+
+        $this->assertSame('2026-12-01', PancakePage::firstWhere('page_id', '999')->counts_from->toDateString());
+        $this->assertSame([
+            ['Clear Sight', ['ClearSight Eye Drop', 'ClearSight - Cataract Support'], '2026-10-26'],
+            ['Sinuxyl', ['Sinuxyl Nasal Care PH'], null],
+        ], array_map(fn (array $group) => [$group['name'], $group['pages'], $group['added_on']], ProductGroups::all()));
+        $this->assertContains('ClearSight - Cataract Support', ProductGroups::on(CarbonImmutable::parse('2026-12-23'))[0]['pages']);
+    }
 }
