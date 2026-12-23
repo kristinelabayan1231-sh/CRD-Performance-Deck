@@ -1,4 +1,4 @@
-{{-- Exclusive Lead Tracker → Orders Confirmed: orders customers made within 7 days after our texts, by the day they ordered. --}}
+{{-- Exclusive Lead Tracker → Orders Confirmed: orders customers made within 7 days after our texts (30 for a website order after a yes), by the day they ordered. --}}
 @php
     $control = 'h-9 rounded-lg border border-line bg-white px-2.5 text-sm focus:border-brand-500 focus:ring-2 focus:ring-brand-200 focus:outline-none';
     $exclusiveHeaderCra = ($onExclusiveTracker = \App\Support\SmsSettings::onExclusiveTracker(auth()->user())) ? \App\Support\SmsSettings::shownCra(auth()->user()) : null;
@@ -57,7 +57,7 @@
                 </label>
             @endif
             <button type="submit" class="h-9 rounded-lg bg-ink px-4 text-sm font-semibold text-white hover:bg-black">Show</button>
-            <p class="basis-full text-xs text-muted">Orders within {{ \App\Services\SmsOrdersFromTexts::DAYS }} days of our text that were made here with Create order, or made in Pancake for a customer who said yes and was marked reordered here. Other orders made straight in Pancake aren't counted. Canceled orders stay in the list and their own count, but not in the ₱ sales.</p>
+            <p class="basis-full text-xs text-muted">Orders within {{ \App\Services\SmsOrdersFromTexts::DAYS }} days of our text that were made here with Create order, or made in Pancake for a customer who said yes and was marked reordered here. A Create order for a customer who said yes counts up to {{ \App\Services\SmsOrdersFromTexts::WEBSITE_DAYS }} days after the text. Other orders made straight in Pancake aren't counted. Canceled orders stay in the list and their own count, but not in the ₱ sales.</p>
         </form>
 
         <section aria-label="Orders from texts, {{ $from->format('M j') }} to {{ $to->format('M j, Y') }}" class="grid gap-3 sm:grid-cols-3 xl:grid-cols-7">

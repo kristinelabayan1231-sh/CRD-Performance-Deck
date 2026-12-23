@@ -20,7 +20,9 @@ use Illuminate\Support\Facades\Cache;
  * Orders Confirmed: the Pancake orders customers made within DAYS days after one of our texts (restock text or
  * follow-up), so we know how many orders came from the SMS. An order made on the website (Create order) counts; one made
  * in Pancake only when the customer said yes (a YES reply, or confirmed the AI's order) and the CRA marked them reordered
- * on the website (Mark reordered), so other orders made straight in Pancake don't mix in; and only an order that is the texting CRA's (ownerOf: her exclusive POS tag on it or
+ * on the website (Mark reordered), so other orders made straight in Pancake don't mix in. A website order for a customer
+ * who said yes to the text (a YES reply or the AI's order) counts up to WEBSITE_DAYS days after it, since the CRA can
+ * only make it once they reach the customer; and only an order that is the texting CRA's (ownerOf: her exclusive POS tag on it or
  * her lead for the customer, whoever processed it), never one that is another CRA's. Each is AI-assisted or Replied YES. Canceled orders stay
  * in, marked; deleted ones are left out. The amount is the sale as Shecom counts it (PancakeOrder::sales()).
  */
@@ -28,6 +30,9 @@ class SmsOrdersFromTexts
 {
     /** Days after our text an order still counts as from the text. */
     public const DAYS = 7;
+
+    /** Days after our text a website order (Create order) still counts, when the customer said yes to the text. */
+    public const WEBSITE_DAYS = 30;
 
     /** Keys per whereIn, so a long month never builds one huge query. */
     private const CHUNK = 1000;
@@ -49,7 +54,7 @@ class SmsOrdersFromTexts
         $toUtc = $to->timezone($tz)->endOfDay()->utc();
 
         $texts = RestockReminder::where('status', RestockReminder::SENT)->whereNotNull('sent_at')
-            ->whereBetween('sent_at', [$fromUtc->subDays(self::DAYS), $toUtc])
+            ->whereBetween('sent_at', [$fromUtc->subDays(self::WEBSITE_DAYS), $toUtc])
             ->when($craId, fn ($q) => $q->where('user_id', $craId))
             ->get(['id', 'phone_key', 'phone_number', 'customer_name', 'user_id', 'sent_at', 'kind', 'follow_up_number'])
             ->groupBy('phone_key');
@@ -63,7 +68,7 @@ class SmsOrdersFromTexts
             $orders = $orders->concat(PancakeOrder::whereIn('phone_key', $keys->all())->whereBetween('ordered_at', [$fromUtc, $toUtc])
                 ->where(fn ($q) => $q->whereNull('status')->orWhere('status', '!=', 7))
                 ->get(['pancake_order_id', 'phone_key', 'customer_name', 'phone_number', 'ordered_at', 'status', 'status_name', 'items', 'tsd_upsell', 'shecom_sales', 'shecom_tsd_sales', 'ordered_on', 'items_total', 'total_price', 'total_discount', 'seller_name', 'tags']));
-            $replies = $replies->concat(SmsReply::whereIn('phone_key', $keys->all())->whereBetween('received_at', [$fromUtc->subDays(self::DAYS), $toUtc])
+            $replies = $replies->concat(SmsReply::whereIn('phone_key', $keys->all())->whereBetween('received_at', [$fromUtc->subDays(self::WEBSITE_DAYS), $toUtc])
                 ->get(['phone_key', 'body', 'kind', 'received_at']));
         }
         $replies = $replies->groupBy('phone_key');
@@ -79,7 +84,9 @@ class SmsOrdersFromTexts
         $split = $withProducts ? app(CraProductSales::class) : null;
         $rows = $orders->map(function (PancakeOrder $order) use ($texts, $replies, $drafts, $confirmed, $cras, $madeBy, $marked, $tz, $split) {
             $at = CarbonImmutable::parse($order->ordered_at);
-            $text = $texts[$order->phone_key]->filter(fn (RestockReminder $sent) => $sent->sent_at->lte($at) && $sent->sent_at->gte($at->subDays(self::DAYS)))
+            $draft = $drafts[$order->pancake_order_id] ?? null;
+            // A website order may come up to WEBSITE_DAYS after the text (checked for a yes below), others DAYS.
+            $text = $texts[$order->phone_key]->filter(fn (RestockReminder $sent) => $sent->sent_at->lte($at) && $sent->sent_at->gte($at->subDays($draft ? self::WEBSITE_DAYS : self::DAYS)))
                 ->sortByDesc('sent_at')->first();
             // Only an order that is the texting CRA's counts.
             if (! $text || ($madeBy[$order->pancake_order_id] ?? null) !== $text->user_id) {
@@ -89,7 +96,10 @@ class SmsOrdersFromTexts
             $after = ($replies[$order->phone_key] ?? collect())->filter(fn (SmsReply $reply) => $reply->received_at->gte($text->sent_at) && $reply->received_at->lte($at))->sortByDesc('received_at');
             $yes = $after->firstWhere('kind', SmsReply::YES);
             $aiConfirmed = ($confirmed[$order->phone_key] ?? collect())->first(fn (SmsAiFlow $flow) => $flow->updated_at->gte($text->sent_at) && $flow->updated_at->lte($at));
-            $draft = $drafts[$order->pancake_order_id] ?? null;
+            // Past DAYS, only a website order for a customer who said yes to the text counts.
+            if ($text->sent_at->lt($at->subDays(self::DAYS)) && ! $yes && ! $aiConfirmed) {
+                return null;
+            }
             $source = ($draft?->is_ai || $aiConfirmed) ? 'ai' : ($yes ? 'reply' : ($draft ? 'created' : null));
             $markedAfterText = isset($marked[$order->phone_key]) && CarbonImmutable::parse($marked[$order->phone_key])->gte($text->sent_at);
             // Made on the website (Create order); or made in Pancake for a customer who said yes and was marked reordered here.
