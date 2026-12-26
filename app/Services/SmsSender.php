@@ -29,6 +29,9 @@ class SmsSender
     /** The phone has never confirmed a text went out (no test text came back yet), so nothing is handed to it. */
     public const NOT_READY = 'not_ready';
 
+    /** The phone is paused for texts until a day set in Settings → SMS Reminders (User::smsPaused). */
+    public const PAUSED = 'paused';
+
     /** The ref a test text carries, so its confirmation marks the phone ready. */
     public const TEST_REF = 'test';
 
@@ -51,7 +54,7 @@ class SmsSender
      * confirms that by posting $ref back (POST /api/sms-sent). A phone that never confirmed a text gets only the test
      * text ($ref TEST_REF) until one comes back.
      *
-     * @return self::SENT|self::NO_LINK|self::UNKNOWN_LINK|self::NO_ANSWER|self::NOT_READY
+     * @return self::SENT|self::NO_LINK|self::UNKNOWN_LINK|self::NO_ANSWER|self::NOT_READY|self::PAUSED
      */
     public function send(User $cra, string $number, string $message, ?string $ref = null): string
     {
@@ -63,6 +66,10 @@ class SmsSender
 
         if ($cra->sms_confirmed_at === null && $ref !== self::TEST_REF) {
             return self::NOT_READY;
+        }
+
+        if ($cra->smsPaused() && $ref !== self::TEST_REF) {
+            return self::PAUSED;
         }
 
         try {
@@ -90,6 +97,7 @@ class SmsSender
             self::NO_LINK => 'No phone link: add it in Settings → Call Recordings.',
             self::UNKNOWN_LINK => 'The phone has no "Send reminder" macro (MacroDroid webhook "'.config('sms_reminders.webhook_identifier').'").',
             self::NO_ANSWER => 'The phone didn\'t answer: check it is on, online and MacroDroid is running.',
+            self::PAUSED => 'Texting is paused for this phone (Settings → SMS Reminders); it sends again on the day set there.',
             self::NOT_READY => 'This phone isn\'t ready for texts yet: in Settings → SMS Reminders, send it a test text and mark it ready once it arrives.',
             default => 'Sent.',
         };

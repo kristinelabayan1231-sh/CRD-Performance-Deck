@@ -475,6 +475,7 @@ Route::middleware(['auth', EnsureUserIsActive::class])->group(function () {
             Route::put('/', [SmsReminderSettingController::class, 'update'])->name('update');
             Route::post('/test', [SmsReminderSettingController::class, 'test'])->middleware('throttle:10,1')->name('test');
             Route::patch('/phones/{user}', [SmsReminderSettingController::class, 'ready'])->name('ready');
+            Route::patch('/phones/{user}/pause', [SmsReminderSettingController::class, 'pause'])->name('pause');
             Route::put('/schedules/{user}', [SmsReminderSettingController::class, 'schedule'])->name('schedule');
             Route::put('/ai', [SmsAiController::class, 'settings'])->middleware('can:sms_ai.manage')->name('ai');
             Route::put('/shifts', [SmsAiController::class, 'shifts'])->middleware('can:sms_ai.manage')->name('shifts');
