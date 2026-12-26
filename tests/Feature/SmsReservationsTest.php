@@ -39,6 +39,9 @@ class SmsReservationsTest extends TestCase
     {
         parent::setUp();
 
+        // These cover the follow-ups (sms_reminders.follow_ups, off by default): SmsSimpleSendingTest covers sending without them.
+        config(['sms_reminders.follow_ups' => true]);
+
         $this->travelTo(CarbonImmutable::parse('2026-12-14 10:00', 'Asia/Manila'));
         Http::fake(fn () => Http::response(['data' => [], 'total_pages' => 1]));
         Setting::put(SmsSettings::ENABLED, '1');

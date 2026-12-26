@@ -62,6 +62,14 @@ return [
         '{reserved_on}' => 'The day they reserved, e.g. Dec 14 (Reserve texts only)',
     ],
 
+    // Follow-ups of any kind (automatic ones, the AI's "later" ones, quiet-order follow-ups, YES nudges, Schedule
+    // follow-up): off since Dec 2026, so only first texts and promos go out. Reserve texts still go on their day.
+    'follow_ups' => (bool) env('SMS_FOLLOW_UPS', false),
+
+    // Each phone's daily limit: backlog_per_day texts for earlier days' customers never texted (older than carry_days),
+    // the rest for the current list, most likely to reorder first. Either one fills the other's room when it runs out.
+    'backlog_per_day' => 10,
+
     // Days from the text before to each automatic follow-up (1st, 2nd, 3rd): day 3, day 7 and day 14 after the first text.
     'follow_up_gaps' => [1 => 3, 2 => 4, 3 => 7],
 

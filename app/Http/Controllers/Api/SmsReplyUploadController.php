@@ -14,6 +14,7 @@ use App\Services\RestockReminders;
 use App\Services\SmsAiAgent;
 use App\Services\SmsReplyFollowUps;
 use App\Services\SmsSender;
+use App\Services\SmsSurveys;
 use App\Support\SmsReplyReader;
 use App\Support\WorkingDate;
 use Illuminate\Http\JsonResponse;
@@ -91,6 +92,7 @@ class SmsReplyUploadController extends Controller
 
         if ($kind === SmsReply::STOP && ! DoNotText::has($phoneKey)) {
             DoNotText::create(['phone_key' => $phoneKey, 'reason' => 'Replied '.strtoupper(trim($data['message']))]);
+            SmsSurveys::cancelFor($phoneKey);
             RestockReminder::where('phone_key', $phoneKey)->changeable()
                 ->update(['status' => RestockReminder::SKIPPED, 'error' => 'Opted out']);
             // With the AI agent on: one text asking why (some still have stock); else the plain confirmation.

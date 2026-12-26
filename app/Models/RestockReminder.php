@@ -134,6 +134,23 @@ class RestockReminder extends Model
     }
 
     /**
+     * Whether follow-ups of any kind go out (sms_reminders.follow_ups): off, only first texts, promos and reserve texts do.
+     */
+    public static function followUpsOn(): bool
+    {
+        return (bool) config('sms_reminders.follow_ups');
+    }
+
+    /**
+     * Texts that may still go out: every one while follow-ups are on, else list texts and reserve texts only.
+     */
+    public function scopeSendable(Builder $query): Builder
+    {
+        return self::followUpsOn() ? $query
+            : $query->where(fn (Builder $q) => $q->where('kind', self::REMINDER)->orWhereNotNull('sms_reservation_id'));
+    }
+
+    /**
      * Days from the text before to automatic follow-up $number (sms_reminders.follow_up_gaps: day 3, 7 and 14 after the
      * first text).
      */
@@ -159,6 +176,10 @@ class RestockReminder extends Model
      */
     public function maxFollowUpsOn(CarbonImmutable $day): int
     {
+        if (! self::followUpsOn()) {
+            return 0;
+        }
+
         $firstDay = $day->subDays(collect(range(1, max(1, $this->follow_up_number)))
             ->sum(fn (int $number) => $this->follow_up_number > 0 ? self::followUpGap($number) : 0));
 

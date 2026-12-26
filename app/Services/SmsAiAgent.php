@@ -14,6 +14,7 @@ use App\Models\SmsAiTakeover;
 use App\Models\SmsDeclineReason;
 use App\Models\SmsMessage;
 use App\Models\SmsReply;
+use App\Models\SmsSurvey;
 use App\Models\User;
 use App\Support\SmsAiFlowSettings;
 use App\Support\SmsAiSettings;
@@ -63,10 +64,12 @@ class SmsAiAgent
         'unclear' => ['Unclear', 'unclear'],
         'wants_call' => ['To Call', null],
         'complaint' => ['Complaint', null],
+        'feedback' => ['Feedback', null],
+        'acknowledged' => ['Acknowledged', null],
         'needs_cra' => ['Needs CRA', null],
     ];
 
-    public function __construct(private SmsAiBrain $brain, private SmsSender $sender, private SmsReplyFollowUps $followUps, private SmsAiOrderFlow $flow) {}
+    public function __construct(private SmsAiBrain $brain, private SmsSender $sender, private SmsReplyFollowUps $followUps, private SmsAiOrderFlow $flow, private SmsSurveys $surveys) {}
 
     /**
      * Whether the AI answers this reply now: the CRA's agent is on, it's within its hours, the reply came in after her agent was
@@ -219,6 +222,12 @@ class SmsAiAgent
         $reply->loadMissing(['reminder', 'cra']);
         $text = $reply->reminder;
         $cra = $reply->cra;
+        // Answers to a feedback survey (Sundays) are read by the survey; a reply with no answer in it goes on as usual.
+        $survey = SmsSurvey::askingFor($reply->phone_key);
+        if ($survey && $this->surveys->answer($reply, $survey)) {
+            return true;
+        }
+
         $flowRow = self::handedOver($reply->phone_key) ?? SmsAiFlow::openFor($reply->phone_key);
         $state = $flowRow?->state() ?? SmsAiOrderFlow::blank();
         $ctx = $this->facts($reply, $text, $cra);
@@ -295,8 +304,11 @@ class SmsAiAgent
         ]);
 
         // Still has stock after STOP: off the opt-out list, and follow-up 1 on its day (then day 7 and 14 as usual).
+        // Follow-ups off: back on the lists (their next list text), with no follow-up of its own.
         if (($effects['opt_in'] ?? false) && $effects['follow_up_on']) {
             DoNotText::where('phone_key', $reply->phone_key)->delete();
+        }
+        if (($effects['opt_in'] ?? false) && $effects['follow_up_on'] && RestockReminder::followUpsOn()) {
             RestockReminder::create([
                 ...$text->only(['phone_key', 'phone_number', 'customer_name', 'product_id', 'products', 'covers', 'customer_type', 'run_out_on', 'user_id']),
                 'remind_on' => $effects['follow_up_on'], 'kind' => RestockReminder::FOLLOW_UP, 'follow_up_number' => 1,
@@ -343,6 +355,13 @@ class SmsAiAgent
             $flowRow->fill(['stage' => $state['stage'], 'offered' => $state['offered'], 'items' => $state['items'], 'form' => $state['form'], 'changes' => $state['changes'],
                 'sms_decline_reason_id' => $state['reason_id'], 'note' => $state['note'], 'order_draft_id' => $draft?->id ?? $flowRow->order_draft_id,
                 'follow_ups' => 0, 'followed_up_at' => null])->save();
+        }
+
+        if ($effects['survey'] ?? false) {
+            SmsSurveys::queue($reply);
+        }
+        if ($effects['opt_out']) {
+            SmsSurveys::cancelFor($reply->phone_key);
         }
 
         // Confirmed or handed over: the CRA owns the chat from here (Hand back to AI undoes it).
@@ -718,9 +737,15 @@ class SmsAiAgent
         - already_ordered: they say they already ordered or received it.
         - opt_out: they ask to stop the texts. wrong_number: the number isn't the customer's.
         - wants_call: they ask to be called ("call po kayo", "tawagan nyo po ako", "pa-call po").
-        - complaint: unhappy with the product, delivery or service: no effect or not healed ("di gumaling", "ganon pa rin"),
-          "fake", side effects, refunds, missing, damaged or wrong deliveries. Not a yes, whatever we asked before. When
+        - complaint: unhappy with the delivery or service, or worried about the product: "fake", side effects, refunds,
+          missing, damaged or wrong deliveries. Not a yes, whatever we asked before. When
           they also clearly say they won't order any more, it is not_interested; when we asked why, it is reason.
+        - feedback: they share how the product worked for them, with no question and no order: no or poor results
+          ("walang bisa", "di gumaling", "ganon pa rin", "lagi ngang talo"), or a good or bad opinion of it. They get a
+          short survey on Sunday. Delivery, refund, side effect or service problems are complaint, not feedback.
+        - acknowledged: only an acknowledgement with nothing to answer ("ok", "ok po", "sige", "salamat", "noted", a thumbs
+          up), when no promo, order or question of ours is waiting for their answer. After promos or an order
+          confirmation, "ok" is picked or confirmed, not acknowledged.
         - needs_cra: any question (how to take it, ingredients, delivery, health), prices or discounts not in the promos
           sent, anything else a person must answer. But a
           yes or a question about the price, discount or promo before we sent any ("yes, how much?", "magkano po?", "hm

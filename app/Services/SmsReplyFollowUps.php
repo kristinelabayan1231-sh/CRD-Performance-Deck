@@ -52,9 +52,12 @@ class SmsReplyFollowUps
             ->orderBy('remind_on')->get();
         $automatic = $waiting->whereNull('scheduled_by')->values();
 
-        $action = in_array($reply->kind, SmsReply::STOPS_FOLLOW_UPS, true)
-            ? $this->stop($automatic, $reply)
-            : $this->move($automatic, $waiting, $text, $reply);
+        // Follow-ups off: a "later" or "still has stock" sets none; what was waiting from before is cancelled.
+        $action = match (true) {
+            in_array($reply->kind, SmsReply::STOPS_FOLLOW_UPS, true) => $this->stop($automatic, $reply),
+            ! RestockReminder::followUpsOn() => $automatic->isEmpty() ? null : $this->stop($automatic, $reply),
+            default => $this->move($automatic, $waiting, $text, $reply),
+        };
 
         $reply->update(['action' => $action]);
     }
@@ -69,6 +72,7 @@ class SmsReplyFollowUps
         $reason = match ($reply->kind) {
             SmsReply::ORDERED => 'Said they already ordered',
             SmsReply::YES => self::SAID_YES,
+            SmsReply::LATER, SmsReply::HAS_STOCK => 'Follow-ups are off',
             default => 'Said they\'re not interested',
         };
         RestockReminder::whereIn('id', $automatic->modelKeys())->update(['status' => RestockReminder::SKIPPED, 'error' => $reason, 'queued_at' => null]);

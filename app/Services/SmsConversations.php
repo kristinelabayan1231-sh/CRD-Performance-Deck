@@ -571,9 +571,13 @@ class SmsConversations
             $items->push(['type' => 'in', 'body' => $reply->body, 'at' => CarbonImmutable::parse($reply->received_at),
                 'meta' => $reply->received_at->timezone($tz)->format('g:i A')]);
             // What the AI made of it (SmsAiAgent): "AI sorted: Ready to order · 2 box CanPro".
-            if ($reply->ai_category) {
+            if ($reply->ai_category && $reply->ai_category !== 'acknowledged') {
                 $items->push(['type' => 'event', 'ai' => true, 'body' => 'AI sorted: '.(SmsAiAgent::labels()[$reply->ai_category] ?? $reply->ai_category)
                     .($reply->ai_summary ? ' · '.$reply->ai_summary : ''), 'at' => CarbonImmutable::parse($reply->received_at)->addSeconds(2), 'meta' => '']);
+            }
+            // Their survey answers so far (SmsSurveys): "Survey: Rating 2/5 · used 1–2 weeks".
+            if (! $reply->ai_category && str_starts_with((string) $reply->ai_summary, 'Survey: ')) {
+                $items->push(['type' => 'event', 'ai' => true, 'body' => $reply->ai_summary, 'at' => CarbonImmutable::parse($reply->received_at)->addSeconds(2), 'meta' => '']);
             }
             // What the app read in it and did: "Read as Still has stock · Next follow-up moved to Dec 16".
             if ($reply->action) {
