@@ -99,7 +99,7 @@ class SmsTextsStripTest extends TestCase
 
         $response = $this->actingAs($this->anna)->get(route('sms-reminders.index', ['kind' => RestockReminder::FOLLOW_UP]));
 
-        $response->assertSee('Follow Up Flor')->assertDontSee('First Text Fe')->assertSee('Texts sent today');
+        $response->assertSee('Follow Up Flor')->assertDontSee('First Text Fe')->assertSee('What went out today');
     }
 
     public function test_on_today_a_reply_still_waiting_from_an_earlier_day_shows_in_its_own_group_after_todays(): void

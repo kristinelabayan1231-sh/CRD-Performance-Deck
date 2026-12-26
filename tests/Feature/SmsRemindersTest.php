@@ -888,7 +888,8 @@ class SmsRemindersTest extends TestCase
         $this->assertSame(RestockReminder::SKIPPED, $next->refresh()->status);
 
         $allow = route('sms-reminders.conversations.allow', $phoneKey);
-        $this->actingAs($this->anna)->get(route('segmentation.index'))->assertOk()->assertSee('Replied STOP')->assertSee($allow, false);
+        // The tracker has no tick any more: the chat's "Text them again" lets them be texted again.
+        $this->actingAs($this->anna)->get(route('segmentation.index'))->assertOk()->assertSee('Replied STOP')->assertDontSee($allow, false);
         $this->get(route('sms-reminders.conversations.chat', $phoneKey))->assertOk()->assertSee($allow, false);
         $this->get(route('sms-reminders.index'))->assertOk()->assertSee($allow, false);
         $this->actingAs($this->mika)->post($allow)->assertForbidden();
@@ -1326,12 +1327,12 @@ class SmsRemindersTest extends TestCase
         $update = route('sms-reminders.update', $text);
         $chat = route('sms-reminders.conversations.chat', $phoneKey);
 
-        // Her tracker: one row of tabs, the sending bar, the text chips and each row's tick and conversation.
+        // Her tracker: one row of tabs, the sending bar, the text chips and each row's conversation (no tick: the AI sends).
         $this->actingAs($this->anna)->get(route('segmentation.index'))->assertOk()
             ->assertSeeInOrder(['Daily', 'Weekly Segmentation', 'Conversations', "Today's texts", 'Templates', 'Schedule'], false)
             ->assertSee('aria-label="Sending"', false)->assertSee(route('sms-reminders.send-now'), false)
             ->assertSee('data-sms-filter="to-text"', false)->assertSee('data-sms-state="to-text"', false)
-            ->assertSee($update, false)->assertSee('data-conversation-open="'.$chat.'"', false);
+            ->assertDontSee($update, false)->assertSee('data-conversation-open="'.$chat.'"', false);
         $this->get($chat)->assertOk()->assertSee('Mark reordered');
 
         // Unticking from the tracker leaves them out of today's texts.

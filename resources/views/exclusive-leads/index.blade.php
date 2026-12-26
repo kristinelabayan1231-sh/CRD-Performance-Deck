@@ -1,5 +1,5 @@
 <x-layouts.app title="Exclusive Lead Tracker">
-    <div class="flex flex-col">
+    <div class="rect-buttons flex flex-col">
         @php($goalView = $cra && request('goals') === 'month' && ! $search ? 'month' : 'day')
         @if ($cra)
             @include('exclusive-leads._header', ['headerCra' => $cra, 'tab' => 'leads', 'sub' => $goalView])
@@ -274,36 +274,66 @@
             {{-- The selected day --}}
             @php($quota = $dayMetrics['quota'])
             @php($dayAov = $dayMetrics['aov'])
-            <section aria-label="The day's goals" class="mb-3 overflow-hidden rounded-2xl border border-line bg-white">
+            @php($pct = fn (int|float $done, int|float $goal) => $goal > 0 ? min(100, round($done / $goal * 100)) : 0)
+            @php($repeatDone = $dayMetrics['repeat'] + $dayMetrics['retained'])
+            @php($monthConfirmedPct = $pct($actual['confirmed'], $targets['confirmed_orders']))
+            @php($priorityParts = [ 'shared' => ["Free buddy's customer", '#0f766e'], 'fsa' => ["FSA's customer", '#8b5cf6'], 'high_value' => ['High AOV / VIP', '#ffc21a'], 'handled' => ['Handled twice', '#14b8a6'], 'tagged' => ['Tagged', '#f43f5e'], 'page' => ['Old page customer', '#f59e0b'], 'random' => ['Random', '#0ea5e9'], ])
+            @php($mixTotal = array_sum($dayMetrics['mix']))
+            @php($leftover = $dayMetrics['mix']['leftover'] ?? 0)
+            @php($priorityUsed = collect($priorityParts)->map(fn ($part, $key) => $dayMetrics['mix'][$key] ?? 0)->filter())
+            @php($card = 'flex flex-col gap-[9px] rounded-2xl border border-line bg-white px-[18px] py-4')
+            @php($iconTile = 'grid size-7 place-items-center rounded-[9px]')
+            {{-- The day's goals: one card each, its own colour, then the day's mix by priority --}}
+            <section aria-label="The day's goals" class="mb-3 flex flex-wrap gap-3">
                 @if ($dayMetrics['is_history'])
-                    <p class="border-b border-line px-4 py-2 text-xs text-muted"><span class="rounded-full bg-canvas px-2 py-0.5 font-semibold">History</span> leads she already had</p>
+                    <p class="w-full text-xs text-muted"><span class="rounded-full bg-canvas px-2 py-0.5 font-semibold">History</span> leads she already had</p>
                 @endif
-                {{-- One row: the four goals, then the day's mix by priority --}}
-                <div class="grid sm:grid-cols-2 xl:grid-cols-[repeat(4,minmax(0,1fr))_minmax(0,1.25fr)]">
-                    <dl class="contents">
-                        @foreach ([
-                            ['Leads worked', number_format($dayMetrics['worked']), '/ '.number_format($dayMetrics['listed']), $dayMetrics['left'] > 0 ? number_format($dayMetrics['left']).' left'.($day->isSameDay($today) ? ' for tomorrow' : '') : ($dayMetrics['listed'] > 0 ? 'All handled' : 'Nothing listed'), $dayMetrics['worked'], $dayMetrics['listed'], 'bg-brand-500'],
-                            ['Repeat purchases', number_format($dayMetrics['repeat'] + $dayMetrics['retained']), '/ '.number_format($dayMetrics['repeat_goal']), number_format($dayMetrics['repeat']).' repeat · '.number_format($dayMetrics['retained']).' retained · goal '.$targets['repeat_percent'].'% of '.number_format($quota), $dayMetrics['repeat'] + $dayMetrics['retained'], $dayMetrics['repeat_goal'], 'bg-teal'],
-                            ['Confirmed orders', number_format($dayMetrics['confirmed']), $dayMetrics['confirmed_goal'] > 0 ? '/ '.number_format($dayMetrics['confirmed_goal']).($day->isSameDay($today) ? ' today' : '') : null, ($dayMetrics['is_day_off'] ? 'Day off, no target · ' : '').'Month: '.number_format($actual['confirmed']).' of '.number_format($targets['confirmed_orders']), $dayMetrics['confirmed'], $dayMetrics['confirmed_goal'], 'bg-coral'],
-                            ['AOV', $dayAov !== null ? '₱'.number_format($dayAov) : '—', '/ ₱'.number_format($targets['high_aov_min']), $dayAov === null ? 'No orders yet' : ($dayAov >= $targets['high_aov_min'] ? 'Meets ₱'.number_format($targets['high_aov_min']) : '₱'.number_format($targets['high_aov_min'] - $dayAov).' below ₱'.number_format($targets['high_aov_min'])), $dayAov ?? 0, $targets['high_aov_min'], 'bg-violet'],
-                        ] as [$label, $value, $of, $note, $done, $goal, $bar])
-                            <div class="border-b border-line px-4 py-3 xl:border-r xl:border-b-0">
-                                <dt class="text-xs font-semibold text-muted">{{ $label }}</dt>
-                                <dd class="font-display text-2xl font-extrabold text-ink tabular-nums">{{ $value }} @if ($of)<small class="font-sans text-sm font-semibold text-muted">{{ $of }}</small>@endif</dd>
-                                <dd class="my-2 h-1.5 overflow-hidden rounded-full bg-canvas" aria-hidden="true"><span class="block h-full rounded-full" style="width: {{ $goal > 0 ? min(100, $done / $goal * 100) : 0 }}%; background-color: #ffc21a"></span></dd>
-                                <dd class="text-xs text-muted">{{ $note }}</dd>
-                            </div>
-                        @endforeach
-                    </dl>
-                    <div class="px-4 py-3">
-                        <p class="mb-2 flex items-baseline justify-between gap-2 text-xs font-semibold text-muted">Mix by priority
-                            <a href="{{ route('exclusive-leads.index', [...$kept, 'date' => $day->toDateString(), 'goals' => 'month']) }}#month-list-title" class="font-semibold text-gold-text hover:underline">Month's list →</a>
-                        </p>
-                        @include('exclusive-leads._mix', ['mix' => $dayMetrics['mix'], 'onlyUsed' => true])
-                        @if ($dayMetrics['pos'] > 0)
-                            <p class="mt-1.5 text-xs text-muted">Plus {{ number_format($dayMetrics['pos']) }} of her own POS {{ \Illuminate\Support\Str::plural('sale', $dayMetrics['pos']) }}, not counted in the quota.</p>
-                        @endif
-                    </div>
+                <div class="{{ $card }} flex-[1_1_220px]">
+                    <p class="flex items-center gap-2 text-xs font-semibold"><span class="{{ $iconTile }} bg-[#ccfbf1]"><svg class="size-[15px]" viewBox="0 0 24 24" fill="none" stroke="#0f766e" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="9" cy="8" r="4"/><path d="M2 21a7 7 0 0 1 14 0M17 11l2 2 4-4"/></svg></span>Leads worked</p>
+                    <p><span class="font-display text-2xl font-extrabold tabular-nums">{{ number_format($dayMetrics['worked']) }}</span> <span class="text-sm font-semibold text-muted">of {{ number_format($dayMetrics['listed']) }}</span></p>
+                    <div class="h-[7px] overflow-hidden rounded-full bg-[#efefec]" aria-hidden="true"><div class="h-full rounded-full bg-[#14b8a6]" style="width: {{ $pct($dayMetrics['worked'], $dayMetrics['listed']) }}%"></div></div>
+                    <p class="text-xs text-muted"><b class="text-[#0f766e]">{{ $pct($dayMetrics['worked'], $dayMetrics['listed']) }}%</b> · {{ $dayMetrics['left'] > 0 ? number_format($dayMetrics['left']).' left'.($day->isSameDay($today) ? ' for tomorrow' : '') : ($dayMetrics['listed'] > 0 ? 'All handled' : 'Nothing listed') }}</p>
+                </div>
+                <div class="{{ $card }} flex-[1_1_220px]">
+                    <p class="flex items-center gap-2 text-xs font-semibold"><span class="{{ $iconTile }} bg-[#fff4cc]"><svg class="size-[15px]" viewBox="0 0 24 24" fill="none" stroke="#8a6100" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 15.5-6.3L21 8M21 3v5h-5M21 12a9 9 0 0 1-15.5 6.3L3 16M3 21v-5h5"/></svg></span>Repeat purchases</p>
+                    <p><span class="font-display text-2xl font-extrabold tabular-nums">{{ number_format($repeatDone) }}</span> <span class="text-sm font-semibold text-muted">of {{ number_format($dayMetrics['repeat_goal']) }} goal</span></p>
+                    <div class="h-[7px] overflow-hidden rounded-full bg-[#efefec]" aria-hidden="true"><div class="h-full rounded-full" style="width: {{ $pct($repeatDone, $dayMetrics['repeat_goal']) }}%; background-color: #ffc21a"></div></div>
+                    <p class="text-xs text-muted">{{ number_format($dayMetrics['repeat']) }} repeat · {{ number_format($dayMetrics['retained']) }} retained · goal {{ $targets['repeat_percent'] }}% of {{ number_format($quota) }}</p>
+                </div>
+                <div class="{{ $card }} flex-[1_1_220px]">
+                    <p class="flex items-center gap-2 text-xs font-semibold"><span class="{{ $iconTile }} bg-[#ede9fe]"><svg class="size-[15px]" viewBox="0 0 24 24" fill="none" stroke="#6d28d9" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span>Confirmed orders
+                        @if ($dayMetrics['is_day_off'])<span class="ml-auto rounded-full bg-[#f1f1ef] px-2 py-0.5 text-[0.6875rem] font-semibold text-muted">Day off</span>@endif
+                    </p>
+                    <p><span class="font-display text-2xl font-extrabold tabular-nums">{{ number_format($dayMetrics['confirmed']) }}</span> <span class="text-sm font-semibold text-muted">{{ $dayMetrics['confirmed_goal'] > 0 ? 'of '.number_format($dayMetrics['confirmed_goal']).($day->isSameDay($today) ? ' today' : '') : ($day->isSameDay($today) ? 'today · no target' : 'no target') }}</span></p>
+                    <div class="h-[7px] overflow-hidden rounded-full bg-[#efefec]" aria-hidden="true"><div class="h-full rounded-full bg-[#8b5cf6]" style="width: {{ $dayMetrics['confirmed_goal'] > 0 ? $pct($dayMetrics['confirmed'], $dayMetrics['confirmed_goal']) : $monthConfirmedPct }}%"></div></div>
+                    <p class="text-xs text-muted">Month: <b class="text-[#6d28d9]">{{ number_format($actual['confirmed']) }} of {{ number_format($targets['confirmed_orders']) }}</b> · {{ $monthConfirmedPct }}%</p>
+                </div>
+                <div class="{{ $card }} flex-[1_1_220px]">
+                    <p class="flex items-center gap-2 text-xs font-semibold"><span class="{{ $iconTile }} bg-[#ffedd5]"><svg class="size-[15px]" viewBox="0 0 24 24" fill="none" stroke="#c2410c" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M7 21V3h6a5 5 0 0 1 0 10H7M4 7h16M4 10h16"/></svg></span>AOV</p>
+                    <p><span @class(['font-display text-2xl font-extrabold tabular-nums', 'text-[#9a9a94]' => $dayAov === null])>{{ $dayAov !== null ? '₱'.number_format($dayAov) : '—' }}</span> <span class="text-sm font-semibold text-muted">target ₱{{ number_format($targets['high_aov_min']) }}</span></p>
+                    <div class="h-[7px] overflow-hidden rounded-full bg-[#efefec]" aria-hidden="true"><div class="h-full rounded-full bg-[#f97316]" style="width: {{ $pct($dayAov ?? 0, $targets['high_aov_min']) }}%"></div></div>
+                    <p class="text-xs text-muted">{{ $dayAov === null ? 'No orders yet'.($day->isSameDay($today) ? ' today' : '') : ($dayAov >= $targets['high_aov_min'] ? 'Meets ₱'.number_format($targets['high_aov_min']) : '₱'.number_format($targets['high_aov_min'] - $dayAov).' below ₱'.number_format($targets['high_aov_min'])) }}</p>
+                </div>
+                <div class="{{ $card }} flex-[1.6_1_340px] gap-2">
+                    <p class="flex justify-between text-xs font-semibold">Mix by priority
+                        <a href="{{ route('exclusive-leads.index', [...$kept, 'date' => $day->toDateString(), 'goals' => 'month']) }}#month-list-title" class="font-semibold text-gold-text hover:underline">Month's list →</a>
+                    </p>
+                    @if ($mixTotal > 0)
+                        <p class="text-xs text-muted"><b class="text-ink">{{ number_format($leftover) }} leftover</b> ({{ round($leftover / $mixTotal * 100) }}%) · <b class="text-ink">{{ number_format($mixTotal - $leftover) }} priority</b>{{ $priorityUsed->isNotEmpty() ? ':' : '' }}</p>
+                        <div class="grid grid-cols-[150px_minmax(0,1fr)_28px] items-center gap-x-2.5 gap-y-1.5 text-xs font-semibold">
+                            @foreach ($priorityUsed as $key => $count)
+                                @php([$label, $colour] = $priorityParts[$key])
+                                <span class="flex items-center gap-1.5"><span class="size-2 rounded-full" style="background-color: {{ $colour }}" aria-hidden="true"></span>{{ $label }}</span>
+                                <span class="h-2 overflow-hidden rounded-full bg-[#efefec]" aria-hidden="true"><span class="block h-full rounded-full" style="width: {{ round($count / $priorityUsed->max() * 100) }}%; background-color: {{ $colour }}"></span></span>
+                                <span class="text-right tabular-nums">{{ number_format($count) }}</span>
+                            @endforeach
+                        </div>
+                    @else
+                        <p class="text-xs text-muted">No leads listed this day.</p>
+                    @endif
+                    @if ($dayMetrics['pos'] > 0)
+                        <p class="text-xs text-muted">Plus {{ number_format($dayMetrics['pos']) }} of her own POS {{ \Illuminate\Support\Str::plural('sale', $dayMetrics['pos']) }}, not counted in the quota.</p>
+                    @endif
                 </div>
             </section>
             @endif

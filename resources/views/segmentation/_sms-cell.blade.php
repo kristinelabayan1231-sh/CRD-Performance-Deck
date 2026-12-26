@@ -1,6 +1,6 @@
 {{-- The Text and Actions columns of a tracker row: the text's state as a pill ($smsBadge from RestockReminders::badgesFor),
      then Call and the conversation (its icon follows the state: order for a YES, reply for a reply, send to text). The
-     tick that puts the customer in today's texts is in the name cell (_row). --}}
+     list of texts is sent by the AI agent, so a row has no tick of its own. --}}
 @php
     $smsBadge = $smsBadge ?? null;
     $mine = $smsBadge && (auth()->user()->can('sms_reminders.view_all') || $smsBadge['cra_id'] === auth()->id());

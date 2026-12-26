@@ -9,7 +9,7 @@
 @endphp
 
 <x-layouts.app title="Ready to order">
-    <div class="space-y-4">
+    <div class="rect-buttons space-y-4">
         @if ($onExclusiveTracker)
             @include('exclusive-leads._header', ['headerCra' => $exclusiveHeaderCra, 'tab' => 'ready', 'sub' => null, 'counts' => $counts])
         @else

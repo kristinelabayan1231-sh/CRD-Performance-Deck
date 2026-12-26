@@ -110,16 +110,16 @@ class ExclusiveLeadPageTest extends TestCase
 
         $this->actingAs($joanna)->get(route('exclusive-leads.index'))
             ->assertOk()
-            ->assertSee('/ 54 today')
-            ->assertSee('Month: 0 of 1,620')
+            ->assertSeeText('of 54 today')
+            ->assertSeeText('Month: 0 of 1,620')
             ->assertSee('54 a day × 30 working days')
             ->assertSee('54 confirmed orders a day')
             ->assertDontSee('Month target');
 
         $this->actingAs($joanna)->get(route('exclusive-leads.index', ['date' => '2026-11-05']))
             ->assertOk()
-            ->assertSee('/ 54')
-            ->assertDontSee('/ 54 today');
+            ->assertSeeText('of 54')
+            ->assertDontSeeText('of 54 today');
     }
 
     public function test_a_day_off_has_no_confirmed_orders_target(): void
@@ -129,7 +129,7 @@ class ExclusiveLeadPageTest extends TestCase
 
         $this->actingAs($joanna)->get(route('exclusive-leads.index', ['date' => '2026-11-05']))
             ->assertOk()
-            ->assertSee('Day off, no target · Month: 0 of 1,566')
+            ->assertSeeText('Day off')->assertSeeText('no target')->assertSeeText('Month: 0 of 1,566')
             ->assertSee('54 a day × 29 working days');
     }
 

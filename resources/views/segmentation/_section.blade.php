@@ -102,41 +102,6 @@
     @endif
 
 
-    {{-- Pending: tick or untick today's texts a page at a time, or all of the CRA's at once (sms-reminders.bulk) --}}
-    @php
-        $tickIds = collect($smsBadges)->filter(fn ($badge) => $badge['changeable'] && (auth()->user()->can('sms_reminders.view_all') || $badge['cra_id'] === auth()->id()))->pluck('reminder_id')->values();
-        $tickBar = $pending && ! request()->boolean('full') && ($sendBar ?? null) && $leads->isNotEmpty();
-        $tickButton = 'flex h-9 items-center gap-1.5 rounded-full border border-[#d9d9d6] bg-white px-3 text-xs font-medium text-ink hover:border-ink disabled:opacity-50';
-    @endphp
-    @if ($tickBar)
-        <div class="flex flex-wrap items-center gap-1.5 px-3 pb-2.5" role="group" aria-label="Tick">
-            @foreach ([1 => ['Tick page', 'm5 13 4 4L19 7'], 0 => ['Untick page', 'M5 12h14']] as $include => [$tickLabel, $tickPath])
-                <form method="POST" action="{{ route('sms-reminders.bulk') }}">
-                    @csrf
-                    <input type="hidden" name="date" value="{{ \App\Support\WorkingDate::realToday()->toDateString() }}">
-                    <input type="hidden" name="include" value="{{ $include }}">
-                    @foreach ($tickIds as $tickId)
-                        <input type="hidden" name="ids[]" value="{{ $tickId }}">
-                    @endforeach
-                    <button type="submit" class="{{ $tickButton }}" @disabled($tickIds->isEmpty())>
-                        <svg class="size-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{ $tickPath }}"/></svg>{{ $tickLabel }}
-                    </button>
-                </form>
-            @endforeach
-            @foreach ([1 => ['Tick all', $sendBar['counts']['excluded'], null], 0 => ['Untick all', $sendBar['counts']['toSend'], 'Untick all '.$sendBar['counts']['toSend'].'? They stay on the list.']] as $include => [$tickLabel, $tickCount, $tickConfirm])
-                <form method="POST" action="{{ route('sms-reminders.bulk') }}" @if ($tickConfirm) onsubmit="return confirm(@js($tickConfirm))" @endif>
-                    @csrf
-                    <input type="hidden" name="date" value="{{ \App\Support\WorkingDate::realToday()->toDateString() }}">
-                    <input type="hidden" name="cra" value="{{ $sendBar['cra']->id }}">
-                    <input type="hidden" name="include" value="{{ $include }}">
-                    <button type="submit" class="{{ $tickButton }}" @disabled(! $tickCount) @if ($include) title="Failed ones are ticked one by one or with their page" @endif>{{ $tickLabel }} · {{ number_format($tickCount) }}</button>
-                </form>
-            @endforeach
-            @unless ($trimmed)
-                <span class="ml-auto text-xs text-muted tabular-nums">{{ number_format($leads->firstItem()) }}–{{ number_format($leads->lastItem()) }} of {{ number_format($leads->total()) }}</span>
-            @endunless
-        </div>
-    @endif
     @if ($leads->isEmpty())
         <p class="px-4 py-10 text-center text-sm text-muted">{{ $empty }}</p>
     @else
@@ -144,11 +109,7 @@
             <table class="w-max min-w-full text-left text-sm">
                 <thead class="sticky top-0 z-20 border-b border-line bg-canvas text-[0.6875rem] tracking-wide text-ink uppercase">
                     <tr>
-                        @can('sms_reminders.view')
-                            <th data-col="sms" class="sticky left-0 z-10 w-12 min-w-12 bg-canvas py-3 pr-1 pl-4 font-semibold">Text</th>
-                        @endcan
-                        {{-- With the Text column pinned first, the name sticks right after it --}}
-                        <th data-col="customer_name" @class(['sticky z-10 bg-canvas px-4 py-3 font-semibold', 'left-12' => auth()->user()->can('sms_reminders.view'), 'left-0' => ! auth()->user()->can('sms_reminders.view')])>Customer Name</th>
+                        <th data-col="customer_name" class="sticky left-0 z-10 bg-canvas px-4 py-3 font-semibold">Customer Name</th>
                         @can('sms_reminders.view')
                             <th data-col="sms" class="px-3 py-3 font-semibold">SMS</th>
                         @endcan
