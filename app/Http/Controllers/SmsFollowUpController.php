@@ -63,6 +63,10 @@ class SmsFollowUpController extends Controller
         $this->authorizeCra($request->user(), $latest->user_id);
         $data = $this->validated($request, $latest->user_id);
 
+        if (! RestockReminder::followUpsOn()) {
+            return back()->withErrors(['day' => 'Follow-ups are off: only first texts, promos and reserve texts go out.']);
+        }
+
         if (RestockReminder::where('phone_key', $phoneKey)->whereDate('remind_on', $data['day'])->exists()) {
             return back()->withErrors(['day' => 'There\'s already a text for this customer on that day: pick another day.']);
         }

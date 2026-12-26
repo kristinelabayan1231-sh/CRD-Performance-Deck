@@ -57,6 +57,9 @@ class SmsAiAgentTest extends TestCase
     {
         parent::setUp();
 
+        // These cover the follow-ups (sms_reminders.follow_ups, off by default): SmsSimpleSendingTest covers sending without them.
+        config(['sms_reminders.follow_ups' => true]);
+
         $this->travelTo(CarbonImmutable::parse('2026-11-20 10:00', 'Asia/Manila'));
         config(['services.anthropic.key' => 'test-key']);
         Setting::put(SmsSettings::ENABLED, '1');

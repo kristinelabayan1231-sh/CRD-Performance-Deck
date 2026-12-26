@@ -641,6 +641,78 @@ class RestockReminders
      */
     public function queueFor(User $cra, int $limit, ?int $most = null, ?string $sendsFrom = null, bool $shared = false): int
     {
+        return RestockReminder::followUpsOn()
+            ? $this->queueWithFollowUps($cra, $limit, $most, $sendsFrom, $shared)
+            : $this->queueListTexts($cra, $limit, $most);
+    }
+
+    /**
+     * Follow-ups off (sms_reminders.follow_ups): queue the CRA's texts still to send, up to $most and what's left of her
+     * daily limit less what's already waiting. Reserve texts due first; then the current list (today's and the last
+     * carry_days days'), most likely to reorder first, in the limit less backlog_per_day; then the backlog (older list texts
+     * never sent) in backlog_per_day. Either one takes the other's room when it has nothing left. Sundays only reserve
+     * texts: the phones send the week's surveys instead (SmsSurveys), and list texts queued before go back to waiting.
+     *
+     * @return int texts queued
+     */
+    private function queueListTexts(User $cra, int $limit, ?int $most): int
+    {
+        $today = WorkingDate::realToday();
+        $carryFrom = RestockReminder::carryFrom($today);
+        $mine = fn () => RestockReminder::where('user_id', $cra->id);
+        $waiting = fn () => $mine()->where('status', RestockReminder::QUEUED)->whereNull('handed_at');
+        $pending = fn () => RestockReminder::toSendOn($today)->where('user_id', $cra->id)->where('status', RestockReminder::PENDING);
+        $current = fn ($query) => $query->where('kind', RestockReminder::REMINDER)->whereDate('remind_on', '>=', $carryFrom);
+        $backlog = fn ($query) => $query->where('kind', RestockReminder::REMINDER)->whereDate('remind_on', '<', $carryFrom);
+        $unqueue = fn ($query) => $query->update(['status' => RestockReminder::PENDING, 'queued_at' => null]);
+
+        // Follow-ups from before they were turned off never go out from the queue.
+        $unqueue($waiting()->where('kind', RestockReminder::FOLLOW_UP)->whereNull('sms_reservation_id'));
+        if (SmsSettings::now()->isSunday()) {
+            $unqueue($waiting()->where('kind', RestockReminder::REMINDER));
+        }
+
+        $room = min($most ?? PHP_INT_MAX, $limit - SmsSettings::sentToday($cra->id) - $waiting()->count());
+        if ($room <= 0) {
+            return 0;
+        }
+
+        $pick = fn ($query, int $count, array $except = []) => $count <= 0 ? collect()
+            : $query->whereNotIn('id', $except)->orderByPriorityFor($today, $cra)->orderBy('customer_name')->orderBy('id')->limit($count)->pluck('id');
+
+        $ids = $pick($pending()->whereNotNull('sms_reservation_id'), $room);
+        if (! SmsSettings::now()->isSunday()) {
+            // What each part already used today: handed to the phone or waiting in the queue.
+            $dayStart = SmsSettings::now()->startOfDay()->utc();
+            $used = fn ($part) => $part($mine())->where(fn ($q) => $q->where('handed_at', '>=', $dayStart)->orWhere('sent_at', '>=', $dayStart)
+                ->orWhere(fn ($q) => $q->where('status', RestockReminder::QUEUED)->whereNull('handed_at')))->count();
+            $backlogShare = min($limit, (int) config('sms_reminders.backlog_per_day'));
+            $currentRoom = max(0, $limit - $backlogShare - $used($current));
+            $backlogRoom = max(0, $backlogShare - $used($backlog));
+
+            $askCurrent = min($room - $ids->count(), $currentRoom);
+            $first = $pick($current($pending()), $askCurrent);
+            $askBacklog = min($room - $ids->count() - $first->count(), $backlogRoom);
+            $old = $pick($backlog($pending()), $askBacklog);
+            $ids = $ids->merge($first)->merge($old);
+            // A part with nothing left to send leaves its room to the other.
+            if ($old->count() < $askBacklog) {
+                $ids = $ids->merge($pick($current($pending()), $room - $ids->count(), $ids->all()));
+            }
+            if ($first->count() < $askCurrent) {
+                $ids = $ids->merge($pick($backlog($pending()), $room - $ids->count(), $ids->all()));
+            }
+        }
+
+        return $ids->isEmpty() ? 0 : RestockReminder::whereIn('id', $ids->all())->where('status', RestockReminder::PENDING)
+            ->update(['status' => RestockReminder::QUEUED, 'queued_at' => now()]);
+    }
+
+    /**
+     * Follow-ups on: the queue as it was before Dec 2026 (half for follow-ups, half for list texts).
+     */
+    private function queueWithFollowUps(User $cra, int $limit, ?int $most = null, ?string $sendsFrom = null, bool $shared = false): int
+    {
         $today = WorkingDate::realToday();
         $waiting = fn () => RestockReminder::where('user_id', $cra->id)->where('status', RestockReminder::QUEUED)->whereNull('handed_at');
         // List texts from the last carry_days days; follow-ups however late (late ones come after today's: orderByPriority).

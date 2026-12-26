@@ -42,8 +42,22 @@ class SmsAiOrderFlow
     {
         $category = $decision['category'];
 
+        $waitsForCra = $state['stage'] === SmsAiFlow::HANDED_OVER || ($state['stage'] === null && ($ctx['opted_out'] ?? false));
+
+        // Only "ok" / "salamat" with nothing of ours waiting for their answer: closed, no text and no label. While the
+        // CRA has their chat, it stays hers.
+        if ($category === 'acknowledged' && ! in_array($state['stage'], [SmsAiFlow::OFFERED, SmsAiFlow::ASKED_SAME, SmsAiFlow::CONFIRMING], true)) {
+            return $this->result($waitsForCra ? $state : [...$state, 'stage' => SmsAiFlow::DONE], [], SmsReply::OTHER, true);
+        }
+
+        // How the product worked for them: no text now; they get the survey on a Sunday (SmsSurveys). Not when opted out.
+        if ($category === 'feedback' && ! ($ctx['opted_out'] ?? false)) {
+            return $this->result($waitsForCra ? $state : [...$state, 'stage' => SmsAiFlow::DONE], [], SmsReply::OTHER, true,
+                event: 'Feedback: survey on Sunday', survey: true);
+        }
+
         // Handed to the CRA and she hasn't stepped in yet, or opted out and texting again: read, but no order is started.
-        if ($state['stage'] === SmsAiFlow::HANDED_OVER || ($state['stage'] === null && ($ctx['opted_out'] ?? false))) {
+        if ($waitsForCra) {
             return $this->waitingForCra($state, $decision, $ctx);
         }
 
@@ -361,21 +375,27 @@ class SmsAiOrderFlow
         if ($category === 'has_stock') {
             $named = $this->stockDay($decision, $ctx);
 
+            if (! RestockReminder::followUpsOn()) {
+                return $this->result([...$state, 'stage' => SmsAiFlow::DONE], [], SmsReply::HAS_STOCK, true, reason: $reason, event: 'Still has stock');
+            }
+
             return $this->result([...$state, 'stage' => SmsAiFlow::DONE], [], SmsReply::HAS_STOCK, true, followUpOn: $named, reason: $reason,
                 event: $named ? 'Still has stock: next follow-up '.$this->day($named) : 'Still has stock: follow-ups stay on schedule');
         }
 
-        $date = $this->followUpOn($decision, $ctx, $category);
+        // Follow-ups off: told to text when ready, no follow-up set.
+        $date = RestockReminder::followUpsOn() ? $this->followUpOn($decision, $ctx, $category) : null;
+        $next = $date ? 'next follow-up '.$this->day($date).' (not told)' : 'no follow-up (follow-ups are off)';
 
         // They'll text us themselves: told to text when ready and save the number; the follow-up is set but not mentioned.
         if ($decision['will_text_us'] ?? false) {
             return $this->result([...$state, 'stage' => SmsAiFlow::DONE], [$this->text('will_text', $ctx)],
-                SmsReply::LATER, true, followUpOn: $date, reason: $reason, event: 'Will text us: next follow-up '.$this->day($date).' (not told)');
+                SmsReply::LATER, true, followUpOn: $date, reason: $reason, event: 'Will text us: '.$next);
         }
 
         // Later: told to text when ready; the follow-up is set but not mentioned.
-        return $this->result([...$state, 'stage' => SmsAiFlow::DONE], [$this->text('later', $ctx, ['{date}' => $this->day($date)])],
-            SmsReply::LATER, true, followUpOn: $date, reason: $reason, event: 'Next follow-up '.$this->day($date).' (not told)');
+        return $this->result([...$state, 'stage' => SmsAiFlow::DONE], [$this->text('later', $ctx, ['{date}' => $date ? $this->day($date) : ''])],
+            SmsReply::LATER, true, followUpOn: $date, reason: $reason, event: ucfirst($next));
     }
 
     /**
@@ -742,13 +762,13 @@ class SmsAiOrderFlow
      * @param  array{id: ?int, category: string, text: string}|null  $reason
      */
     private function result(array $state, array $texts, string $kind, bool $handled, ?string $followUpOn = null, ?array $reason = null,
-        ?string $optOut = null, bool $confirmed = false, bool $takeover = false, string $event = '', bool $optIn = false): array
+        ?string $optOut = null, bool $confirmed = false, bool $takeover = false, string $event = '', bool $optIn = false, bool $survey = false): array
     {
         return [
             'state' => $state,
             'texts' => $texts,
             'effects' => ['kind' => $kind, 'handled' => $handled, 'follow_up_on' => $followUpOn, 'reason' => $reason, 'opt_out' => $optOut,
-                'confirmed' => $confirmed, 'takeover' => $takeover, 'event' => $event, 'opt_in' => $optIn],
+                'confirmed' => $confirmed, 'takeover' => $takeover, 'event' => $event, 'opt_in' => $optIn, 'survey' => $survey],
         ];
     }
 }

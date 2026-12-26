@@ -51,9 +51,12 @@ class SendRestockSms extends Command
         // mid-order get their follow-ups; then a YES with no order by the next day gets its one nudge.
         // Each step on its own: one that fails is reported and the rest still run, so the phones keep getting their texts.
         $this->guarded(fn () => $this->answerWaitingReplies($agent, $aiCras->all()));
-        $this->guarded(fn () => $agent->followUpQuietOrders($aiCras->all(), self::WAITING_PER_RUN));
+        // Follow-ups off (sms_reminders.follow_ups): no texts to customers quiet mid-order, no nudge after a YES.
+        if (RestockReminder::followUpsOn()) {
+            $this->guarded(fn () => $agent->followUpQuietOrders($aiCras->all(), self::WAITING_PER_RUN));
+        }
         $nudge = SmsAiFlowSettings::nudge();
-        if ($nudge['on'] && $now->format('H:i') >= $nudge['at']) {
+        if ($nudge['on'] && RestockReminder::followUpsOn() && $now->format('H:i') >= $nudge['at']) {
             $this->guarded(fn () => $agent->nudgeQuietYeses($aiCras->all(), self::WAITING_PER_RUN));
         }
 
@@ -67,7 +70,7 @@ class SendRestockSms extends Command
         // The AI agent sends as many as its pacing allows within its hours, up to the phone's daily limit. Queued texts older
         // than it sends go back to ticked so they don't hold the queue.
         foreach (User::whereIn('id', $aiCras)->get() as $cra) {
-            $reminders->queueFor($cra, SmsSettings::dailyLimitFor($cra), sendsFrom: self::aiOldestDay(), shared: true);
+            $reminders->queueFor($cra, SmsSettings::dailyLimitFor($cra), sendsFrom: RestockReminder::followUpsOn() ? self::aiOldestDay() : null, shared: true);
         }
 
         // Handed to the phone but never confirmed as sent: the macro isn't set up to confirm, or the SMS failed on the phone.
@@ -82,7 +85,7 @@ class SendRestockSms extends Command
         // A paused phone (Settings → SMS Reminders) keeps its queue until the day it sends again.
         foreach (User::whereIn('id', $craIds)->where('is_active', true)->smsNotPaused()->get() as $cra) {
             $byAi = SmsAiSettings::worksFor($cra);
-            $ready = fn () => RestockReminder::where('user_id', $cra->id)->where('status', RestockReminder::QUEUED)->whereNull('handed_at')
+            $ready = fn () => RestockReminder::where('user_id', $cra->id)->where('status', RestockReminder::QUEUED)->whereNull('handed_at')->sendable()
                 ->where(fn ($query) => $query->whereNull('next_attempt_at')->orWhere('next_attempt_at', '<=', now()));
 
             if ($byAi) {
@@ -93,7 +96,10 @@ class SendRestockSms extends Command
                     continue;
                 }
                 // Late follow-ups go too (queued only in the room left: RestockReminders::queueFor).
-                $sendable = fn () => $ready()->where(fn ($query) => $query->whereDate('remind_on', '>=', self::aiOldestDay())->orWhere('kind', RestockReminder::FOLLOW_UP));
+                // Follow-ups off: the backlog goes too (its share of the queue: RestockReminders::queueFor).
+                $sendable = fn () => RestockReminder::followUpsOn()
+                    ? $ready()->where(fn ($query) => $query->whereDate('remind_on', '>=', self::aiOldestDay())->orWhere('kind', RestockReminder::FOLLOW_UP))
+                    : $ready();
                 $kind = $this->aiNextKind($cra, $sendable()->distinct()->pluck('kind')->all());
                 $reminder = $kind === null ? null : $sendable()->where('kind', $kind)
                     ->orderByPriorityFor(WorkingDate::realToday(), $cra)->orderBy('queued_at')->orderBy('id')->first();

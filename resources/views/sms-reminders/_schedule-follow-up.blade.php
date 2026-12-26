@@ -1,5 +1,7 @@
 {{-- Schedule a follow-up text for a customer: a day (Tomorrow / In 3 days / In 7 days or any), the text (one of the CRA's
      templates or their default follow-up) and a note. Expects $phoneKey; $templates (optional) and $label. --}}
+{{-- Follow-ups off (sms_reminders.follow_ups): no button --}}
+@if (\App\Models\RestockReminder::followUpsOn())
 @php
     $today = \App\Support\WorkingDate::realToday();
     $formId = 'schedule-'.$phoneKey.'-'.($idSuffix ?? 'x');
@@ -39,3 +41,4 @@
         <button type="submit" class="h-9 rounded-lg bg-brand-600 text-sm font-semibold text-white hover:bg-brand-700">Schedule</button>
     </form>
 </details>
+@endif

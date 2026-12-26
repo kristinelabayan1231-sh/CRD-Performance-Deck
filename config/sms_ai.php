@@ -134,4 +134,21 @@ return [
         ],
         'wrong_number' => 'Pasensya na po sa abala, hindi na po namin ite-text ang number na ito.',
     ],
+
+    // The feedback survey (SmsSurveys): a reply that's feedback on the product ("walang bisa") gets no answer on the day;
+    // on Sunday (no list texts go out) the CRA's phone asks 5 questions in two texts, per_phone customers each Sunday,
+    // oldest first. A survey started is finished whatever day they answer; no answer in expires_days closes it.
+    'survey' => [
+        'per_phone' => 5,
+        'hours' => ['09:00', '18:00'],
+        'expires_days' => 7,
+        'texts' => [
+            'first' => "Hi {first_name}, pasensya na po sa naging experience mo sa {product}. Gusto po naming malaman ang opinyon mo para ma-improve pa namin ito. Pakisagot lang po ang 2 tanong na ito:\n\n1. Gaano ka kasatisfied sa produkto? 1 (hindi talaga) hanggang 5 (sobrang satisfied)\n2. Gaano mo na katagal itong ginagamit? A) wala pang 1 linggo B) 1-2 linggo C) 3-4 linggo D) mahigit 1 buwan\n\nHalimbawa ng sagot: 2 B\n- {cra_name}",
+            'second' => "Salamat po, {first_name}! 3 huling tanong na lang po:\n\n3. Nasunod mo ba ang tamang paggamit na nakasulat sa instructions? OO o HINDI\n4. May napansin ka bang kahit maliit na pagbabago? OO o HINDI\n5. Gusto mo bang tawagan ka ng aming product specialist para matulungan ka? OO o HINDI\n\nHalimbawa ng sagot: OO HINDI OO\n- {cra_name}",
+            // Part of an answer missing: asked once, only for what's missing ({questions}: "tanong 2", "tanong 4 at 5").
+            'ask_again' => 'Salamat po! Pakisagot lang po ang {questions}. - {cra_name}',
+            'thanks_call' => 'Salamat po sa oras mo, {first_name}! Malaking tulong ito sa amin. Tatawagan ka ni {cra_name} sa lalong madaling panahon.',
+            'thanks' => 'Salamat po sa oras mo, {first_name}! Malaking tulong ito sa amin. - {cra_name}',
+        ],
+    ],
 ];

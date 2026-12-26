@@ -49,6 +49,9 @@ class SmsRemindersTest extends TestCase
     {
         parent::setUp();
 
+        // These cover the follow-ups (sms_reminders.follow_ups, off by default): SmsSimpleSendingTest covers sending without them.
+        config(['sms_reminders.follow_ups' => true]);
+
         // Real date Fri, Nov 20: reminders for products running out on Fri, Nov 27.
         $this->travelTo(CarbonImmutable::parse('2026-11-20 08:00', 'Asia/Manila'));
         $this->anna = $this->cra('Anna', 'https://trigger.macrodroid.com/device-1/call');

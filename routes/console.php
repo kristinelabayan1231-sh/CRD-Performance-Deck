@@ -235,6 +235,15 @@ Schedule::command('reminders:follow-up')
     ->withoutOverlapping(30)
     ->runInBackground();
 
+// Feedback surveys (SmsSurveys): Sundays only, when no list texts go out, each CRA's phone sends its next waiting
+// survey every 10 minutes within sms_ai.survey.hours, up to 5 a Sunday.
+Schedule::command('reminders:surveys')
+    ->sundays()
+    ->everyTenMinutes()
+    ->timezone(config('segmentation.timezone'))
+    ->withoutOverlapping(10)
+    ->runInBackground();
+
 // SMS Reminders queue: every minute each CRA's phone sends its next queued text (one a minute keeps under Android's
 // "allow sending?" prompt), only in sending hours and while Settings → SMS Reminders is on.
 Schedule::command('reminders:send')
