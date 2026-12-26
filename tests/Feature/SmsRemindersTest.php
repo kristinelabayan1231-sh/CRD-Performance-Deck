@@ -21,6 +21,7 @@ use App\Models\User;
 use App\Services\ExclusiveLeads;
 use App\Services\RestockReminders;
 use App\Services\SmsConversations;
+use App\Services\SmsSender;
 use App\Support\SmsHoldout;
 use App\Support\SmsSettings;
 use App\Support\WorkingDate;
@@ -1491,6 +1492,43 @@ class SmsRemindersTest extends TestCase
         $this->assertMatchesRegularExpression($active('exclusive-leads.index'), $html);
         $this->assertDoesNotMatchRegularExpression($active('segmentation.index'), $html);
         $this->actingAs($this->mika)->get(route('exclusive-leads.index'))->assertOk()->assertSee('View only.')->assertDontSee(route('sms-reminders.templates.index'), false);
+    }
+
+    public function test_a_paused_phone_sends_nothing_until_its_day_then_sends_again_by_itself(): void
+    {
+        $this->turnOn();
+        $this->travelTo(CarbonImmutable::parse('2026-11-20 10:00', 'Asia/Manila'));
+        $annas = $this->delivered('09170000001', cra: $this->anna);
+        $mikas = $this->delivered('09170000002', cra: $this->mika);
+        $this->artisan('reminders:build');
+
+        // Only Settings → SMS Reminders managers pause a phone, and only up to a day after today.
+        $this->actingAs($this->anna)->patch(route('settings.sms-reminders.pause', $this->anna), ['paused_until' => '2026-11-22'])->assertForbidden();
+        $this->actingAs($this->owner())->patch(route('settings.sms-reminders.pause', $this->anna), ['paused_until' => '2026-11-20'])->assertSessionHasErrors('paused_until');
+        $this->actingAs($this->owner())->patch(route('settings.sms-reminders.pause', $this->anna), ['paused_until' => '2026-11-22'])->assertRedirect();
+        $this->actingAs($this->owner())->get(route('settings.sms-reminders.index'))->assertOk()->assertSee('Paused until Nov 22');
+
+        RestockReminder::query()->update(['status' => RestockReminder::QUEUED, 'queued_at' => now()]);
+        Http::fake(['trigger.macrodroid.com/*' => Http::response('ok')]);
+        $this->artisan('reminders:send');
+
+        // Mika's phone sends; Anna's is paused, so her text waits in the queue and nothing (not even a typed text) goes out.
+        Http::assertSentCount(1);
+        Http::assertNotSent(fn (Request $request) => str_starts_with($request->url(), self::SMS_LINK));
+        $this->assertSame(RestockReminder::QUEUED, RestockReminder::firstWhere('phone_key', $annas)->status);
+        $this->assertNotNull(RestockReminder::firstWhere('phone_key', $mikas)->handed_at);
+        $this->assertSame(SmsSender::PAUSED, app(SmsSender::class)->send($this->anna->fresh(), '09170000001', 'Hi'));
+
+        // On Nov 22 it sends again by itself.
+        $this->travelTo(CarbonImmutable::parse('2026-11-22 10:00', 'Asia/Manila'));
+        $this->artisan('reminders:send');
+        Http::assertSent(fn (Request $request) => str_starts_with($request->url(), self::SMS_LINK) && $request['ref'] === (string) RestockReminder::firstWhere('phone_key', $annas)->id);
+
+        // Resume now clears the pause.
+        $this->actingAs($this->owner())->patch(route('settings.sms-reminders.pause', $this->mika), ['paused_until' => '2026-11-25']);
+        $this->assertTrue($this->mika->fresh()->smsPaused());
+        $this->actingAs($this->owner())->patch(route('settings.sms-reminders.pause', $this->mika), [])->assertRedirect();
+        $this->assertFalse($this->mika->fresh()->smsPaused());
     }
 
     public function test_a_phone_marked_ready_by_hand_sends_without_the_confirm_step(): void

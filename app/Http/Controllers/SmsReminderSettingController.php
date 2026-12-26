@@ -13,6 +13,8 @@ use App\Services\LeadGenerator;
 use App\Services\SmsSender;
 use App\Support\SmsAiSettings;
 use App\Support\SmsSettings;
+use App\Support\WorkingDate;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -137,6 +139,24 @@ class SmsReminderSettingController extends Controller
         }
 
         return back()->with('status', SmsScheduleController::savedMessage($user));
+    }
+
+    /**
+     * Pause a CRA's phone for texts up to a day (it sends again on that day, by itself), or resume it now (blank day).
+     * While paused nothing is sent from it, the AI's answers included; its queued texts wait.
+     */
+    public function pause(Request $request, User $user): RedirectResponse
+    {
+        abort_unless(LeadGenerator::cras()->contains('id', $user->id), 404);
+        $until = $request->validate(['paused_until' => ['nullable', 'date', 'after:'.WorkingDate::realToday()->toDateString()]], [
+            'paused_until.after' => 'Pick a day after today: the phone sends again on that day.',
+        ])['paused_until'] ?? null;
+
+        $user->forceFill(['sms_paused_until' => $until])->save();
+
+        return back()->with('status', $until
+            ? "{$user->displayName()}'s phone is paused: no texts until ".CarbonImmutable::parse($until)->format('M j').', when it sends again by itself.'
+            : "{$user->displayName()}'s phone is no longer paused.");
     }
 
     /**

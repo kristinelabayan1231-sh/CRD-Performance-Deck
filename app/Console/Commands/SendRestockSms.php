@@ -39,11 +39,11 @@ class SendRestockSms extends Command
         // Automatic sending: on each CRA's days, from her send time (her own schedule or the default), the ticked customers
         // still to send today (earlier days' carried over) of CRAs who turned it on. Only phones that have confirmed a text
         // went out (SmsSender::NOT_READY).
-        $autoCras = User::where('sms_auto_send', true)->where('is_active', true)->whereNotNull('sms_confirmed_at')->get(['id', 'sms_schedule'])
+        $autoCras = User::where('sms_auto_send', true)->where('is_active', true)->whereNotNull('sms_confirmed_at')->smsNotPaused()->get(['id', 'sms_schedule'])
             ->filter(fn (User $cra) => SmsSettings::autoSendsNow($cra, $now))->pluck('id');
 
         // The AI follow-up agent sends for its CRAs within its hours instead (6 AM–10 PM), whatever their own schedule says.
-        $aiCras = User::where('sms_ai_enabled', true)->where('is_active', true)->whereNotNull('sms_confirmed_at')->get()
+        $aiCras = User::where('sms_ai_enabled', true)->where('is_active', true)->whereNotNull('sms_confirmed_at')->smsNotPaused()->get()
             ->filter(fn (User $cra) => SmsAiSettings::worksFor($cra) && SmsAiSettings::sendingWindow($cra, $now) !== null)->pluck('id');
         $autoCras = $autoCras->diff($aiCras)->values();
 
@@ -79,7 +79,8 @@ class SendRestockSms extends Command
         $sent = 0;
 
         // A disabled CRA's phone never sends; their texts go to the customer's new CRA (DisabledCraHandover).
-        foreach (User::whereIn('id', $craIds)->where('is_active', true)->get() as $cra) {
+        // A paused phone (Settings → SMS Reminders) keeps its queue until the day it sends again.
+        foreach (User::whereIn('id', $craIds)->where('is_active', true)->smsNotPaused()->get() as $cra) {
             $byAi = SmsAiSettings::worksFor($cra);
             $ready = fn () => RestockReminder::where('user_id', $cra->id)->where('status', RestockReminder::QUEUED)->whereNull('handed_at')
                 ->where(fn ($query) => $query->whereNull('next_attempt_at')->orWhere('next_attempt_at', '<=', now()));
@@ -139,7 +140,7 @@ class SendRestockSms extends Command
                 $result === SmsSender::SENT => ['handed_at' => now(), 'message' => $message,
                     'sms_template_id' => $reminders->sentTemplateFor($reminder)?->id, 'attempts' => $attempts, 'error' => null],
                 // Not set up for texts: back to "to send", kept until the phone is ready.
-                $result === SmsSender::NOT_READY => ['status' => RestockReminder::PENDING, 'queued_at' => null, 'error' => SmsSender::explain($result)],
+                $result === SmsSender::NOT_READY, $result === SmsSender::PAUSED => ['status' => RestockReminder::PENDING, 'queued_at' => null, 'error' => SmsSender::explain($result)],
                 $result === SmsSender::NO_ANSWER && $attempts < config('sms_reminders.max_attempts') => [
                     'attempts' => $attempts, 'next_attempt_at' => now()->addMinutes(config('sms_reminders.retry_minutes')),
                     'error' => SmsSender::explain($result)],

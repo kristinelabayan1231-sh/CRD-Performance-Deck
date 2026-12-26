@@ -201,6 +201,23 @@
                                         <button type="submit" class="rounded-lg border border-line px-2.5 py-1 text-xs font-semibold hover:border-brand-400 hover:text-brand-600">{{ $row['cra']->sms_confirmed_at ? 'Mark not ready' : 'Mark ready' }}</button>
                                     </form>
                                 </div>
+                                {{-- Pause until a day: nothing is sent from the phone before then; it sends again on that day by itself. --}}
+                                @if ($row['cra']->smsPaused())
+                                    <div class="mt-2 flex flex-wrap items-center gap-2 text-xs">
+                                        <span class="font-semibold text-coral-700">Paused until {{ $row['cra']->sms_paused_until->format('M j') }}</span>
+                                        <form method="POST" action="{{ route('settings.sms-reminders.pause', $row['cra']) }}">
+                                            @csrf @method('PATCH')
+                                            <button type="submit" class="rounded-lg border border-line px-2.5 py-1 font-semibold hover:border-brand-400 hover:text-brand-600">Resume now</button>
+                                        </form>
+                                    </div>
+                                @else
+                                    <form method="POST" action="{{ route('settings.sms-reminders.pause', $row['cra']) }}" class="mt-2 flex flex-wrap items-center gap-2 text-xs">
+                                        @csrf @method('PATCH')
+                                        <label class="text-muted" for="pause-{{ $row['cra']->id }}">Pause until</label>
+                                        <input id="pause-{{ $row['cra']->id }}" type="date" name="paused_until" required min="{{ \App\Support\WorkingDate::realToday()->addDay()->toDateString() }}" class="rounded-lg border border-line px-2 py-1">
+                                        <button type="submit" class="rounded-lg border border-line px-2.5 py-1 font-semibold hover:border-brand-400 hover:text-brand-600">Pause</button>
+                                    </form>
+                                @endif
                             </td>
                             <td class="px-4 py-3">
                                 <details class="group/schedule" @if ($errors->any() && (int) old('schedule_for') === $row['cra']->id) open @endif>

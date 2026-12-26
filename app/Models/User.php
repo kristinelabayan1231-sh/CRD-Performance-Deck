@@ -3,6 +3,7 @@
 namespace App\Models;
 
 // use Illuminate\Contracts\Auth\MustVerifyEmail;
+use App\Support\WorkingDate;
 use Carbon\CarbonImmutable;
 use Database\Factories\UserFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
@@ -48,6 +49,7 @@ class User extends Authenticatable
             'sms_schedule' => 'array',
             'sms_confirmed_at' => 'datetime',
             'sms_marked_ready_by' => 'integer',
+            'sms_paused_until' => 'date',
             'daily_sales_goal' => 'decimal:2',
         ];
     }
@@ -283,6 +285,22 @@ class User extends Authenticatable
     public function displayName(): string
     {
         return $this->display_name ?: ($this->name ?: $this->email);
+    }
+
+    /**
+     * Whether the CRA's phone is paused for texts today: it sends again on sms_paused_until (Manila), by itself.
+     */
+    public function smsPaused(): bool
+    {
+        return $this->sms_paused_until !== null && $this->sms_paused_until->toDateString() > WorkingDate::realToday()->toDateString();
+    }
+
+    /**
+     * CRAs whose phones aren't paused for texts today (smsPaused).
+     */
+    public function scopeSmsNotPaused(Builder $query): void
+    {
+        $query->where(fn (Builder $query) => $query->whereNull('sms_paused_until')->orWhereDate('sms_paused_until', '<=', WorkingDate::realToday()->toDateString()));
     }
 
     /**
