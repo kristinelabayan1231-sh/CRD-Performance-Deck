@@ -15,9 +15,17 @@
         @php($chatButton = 'flex h-9 items-center gap-1.5 rounded-full border border-[#d9d9d6] bg-white px-3.5 text-xs font-semibold text-ink hover:border-ink')
         {{-- The customer, with Call beside the name --}}
         <div class="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3">
-            <div class="min-w-0">
-                <h2 class="text-base font-bold">{{ $latest->customer_name ?: 'Customer' }}</h2>
-                <p class="text-xs text-muted tabular-nums">{{ \App\Models\CallRecording::dialNumber($latest->phone_number) }} · {{ $latest->products }} · CRA {{ $latest->cra?->displayName() ?? 'none' }}</p>
+            @php($chatInitials = collect(preg_split('/\s+/', trim((string) $latest->customer_name)))->filter()->take(2)->map(fn ($word) => mb_strtoupper(mb_substr($word, 0, 1)))->implode('') ?: '?')
+            <div class="flex min-w-0 items-center gap-3">
+                <span class="grid size-11 shrink-0 place-items-center rounded-full border border-[#ffe08a] bg-[#fff4cc] text-sm font-extrabold" aria-hidden="true">{{ $chatInitials }}</span>
+                <div class="min-w-0">
+                    <h2 class="text-base font-bold">{{ $latest->customer_name ?: 'Customer' }}</h2>
+                    <p class="mt-[3px] flex flex-wrap items-center gap-1.5 text-xs text-muted">
+                        <span class="tabular-nums">{{ \App\Models\CallRecording::dialNumber($latest->phone_number) }}</span>
+                        <span class="rounded-md bg-[#effcf9] px-2 py-0.5 font-bold text-[#0f766e]">{{ $latest->products }}</span>
+                        <span class="rounded-md bg-[#f4f4f3] px-2 py-0.5 font-semibold">CRA {{ $latest->cra?->displayName() ?? 'none' }}</span>
+                    </p>
+                </div>
             </div>
             <div class="flex flex-wrap items-center gap-2">
                 @if ($canDial)
@@ -47,10 +55,10 @@
                         @if ($takenOver)
                             <input type="hidden" name="back" value="1">
                             <span>You answer this chat</span>
-                            <button type="submit" class="{{ $chatButton }}">Hand back to AI</button>
+                            <button type="submit" class="{{ $chatButton }} !border-[#c4b5fd] !bg-[#f3efff] !text-[#5b21b6]">Hand back to AI</button>
                         @else
-                            <span class="rounded-full bg-brand-500 px-2.5 py-1 font-bold text-ink">AI is handling this chat</span>
-                            <button type="submit" class="{{ $chatButton }}">Take over</button>
+                            <span class="rounded-lg bg-[#f3efff] px-2.5 py-1 font-bold text-[#5b21b6]">AI is handling this chat</span>
+                            <button type="submit" class="{{ $chatButton }} !border-[#c4b5fd] !bg-[#f3efff] !text-[#5b21b6]">Take over</button>
                         @endif
                     </form>
                 @endif
@@ -60,19 +68,19 @@
                 @if ($latest->reordered_at)
                     <form method="POST" action="{{ route('sms-reminders.conversations.reordered.undo', $phone) }}">
                         @csrf @method('DELETE')
-                        <button type="submit" title="Wrong click, or the order was cancelled: their cancelled texts come back" class="{{ $chatButton }}">Undo reordered</button>
+                        <button type="submit" title="Wrong click, or the order was cancelled: their cancelled texts come back" class="{{ $chatButton }} !border-[#99e6da] !bg-[#effcf9] !text-[#0f766e]">Undo reordered</button>
                     </form>
                 @else
                     <form method="POST" action="{{ route('sms-reminders.conversations.reordered', $phone) }}">
                         @csrf
-                        <button type="submit" class="{{ $chatButton }}">Mark reordered</button>
+                        <button type="submit" class="{{ $chatButton }} !border-[#99e6da] !bg-[#effcf9] !text-[#0f766e]">Mark reordered</button>
                     </form>
                 @endif
                 @if ($thread['can_mark_ready'] && ! request()->routeIs('sms-reminders.ready.*'))
                     <form method="POST" action="{{ route('sms-reminders.conversations.ready', $phone) }}">
                         @csrf
                         <input type="hidden" name="cra" value="{{ request('cra') }}">
-                        <button type="submit" title="Their reply means yes (e.g. “yes po tama po”, a Loved reaction): read it as YES so they show in Ready to order" class="{{ $chatButton }}"><svg class="size-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linejoin="round" d="M6 6h15l-1.5 9h-12zM6 6 5 3H2M9 20h.01M18 20h.01"/></svg>Mark ready to order</button>
+                        <button type="submit" title="Their reply means yes (e.g. “yes po tama po”, a Loved reaction): read it as YES so they show in Ready to order" class="{{ $chatButton }} !border-[#ffc21a] !bg-[#ffc21a] !text-[#111]"><svg class="size-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linejoin="round" d="M6 6h15l-1.5 9h-12zM6 6 5 3H2M9 20h.01M18 20h.01"/></svg>Mark ready to order</button>
                     </form>
                 @endif
                 {{-- Reserve: they'll order on a later day (Ready to order has Change day on its card instead) --}}
@@ -112,7 +120,13 @@
                 @foreach ($thread['steps'] as $step)
                     <div class="rounded-lg bg-white px-3 py-2 shadow-sm">
                         <dt class="font-semibold">{{ $step['label'] }}: <span class="tabular-nums">{{ $step['day'] }}</span></dt>
-                        <dd class="text-muted">{{ $step['state'] }}</dd>
+                        @if ($step['state'] === 'Sent')
+                            <dd><span class="mt-[3px] inline-flex items-center gap-[5px] rounded-md bg-[#effcf9] px-2 py-0.5 font-bold text-[#0f766e]"><svg class="size-[11px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 13 4 4L19 7"/></svg>Sent</span></dd>
+                        @elseif ($step['state'] === 'Will be texted')
+                            <dd><span class="mt-[3px] inline-flex items-center gap-[5px] rounded-md bg-[#fff4cc] px-2 py-0.5 font-bold text-[#8a6100]"><svg class="size-[11px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Will be texted</span></dd>
+                        @else
+                            <dd class="text-muted">{{ $step['state'] }}</dd>
+                        @endif
                         @if ($step['id'])
                             <dd class="mt-1">
                                 <form method="POST" action="{{ route('sms-reminders.conversations.reason', $step['id']) }}" class="flex items-center gap-1">
@@ -145,11 +159,11 @@
                 @endif
                 @if ($item['type'] === 'event' && ($item['ai'] ?? false))
                     {{-- What the AI follow-up agent made of the reply --}}
-                    <p class="self-center rounded-xl border border-dashed border-[#d9d9d6] bg-white px-3 py-1.5 text-center text-xs text-ink">{{ $item['body'] }}</p>
+                    <p class="self-center rounded-xl border border-dashed border-[#c4b5fd] bg-[#f6f3ff] px-3 py-1.5 text-center text-xs text-[#4c1d95]">{{ $item['body'] }}</p>
                 @elseif ($item['type'] === 'event')
                     <p class="self-center text-center text-xs text-muted">● {{ $item['body'] }}</p>
                 @else
-                    <div @class(['max-w-[78%] rounded-2xl px-3 py-2 text-sm', 'self-start rounded-bl-sm bg-ink font-semibold text-white' => $item['type'] === 'in', 'self-end rounded-br-sm bg-[#e4e4e1] text-ink' => $item['type'] === 'out'])>
+                    <div @class(['max-w-[78%] rounded-2xl px-3 py-2 text-sm', 'self-start rounded-bl-sm bg-ink font-semibold text-white' => $item['type'] === 'in', 'self-end rounded-br-sm text-ink' => $item['type'] === 'out', 'border border-[#ddd6fe] bg-[#f3efff]' => $item['type'] === 'out' && ($item['ai'] ?? false), 'bg-[#efefec]' => $item['type'] === 'out' && ! ($item['ai'] ?? false)])>
                         <p class="whitespace-pre-line">{{ $item['body'] }}</p>
                         <p @class(['mt-1 flex items-center gap-1.5 text-[0.6875rem] font-normal', 'text-white/75' => $item['type'] === 'in', 'text-muted' => $item['type'] === 'out'])>
                             @if ($item['ai'] ?? false)<span class="rounded-full bg-brand-500 px-1.5 font-bold text-ink">AI</span>@endif

@@ -17,7 +17,7 @@
     <button type="button" data-open-reserve="{{ $dialogId }}"
             title="{{ $reservation ? 'Change the day' : 'They\'ll order on a later day: pick the day, and they wait in Ready to order' }}"
             @class(['flex h-9 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold',
-                'bg-ink text-white' => $reservation, 'border border-[#d9d9d6] bg-white text-ink hover:border-ink' => ! $reservation])>{!! $calendar !!}{{ $reservation ? 'Reserved · '.$reservation->process_on->format('M j') : 'Reserve' }}</button>
+                'bg-ink text-white' => $reservation, 'border border-ink bg-white text-ink hover:bg-canvas' => ! $reservation])>{!! $calendar !!}{{ $reservation ? 'Reserved · '.$reservation->process_on->format('M j') : 'Reserve' }}</button>
 @endif
 
 <dialog id="{{ $dialogId }}" data-reserve-dialog @if ($reserveOpen) data-open-now @endif aria-labelledby="{{ $dialogId }}-title" class="m-auto w-[min(30rem,calc(100vw-2rem))] rounded-2xl border border-line bg-white p-0 text-left text-ink shadow-xl backdrop:bg-ink/45">

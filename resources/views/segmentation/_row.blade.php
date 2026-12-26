@@ -24,39 +24,7 @@
     @if ($canEdit) data-lead-row data-update-url="{{ route('segmentation.update', $lead) }}" data-customer="{{ $lead->customer_name }}"
         data-phone="{{ $lead->phone_number }}" data-mark="{{ $lead->isProcessed() ? 'unprocessed' : 'processed' }}" data-clears="{{ $lead->unmarkClears() }}"
         @unless ($lead->isProcessed()) data-handover-url="{{ route('segmentation.handover.show', $lead) }}" @endunless @endif>
-    @can('sms_reminders.view')
-        {{-- Text: the tick that puts the customer in today's texts --}}
-        <td data-col="sms" class="sticky left-0 z-10 w-12 min-w-12 bg-white py-3 pr-1 pl-4">
-                @php($tickBadge = $smsBadge ?? null)
-                @if ($tickBadge && ! $readOnly && (auth()->user()->can('sms_reminders.view_all') || $tickBadge['cra_id'] === auth()->id()))
-                    @if ($tickBadge['state'] === 'stop')
-                        {{-- Replied STOP: unticked; ticking (after a confirm) lets them be texted again --}}
-                        <form method="POST" action="{{ route('sms-reminders.conversations.allow', $tickBadge['phone_key']) }}" class="flex">
-                            @csrf
-                            <input type="checkbox" data-sms-allow="{{ $lead->customer_name }}" aria-label="Text {{ $lead->customer_name }} again" title="Asked not to be texted: tick to text them again"
-                                   class="size-4.5 cursor-pointer rounded accent-brand-600">
-                        </form>
-                    @elseif (! $tickBadge['changeable'] && $tickBadge['ticked'])
-                        {{-- Already texted: nothing to tick --}}
-                        <span title="{{ $tickBadge['label'] }}" class="grid size-4.5 place-items-center text-muted">
-                            <svg class="size-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="m5 13 4 4L19 7"/></svg>
-                            <span class="sr-only">{{ $tickBadge['label'] }}</span>
-                        </span>
-                    @else
-                        <form method="POST" action="{{ route('sms-reminders.update', $tickBadge['reminder_id']) }}" class="flex">
-                            @csrf @method('PATCH')
-                            <input type="hidden" name="include" value="{{ $tickBadge['ticked'] ? 0 : 1 }}">
-                            <input type="checkbox" @checked($tickBadge['ticked']) @disabled(! $tickBadge['changeable']) onchange="this.form.submit()"
-                                   aria-label="Text {{ $lead->customer_name }} today" title="{{ $tickBadge['changeable'] ? ($tickBadge['ticked'] ? 'In today\'s texts: untick to leave them out (they stay on the call list)' : 'Left out: tick to text them') : 'Already texted' }}"
-                                   class="size-4.5 cursor-pointer rounded accent-brand-600 disabled:cursor-not-allowed disabled:opacity-40">
-                        </form>
-                    @endif
-                @else
-                    <span class="inline-block size-4.5" aria-hidden="true"></span>
-                @endif
-        </td>
-    @endcan
-    <td data-col="customer_name" @class(['group sticky z-10 bg-white px-4 py-3 font-semibold whitespace-nowrap shadow-[6px_0_8px_-8px_rgb(22_19_31/0.25)]', 'left-12' => auth()->user()->can('sms_reminders.view'), 'left-0' => ! auth()->user()->can('sms_reminders.view')]) data-note-cell
+    <td data-col="customer_name" class="group sticky left-0 z-10 bg-white px-4 py-3 font-semibold whitespace-nowrap shadow-[6px_0_8px_-8px_rgb(22_19_31/0.25)]" data-note-cell
         data-note-url="{{ route('segmentation.update', $lead) }}" data-customer="{{ $lead->customer_name }}">
         {{-- Sheets-style note marker in the top-right corner --}}
         <span data-note-indicator @if (! $lead->notes) hidden @endif aria-label="Has a note"

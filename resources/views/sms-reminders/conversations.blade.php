@@ -10,7 +10,7 @@
 @endphp
 
 <x-dynamic-component :component="request()->boolean('embed') ? 'layouts.bare' : 'layouts.app'" title="SMS Conversations">
-    <div @class(['space-y-4', 'p-5' => request()->boolean('embed')])>
+    <div @class(['rect-buttons space-y-4', 'p-5' => request()->boolean('embed')])>
         {{-- The Exclusive Lead Tracker's own header for an exclusive CRA's texts; nothing inside its Settings (embed) --}}
         @php($exclusiveHeaderCra = ($onExclusiveTracker = \App\Support\SmsSettings::onExclusiveTracker(auth()->user())) ? \App\Support\SmsSettings::shownCra(auth()->user()) : null)
         @if (request()->boolean('embed'))

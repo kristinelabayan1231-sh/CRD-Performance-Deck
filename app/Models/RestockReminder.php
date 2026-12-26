@@ -290,7 +290,12 @@ class RestockReminder extends Model
             return ['Reserve text', 'Reserved by '.($this->scheduler?->displayName() ?? 'a CRA')];
         }
         if ($this->isFollowUp()) {
-            $label = $this->scheduled_by ? 'Follow-up' : 'Follow-up '.$this->follow_up_number.' of '.$this->maxFollowUpsOn($this->remind_on);
+            $label = match (true) {
+                (bool) $this->scheduled_by => 'Follow-up',
+                // Sent before follow-ups were turned off: its number only (there's no "of 3" any more).
+                ! self::followUpsOn() => 'Follow-up '.$this->follow_up_number,
+                default => 'Follow-up '.$this->follow_up_number.' of '.$this->maxFollowUpsOn($this->remind_on),
+            };
 
             return [$label, $this->scheduled_by ? 'Scheduled by '.($this->scheduler?->displayName() ?? 'a CRA') : 'Automatic, no reorder yet'];
         }

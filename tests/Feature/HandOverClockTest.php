@@ -119,7 +119,7 @@ class HandOverClockTest extends TestCase
         $maria = $this->reply('Maria', SmsReply::YES, '2026-12-15 08:30');
 
         $this->actingAs($this->joanne)->get(route('sms-reminders.ready.index', ['cra' => '']))->assertOk()
-            ->assertSeeInOrder(['Team: customers waiting', '1 overdue', 'Maria', '1 h 30 min · Overdue', 'Remind CRA']);
+            ->assertSeeInOrder(['waiting for an answer', '1 overdue', 'Maria', 'Waiting 1 h 30 min', 'Remind CRA']);
 
         $this->post(route('sms-reminders.conversations.remind', $maria->phone_key))->assertRedirect()
             ->assertSessionHas('status', 'Reminded Anna about Maria.');
@@ -130,7 +130,7 @@ class HandOverClockTest extends TestCase
             ->assertJsonPath('alerts.items.reminded.title', 'Joanne is waiting on Maria');
         $this->actingAs($this->anna)->post(route('sms-reminders.conversations.remind', $maria->phone_key))->assertForbidden();
         $this->actingAs($this->anna)->get(route('sms-reminders.ready.index'))->assertOk()
-            ->assertSee('Waiting on you')->assertSee('your supervisor sees it')->assertDontSee('Remind CRA');
+            ->assertSee('waiting on you')->assertSee('your supervisor sees it')->assertDontSee('Remind CRA');
     }
 
     public function test_ai_performance_shows_how_fast_waiting_customers_were_answered(): void

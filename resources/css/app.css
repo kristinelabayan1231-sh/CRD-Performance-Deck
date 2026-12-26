@@ -1471,3 +1471,13 @@ html[data-theme='dark'] {
     border-color: var(--color-ink);
     background: var(--color-brand-500);
 }
+
+/* Exclusive Lead Tracker screens (Leads and goals, Conversations, Ready to order, the customer panel's chat): buttons
+   are rounded rectangles, not pills (approved mockup, Dec 2026). On/off switches stay round. */
+.rect-buttons :is(button, a, summary, label).rounded-full:not([role="switch"]) {
+    border-radius: 10px;
+}
+
+.rect-buttons :is(nav, div).rounded-full:has(> :is(a, button).rounded-full) {
+    border-radius: 14px;
+}
