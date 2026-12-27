@@ -27,6 +27,8 @@ export function initSmsPanel() {
         });
     });
 
+    keepScroll();
+
     const panel = document.querySelector('[data-spiels-panel]');
     if (!panel) return;
     const frame = panel.querySelector('[data-panel-pane="conversation"] iframe');
@@ -104,4 +106,33 @@ export function initSmsPanel() {
         show(event.detail.tab);
     });
     panel.querySelectorAll('[data-panel-tab-button]').forEach((button) => button.addEventListener('click', () => show(button.dataset.panelTabButton)));
+}
+
+// Conversations: picking a customer, sending or marking a chat reloads the page. Remember where the page and the
+// customer list were scrolled, and put both back after the reload instead of starting at the top.
+function keepScroll() {
+    const box = document.querySelector('[data-keep-scroll]');
+    if (!box) return;
+    const key = `keep-scroll:${location.pathname}`;
+    const list = () => box.querySelector('[data-keep-scroll-list]');
+    const remember = () => sessionStorage.setItem(key, JSON.stringify({ page: window.scrollY, list: list()?.scrollTop ?? 0, at: Date.now() }));
+
+    box.addEventListener('click', (event) => {
+        const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
+        if (link && new URL(link.href, location.href).pathname === location.pathname) remember();
+    });
+    box.addEventListener('submit', remember);
+
+    let saved = null;
+    try {
+        saved = JSON.parse(sessionStorage.getItem(key) || 'null');
+    } catch {
+        saved = null;
+    }
+    sessionStorage.removeItem(key);
+    if (!saved || Date.now() - saved.at > 60000) return;
+    if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+    if (list()) list().scrollTop = saved.list;
+    window.scrollTo(0, saved.page);
+    requestAnimationFrame(() => window.scrollTo(0, saved.page));
 }

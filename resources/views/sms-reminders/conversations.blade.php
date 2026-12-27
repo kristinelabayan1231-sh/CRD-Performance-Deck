@@ -50,7 +50,7 @@
             <div role="alert" class="rounded-lg border border-coral-300 bg-coral-50 px-4 py-3 text-sm text-coral-700">{{ $errors->first() }}</div>
         @endif
 
-        <div class="grid rounded-xl border border-line bg-white shadow-sm lg:grid-cols-[24rem_1fr]">
+        <div data-keep-scroll class="grid rounded-xl border border-line bg-white shadow-sm lg:grid-cols-[24rem_1fr]">
             {{-- Customers --}}
             <section aria-label="Customers" class="min-w-0 border-b border-line lg:border-r lg:border-b-0">
                 {{-- On the Exclusive Lead Tracker the lists and the CRA are in its header --}}
@@ -161,7 +161,7 @@
                         ? $threads->getCollection()->partition(fn (array $row) => $row['waiting_since'] && $row['waiting_since']->timezone($tz)->lt($day))->all()
                         : [collect(), $threads->getCollection()])
                     @php($listParts = array_filter([['day', $dayRows], $earlierRows->isNotEmpty() ? ['earlier', $earlierRows] : null]))
-                    <div class="max-h-[36rem] overflow-y-auto">
+                    <div data-keep-scroll-list class="max-h-[36rem] overflow-y-auto">
                     @foreach ($listParts as [$part, $partRows])
                     @if ($onExclusiveTracker && $part === 'day')
                         <p class="flex items-center justify-between px-4 pt-3 pb-1 text-xs font-bold text-muted"><span>{{ $isToday ? 'Today · ' : '' }}{{ $day->format('D, M j') }}</span><span class="tabular-nums">{{ $partRows->count() }}</span></p>
