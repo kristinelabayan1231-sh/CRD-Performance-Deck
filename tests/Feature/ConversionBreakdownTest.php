@@ -411,6 +411,81 @@ class ConversionBreakdownTest extends TestCase
         $this->assertNull(PancakeOrder::sole()->seller_name);
     }
 
+    public function test_from_december_an_order_counts_for_its_item_handler_not_its_assignee(): void
+    {
+        $anna = $this->cra('Joanna', 'CRD ANNA PACLIBARE 2');
+        $this->travelTo(CarbonImmutable::parse('2026-12-27 18:00', 'Asia/Manila'));
+        // Assigned to AJ Dela Cruz in Pancake, but Anna handles the item (#1411862).
+        $this->orders = [$order = [...$this->order('AJ Dela Cruz', [self::SEGMENTATION], 1000), 'inserted_at' => '2026-12-27T03:00:00.000000',
+            'items' => [$this->item('Pterygium Drops', 1000, 'CRD ANNA PACLIBARE 2')]]];
+        app(PancakeSync::class)->sync(CarbonImmutable::parse('2026-12-27'));
+
+        $this->assertSame(['CRD ANNA PACLIBARE 2', 'anna'], [PancakeOrder::sole()->seller_name, PancakeOrder::sole()->seller_pancake_id]);
+        $day = app(ConversionBreakdown::class)->days(collect([$anna]), CarbonImmutable::parse('2026-12-27'), CarbonImmutable::parse('2026-12-27'))[$anna->id]['2026-12-27'];
+        $this->assertSame(1, $day['sc_orders']);
+
+        // Reassigned to someone else later: the item's handler still decides, sent or as saved.
+        $this->travel(1)->hours();
+        $this->changed = [[...array_intersect_key($order, array_flip(['id', 'display_id', 'tags', 'status', 'status_name', 'inserted_at'])),
+            'assigning_seller' => ['id' => 'rej', 'name' => 'CRD Rej Vergara']]];
+        app(PancakeSync::class)->sync(CarbonImmutable::parse('2026-12-27'));
+
+        $this->assertSame('CRD ANNA PACLIBARE 2', PancakeOrder::sole()->seller_name);
+    }
+
+    public function test_items_under_different_handlers_count_for_the_cra_not_the_telesales_add_on(): void
+    {
+        $this->cra('Joanna', 'CRD ANNA PACLIBARE 2');
+        $this->cra('July Ann', 'CRD JULY ANN');
+        $this->travelTo(CarbonImmutable::parse('2026-12-27 18:00', 'Asia/Manila'));
+        // A Telesales add-on worth more than the CRA's item still leaves the order with the CRA.
+        $this->orders = [[...$this->order('AJ Dela Cruz', [self::SEGMENTATION], 1300), 'inserted_at' => '2026-12-27T03:00:00.000000',
+            'items' => [$this->item('Ginseng', 1000, 'ENTANTO'), $this->item('Sinuxyl', 300, 'CRD JULY ANN')]]];
+        app(PancakeSync::class)->sync(CarbonImmutable::parse('2026-12-27'));
+
+        $this->assertSame('CRD JULY ANN', PancakeOrder::sole()->seller_name);
+
+        // Two CRAs: the one whose items are worth the most.
+        $this->travel(1)->hours();
+        $this->orders = [[...$this->orders[0], 'items' => [$this->item('Sinuxyl', 300, 'CRD JULY ANN'), $this->item('Pterygium Drops', 1000, 'CRD ANNA PACLIBARE 2')]]];
+        app(PancakeSync::class)->sync(CarbonImmutable::parse('2026-12-27'));
+
+        $this->assertSame('CRD ANNA PACLIBARE 2', PancakeOrder::sole()->seller_name);
+    }
+
+    public function test_before_december_or_without_a_cra_handling_an_item_the_assignee_decides(): void
+    {
+        $this->orders = [
+            [...$this->order('AJ Dela Cruz', [self::SEGMENTATION], 1000), 'items' => [$this->item('Pterygium Drops', 1000, 'CRD ANNA PACLIBARE 2')]],
+        ];
+        app(PancakeSync::class)->sync(Lead::today());
+        $this->assertSame('AJ DELA CRUZ', PancakeOrder::sole()->seller_name);
+
+        PancakeOrder::query()->delete();
+        $this->travelTo(CarbonImmutable::parse('2026-12-27 18:00', 'Asia/Manila'));
+        $this->orders = [[...$this->order('CRD JULY ANN', [self::SEGMENTATION], 1000), 'inserted_at' => '2026-12-27T03:00:00.000000',
+            'items' => [$this->item('Pterygium Drops', 1000, null)]]];
+        app(PancakeSync::class)->sync(CarbonImmutable::parse('2026-12-27'));
+
+        $this->assertSame('CRD JULY ANN', PancakeOrder::sole()->seller_name);
+
+        // Another team's order whose item Telesales handled stays with its assignee.
+        $this->travel(1)->hours();
+        $this->orders = [[...$this->orders[0], 'assigning_seller' => ['id' => 'kim', 'name' => 'KIM GAN'], 'items' => [$this->item('Ginseng', 1300, 'AGUINALDO')]]];
+        app(PancakeSync::class)->sync(CarbonImmutable::parse('2026-12-27'));
+
+        $this->assertSame('KIM GAN', PancakeOrder::sole()->seller_name);
+    }
+
+    /** A Pancake order item, with the item's own assigned seller (its handler) when given. */
+    private function item(string $name, float $price, ?string $handler): array
+    {
+        return [
+            'variation_info' => ['name' => $name, 'retail_price' => $price], 'quantity' => 1,
+            ...($handler ? ['assigning_seller' => ['id' => $handler === 'CRD ANNA PACLIBARE 2' ? 'anna' : 'id-'.md5($handler), 'name' => $handler]] : []),
+        ];
+    }
+
     public function test_a_price_edited_days_later_is_saved(): void
     {
         $this->orders = [$order = $this->order('CRD JULY ANN', [self::SEGMENTATION], 799)];
