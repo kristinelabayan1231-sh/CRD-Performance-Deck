@@ -746,10 +746,10 @@ class PancakeSync
 
     /**
      * Who an order counts for from ITEM_HANDLER_FROM: its items' handler, the staff member Pancake shows on the item, as
-     * seller_pancake_id and seller_name; null when no item has one (the order's assignee then). Items under different
-     * handlers: a CRD team account (Settings → Pancake Accounts) comes first, since the other handler is usually Telesales
-     * with a TSD add-on (left out of the CRA's sales anyway); then the one whose items are worth the most (qty × price),
-     * the first item's on a tie.
+     * seller_pancake_id and seller_name, but only a CRD team account (Settings → Pancake Accounts); null when no item has
+     * one (the order's assignee then). A Telesales or other team's handler never takes an order, since on CRA orders it is
+     * a TSD add-on (left out of the CRA's sales anyway) and other teams' orders keep their assignee. Items under two CRD
+     * handlers go to the one whose items are worth the most (qty × price), the first item's on a tie.
      *
      * @param  list<array{qty?: int, price?: float|int, handler?: string, handler_id?: string}>  $items
      * @param  list<string>  $crdAccounts  PancakeOrder::crdAccounts()
@@ -757,9 +757,7 @@ class PancakeSync
      */
     public static function itemHandler(array $items, array $crdAccounts): ?array
     {
-        $handled = collect($items)->filter(fn ($item) => is_array($item) && ! empty($item['handler']));
-        $crd = $handled->filter(fn (array $item) => in_array($item['handler'], $crdAccounts, true));
-        $handled = $crd->isNotEmpty() ? $crd : $handled;
+        $handled = collect($items)->filter(fn ($item) => is_array($item) && in_array($item['handler'] ?? null, $crdAccounts, true));
 
         if ($handled->isEmpty()) {
             return null;

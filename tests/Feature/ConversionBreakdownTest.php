@@ -453,7 +453,7 @@ class ConversionBreakdownTest extends TestCase
         $this->assertSame('CRD ANNA PACLIBARE 2', PancakeOrder::sole()->seller_name);
     }
 
-    public function test_before_december_and_without_an_item_handler_the_assignee_decides(): void
+    public function test_before_december_or_without_a_cra_handling_an_item_the_assignee_decides(): void
     {
         $this->orders = [
             [...$this->order('AJ Dela Cruz', [self::SEGMENTATION], 1000), 'items' => [$this->item('Pterygium Drops', 1000, 'CRD ANNA PACLIBARE 2')]],
@@ -468,6 +468,13 @@ class ConversionBreakdownTest extends TestCase
         app(PancakeSync::class)->sync(CarbonImmutable::parse('2026-12-27'));
 
         $this->assertSame('CRD JULY ANN', PancakeOrder::sole()->seller_name);
+
+        // Another team's order whose item Telesales handled stays with its assignee.
+        $this->travel(1)->hours();
+        $this->orders = [[...$this->orders[0], 'assigning_seller' => ['id' => 'kim', 'name' => 'KIM GAN'], 'items' => [$this->item('Ginseng', 1300, 'AGUINALDO')]]];
+        app(PancakeSync::class)->sync(CarbonImmutable::parse('2026-12-27'));
+
+        $this->assertSame('KIM GAN', PancakeOrder::sole()->seller_name);
     }
 
     /** A Pancake order item, with the item's own assigned seller (its handler) when given. */
