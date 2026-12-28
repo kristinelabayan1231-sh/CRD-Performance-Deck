@@ -161,6 +161,17 @@ class SmsSimpleSendingTest extends TestCase
         $this->assertSame([[$once->id, 2]], $back->map(fn (RestockReminder $text) => [$text->recycled_from_id, $text->recycle_number])->all());
     }
 
+    public function test_recycle_only_for_a_past_day_puts_that_days_quiet_customers_back_and_schedules_nothing_else(): void
+    {
+        $quiet = $this->sentOn('09170000001', '2026-11-12');
+        $today = $this->sentOn('09170000002', '2026-11-20');
+
+        $this->artisan('reminders:follow-up', ['--date' => '2026-11-19', '--recycle-only' => true])->assertSuccessful();
+
+        $this->assertSame([$quiet->id], RestockReminder::whereNotNull('recycled_from_id')->pluck('recycled_from_id')->all());
+        $this->assertNull($today->fresh()->no_response_at);
+    }
+
     public function test_customers_back_in_the_backlog_come_after_the_never_texted_ones_and_never_take_the_current_lists_room(): void
     {
         $current = collect(range(1, 45))->map(fn (int $n) => $this->text('0917'.str_pad((string) $n, 7, '0', STR_PAD_LEFT), RestockReminder::PENDING)->id)->all();

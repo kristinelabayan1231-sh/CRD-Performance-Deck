@@ -14,13 +14,23 @@ use Illuminate\Support\Facades\Log;
 class ScheduleSmsFollowUps extends Command
 {
     protected $signature = 'reminders:follow-up
-        {--date= : The day the texts were sent (Y-m-d, real date); today when left out}';
+        {--date= : The day the texts were sent (Y-m-d, real date); today when left out}
+        {--recycle-only : Only put customers with no reply or reorder back in the backlog (texts sent 7 days before --date)}';
 
     protected $description = 'Add a follow-up text 7 days later for customers texted today who haven\'t reordered, or move them to No response after the last one; with follow-ups off, put customers with no reply or reorder back in the backlog';
 
     public function handle(RestockReminders $reminders, SmsAiAgent $agent, SmsReservations $reservations): int
     {
         $day = $this->option('date') ? CarbonImmutable::parse($this->option('date')) : WorkingDate::realToday();
+        if ($this->option('recycle-only')) {
+            $recycled = $reminders->recycleUnordered($day);
+            $summary = "Back to the backlog on {$day->toDateString()}: {$recycled['recycled']} of {$recycled['checked']} customers texted with no reply or reorder.";
+            $this->info($summary);
+            Log::info("reminders:follow-up --recycle-only {$summary}");
+
+            return self::SUCCESS;
+        }
+
         $result = $reminders->scheduleFollowUps($day);
 
         $summary = "Follow-ups for texts sent {$day->toDateString()}: {$result['follow_ups']} added, {$result['no_response']} moved to No response, {$result['stopped']} stopped (said they ordered or aren't interested, or talked on the phone).";
