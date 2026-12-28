@@ -70,6 +70,15 @@ return [
     // the rest for the current list, most likely to reorder first. Either one fills the other's room when it runs out.
     'backlog_per_day' => 10,
 
+    // Back to the backlog (follow-ups off): a customer texted who never replied (no text back, no call of 10 s or more),
+    // didn't reorder and isn't opted out or high RTS goes back into their CRA's backlog after_days days after the text,
+    // after the never-texted ones. Once back, again_after_days after that text; at most `times` times.
+    'recycle' => [
+        'after_days' => 7,
+        'again_after_days' => 30,
+        'times' => 2,
+    ],
+
     // Days from the text before to each automatic follow-up (1st, 2nd, 3rd): day 3, day 7 and day 14 after the first text.
     'follow_up_gaps' => [1 => 3, 2 => 4, 3 => 7],
 

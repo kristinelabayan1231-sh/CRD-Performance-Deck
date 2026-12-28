@@ -228,7 +228,8 @@ Schedule::command('reminders:order-stats')
     ->runInBackground();
 
 // SMS follow-ups: at 10:05 PM, after the AI agent's last text (it sends until 10 PM), customers texted today who haven't
-// reordered get a follow-up 7 days later (up to 3), then go on No response.
+// reordered get a follow-up 7 days later (up to 3), then go on No response. With follow-ups off, customers texted 7 days
+// ago (30 days for a second time) who never replied or reordered go back to their CRA's backlog instead.
 Schedule::command('reminders:follow-up')
     ->dailyAt('22:05')
     ->timezone(config('segmentation.timezone'))

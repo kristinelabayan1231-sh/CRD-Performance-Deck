@@ -201,7 +201,8 @@ class RestockReminders
                     $attributes['products'] = collect($attributes['covers'])->pluck('name')->implode(' + ');
                     $attributes['lead_ids'] = array_values(array_unique([...$attributes['lead_ids'], ...($reminder->lead_ids ?? [])]));
                 }
-                $reminder->update([...$attributes, ...$status, 'kind' => RestockReminder::REMINDER]);
+                // On the day's own list: an ordinary text, no longer one back from the backlog.
+                $reminder->update([...$attributes, ...$status, 'kind' => RestockReminder::REMINDER, 'recycled_from_id' => null, 'recycle_number' => 0]);
             }
 
             if (! $reason) {
@@ -516,6 +517,82 @@ class RestockReminders
     }
 
     /**
+     * Back to the backlog (follow-ups off; run by the 10:05 PM check): customers whose first text went out
+     * recycle.after_days days before $day, or whose backlog text went out recycle.again_after_days days before (at most
+     * recycle.times times), get a new first text in their CRA's backlog on $day (RestockReminders::queueListTexts sends
+     * them after the never-texted ones). Only when, since that text, they never texted back or talked to a CRA on the
+     * phone, didn't reorder, aren't opted out, high RTS or in the comparison group, and have no newer text of their own.
+     *
+     * @return array{recycled: int, checked: int}
+     */
+    public function recycleUnordered(CarbonImmutable $day): array
+    {
+        $tz = config('segmentation.timezone');
+        $settings = config('sms_reminders.recycle');
+        $sentOn = fn (int $daysBefore) => [CarbonImmutable::parse($day->subDays($daysBefore)->toDateString(), $tz)->utc(),
+            CarbonImmutable::parse($day->subDays($daysBefore - 1)->toDateString(), $tz)->utc()];
+        [$firstFrom, $firstTo] = $sentOn((int) $settings['after_days']);
+        [$againFrom, $againTo] = $sentOn((int) $settings['again_after_days']);
+
+        $texts = RestockReminder::where('status', RestockReminder::SENT)->where('kind', RestockReminder::REMINDER)->whereNull('sms_reservation_id')
+            ->where(fn (Builder $q) => $q->where(fn (Builder $q) => $q->where('recycle_number', 0)->where('sent_at', '>=', $firstFrom)->where('sent_at', '<', $firstTo))
+                ->orWhere(fn (Builder $q) => $q->whereBetween('recycle_number', [1, max(0, (int) $settings['times'] - 1)])
+                    ->where('sent_at', '>=', $againFrom)->where('sent_at', '<', $againTo)))
+            ->orderByDesc('sent_at')->get()->unique('phone_key')->values();
+
+        if ($texts->isEmpty()) {
+            return ['recycled' => 0, 'checked' => 0];
+        }
+
+        $phoneKeys = $texts->pluck('phone_key')->all();
+        $members = $this->members($phoneKeys);
+        $numbersOf = fn (RestockReminder $text) => $members[$text->phone_key] ?? [$text->phone_key];
+        $since = CarbonImmutable::parse($texts->min('sent_at'));
+        $sentDay = fn (RestockReminder $text) => CarbonImmutable::parse($text->sent_at)->timezone($tz)->toDateString();
+
+        $reordered = $this->reorderedSince($texts, $sentDay);
+        $replied = SmsReply::whereIn('phone_key', $phoneKeys)->where('received_at', '>=', $since)
+            ->selectRaw('phone_key, max(received_at) as last')->groupBy('phone_key')->pluck('last', 'phone_key');
+        $called = CallRecording::whereIn('phone_key', $texts->flatMap($numbersOf)->unique()->values())->where('called_at', '>=', $since)
+            ->where('duration_seconds', '>=', self::TALK_SECONDS)->selectRaw('phone_key, max(called_at) as last')->groupBy('phone_key')->pluck('last', 'phone_key');
+        $optedOut = DoNotText::whereIn('phone_key', $texts->flatMap($numbersOf)->unique()->values())->pluck('phone_key')->flip();
+        $highRts = RestockReminder::whereIn('id', $texts->pluck('id'))->highRts()->pluck('phone_key')->flip();
+        // A newer text of theirs (on a list, queued, sent, left out or failed) means they're already being handled.
+        $newer = RestockReminder::whereIn('phone_key', $phoneKeys)->whereNotIn('id', $texts->pluck('id'))
+            ->whereIn('status', [...RestockReminder::COVERING, RestockReminder::FAILED])
+            ->selectRaw('phone_key, max(remind_on) as last')->groupBy('phone_key')->pluck('last', 'phone_key');
+        $onDay = RestockReminder::whereIn('phone_key', $phoneKeys)->whereDate('remind_on', $day->toDateString())->pluck('phone_key')->flip();
+        $craFor = $this->craPicker($phoneKeys, $day);
+        $after = fn (?string $moment, RestockReminder $text) => $moment !== null && CarbonImmutable::parse($moment)->gte($text->sent_at);
+
+        $recycled = 0;
+        foreach ($texts as $text) {
+            $numbers = $numbersOf($text);
+            $skip = isset($reordered[$text->id]) || isset($highRts[$text->phone_key]) || isset($onDay[$text->phone_key])
+                || $after($replied[$text->phone_key] ?? null, $text)
+                || collect($numbers)->contains(fn (string $number) => isset($optedOut[$number]) || $after($called[$number] ?? null, $text))
+                || substr((string) ($newer[$text->phone_key] ?? ''), 0, 10) > $text->remind_on->toDateString()
+                || SmsHoldout::holds($text->phone_key, $day);
+            if ($skip) {
+                continue;
+            }
+
+            RestockReminder::create([
+                ...$text->only(['phone_key', 'phone_number', 'customer_name', 'product_id', 'products', 'covers', 'lead_ids', 'customer_type', 'run_out_on']),
+                'remind_on' => $day->toDateString(),
+                'kind' => RestockReminder::REMINDER,
+                'user_id' => $craFor($text->phone_key, $text->coveredItems()[0]['name'] ?? null, $text->user_id),
+                'status' => RestockReminder::PENDING,
+                'recycled_from_id' => $text->id,
+                'recycle_number' => $text->recycle_number + 1,
+            ]);
+            $recycled++;
+        }
+
+        return ['recycled' => $recycled, 'checked' => $texts->count()];
+    }
+
+    /**
      * Which of these texts' customers reordered on or after the text's day (or $afterOf's day, Y-m-d): a Pancake order or
      * delivery of a product it covers, a tracker lead of theirs marked Repeat Purchase = Yes, or marked reordered by the CRA.
      *
@@ -650,7 +727,7 @@ class RestockReminders
      * Follow-ups off (sms_reminders.follow_ups): queue the CRA's texts still to send, up to $most and what's left of her
      * daily limit less what's already waiting. Reserve texts due first; then the current list (today's and the last
      * carry_days days'), most likely to reorder first, in the limit less backlog_per_day; then the backlog (older list texts
-     * never sent) in backlog_per_day. Either one takes the other's room when it has nothing left. Sundays only reserve
+     * never sent, then customers back after a text with no reply or reorder: recycleUnordered) in backlog_per_day. Either one takes the other's room when it has nothing left. Sundays only reserve
      * texts: the phones send the week's surveys instead (SmsSurveys), and list texts queued before go back to waiting.
      *
      * @return int texts queued
@@ -662,8 +739,11 @@ class RestockReminders
         $mine = fn () => RestockReminder::where('user_id', $cra->id);
         $waiting = fn () => $mine()->where('status', RestockReminder::QUEUED)->whereNull('handed_at');
         $pending = fn () => RestockReminder::toSendOn($today)->where('user_id', $cra->id)->where('status', RestockReminder::PENDING);
-        $current = fn ($query) => $query->where('kind', RestockReminder::REMINDER)->whereDate('remind_on', '>=', $carryFrom);
-        $backlog = fn ($query) => $query->where('kind', RestockReminder::REMINDER)->whereDate('remind_on', '<', $carryFrom);
+        $current = fn ($query) => $query->where('kind', RestockReminder::REMINDER)->whereDate('remind_on', '>=', $carryFrom)->whereNull('recycled_from_id');
+        // Never texted first, then those back in the backlog after a text with no reply or reorder (recycleUnordered).
+        $backlog = fn ($query) => $query->where('kind', RestockReminder::REMINDER)
+            ->where(fn ($q) => $q->whereDate('remind_on', '<', $carryFrom)->orWhereNotNull('recycled_from_id'));
+        $backlogInTurn = fn ($query) => $backlog($query)->orderByRaw('case when recycled_from_id is null then 0 else 1 end');
         $unqueue = fn ($query) => $query->update(['status' => RestockReminder::PENDING, 'queued_at' => null]);
 
         // Follow-ups from before they were turned off never go out from the queue.
@@ -693,14 +773,14 @@ class RestockReminders
             $askCurrent = min($room - $ids->count(), $currentRoom);
             $first = $pick($current($pending()), $askCurrent);
             $askBacklog = min($room - $ids->count() - $first->count(), $backlogRoom);
-            $old = $pick($backlog($pending()), $askBacklog);
+            $old = $pick($backlogInTurn($pending()), $askBacklog);
             $ids = $ids->merge($first)->merge($old);
             // A part with nothing left to send leaves its room to the other.
             if ($old->count() < $askBacklog) {
                 $ids = $ids->merge($pick($current($pending()), $room - $ids->count(), $ids->all()));
             }
             if ($first->count() < $askCurrent) {
-                $ids = $ids->merge($pick($backlog($pending()), $room - $ids->count(), $ids->all()));
+                $ids = $ids->merge($pick($backlogInTurn($pending()), $room - $ids->count(), $ids->all()));
             }
         }
 

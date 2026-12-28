@@ -22,7 +22,7 @@ use Illuminate\Support\Facades\DB;
     'phone_key', 'phone_number', 'customer_name', 'product_id', 'products', 'customer_type', 'run_out_on', 'remind_on',
     'user_id', 'status', 'excluded_reason', 'status_updated_by', 'sms_template_id', 'sms_reservation_id', 'message', 'attempts',
     'next_attempt_at', 'queued_at', 'handed_at', 'sent_at', 'error', 'kind', 'follow_up_number', 'covers', 'lead_ids', 'scheduled_by',
-    'note', 'no_reorder_reason', 'reordered_at', 'no_response_at', 'resolved_at',
+    'note', 'no_reorder_reason', 'reordered_at', 'no_response_at', 'resolved_at', 'recycled_from_id', 'recycle_number',
 ])]
 class RestockReminder extends Model
 {
@@ -90,6 +90,7 @@ class RestockReminder extends Model
             'covers' => 'array',
             'lead_ids' => 'array',
             'follow_up_number' => 'integer',
+            'recycle_number' => 'integer',
             'reordered_at' => 'datetime',
             'no_response_at' => 'datetime',
             'resolved_at' => 'datetime',
@@ -120,6 +121,12 @@ class RestockReminder extends Model
     public function scopeNoResponse(Builder $query): Builder
     {
         return $query->whereNotNull('no_response_at')->whereNull('resolved_at');
+    }
+
+    /** Back in the backlog: a new first text for a customer who never replied to the last one and didn't reorder. */
+    public function isRecycled(): bool
+    {
+        return $this->recycled_from_id !== null;
     }
 
     public function isFollowUp(): bool
@@ -300,6 +307,10 @@ class RestockReminder extends Model
             return [$label, $this->scheduled_by ? 'Scheduled by '.($this->scheduler?->displayName() ?? 'a CRA') : 'Automatic, no reorder yet'];
         }
 
+        if ($this->isRecycled()) {
+            return ['Backlog', 'No reply or reorder after their last text (texted '.$this->recycle_number.'× before)'];
+        }
+
         $days = collect($this->coveredItems())->pluck('run_out_on')->unique()->map(fn (string $day) => CarbonImmutable::parse($day)->format('M j'));
 
         return ['Tracker list', 'Out of stock '.$days->join(', ', ' and ').($days->count() > 1 ? ': one text for all' : '')];
@@ -343,6 +354,11 @@ class RestockReminder extends Model
     public function scheduler(): BelongsTo
     {
         return $this->belongsTo(User::class, 'scheduled_by');
+    }
+
+    public function recycledFrom(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'recycled_from_id');
     }
 
     public function reservation(): BelongsTo

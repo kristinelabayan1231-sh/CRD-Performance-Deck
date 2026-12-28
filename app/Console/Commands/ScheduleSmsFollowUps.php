@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Models\RestockReminder;
 use App\Services\RestockReminders;
 use App\Services\SmsAiAgent;
 use App\Services\SmsReservations;
@@ -15,7 +16,7 @@ class ScheduleSmsFollowUps extends Command
     protected $signature = 'reminders:follow-up
         {--date= : The day the texts were sent (Y-m-d, real date); today when left out}';
 
-    protected $description = 'Add a follow-up text 7 days later for customers texted today who haven\'t reordered, or move them to No response after the last one';
+    protected $description = 'Add a follow-up text 7 days later for customers texted today who haven\'t reordered, or move them to No response after the last one; with follow-ups off, put customers with no reply or reorder back in the backlog';
 
     public function handle(RestockReminders $reminders, SmsAiAgent $agent, SmsReservations $reservations): int
     {
@@ -27,6 +28,10 @@ class ScheduleSmsFollowUps extends Command
         $quiet = $agent->handOverQuietOrders();
         $summary .= " {$quiet} who said yes to the AI and went quiet moved to Ready to order.";
         $summary .= ' '.$reservations->closeOrdered().' reservations closed (ordered).';
+        if (! RestockReminder::followUpsOn()) {
+            $recycled = $reminders->recycleUnordered($day);
+            $summary .= " {$recycled['recycled']} of {$recycled['checked']} customers texted with no reply or reorder went back to the backlog.";
+        }
         $this->info($summary);
         Log::info("reminders:follow-up {$summary}");
 

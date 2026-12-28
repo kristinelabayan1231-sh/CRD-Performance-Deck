@@ -120,6 +120,63 @@ class SmsSimpleSendingTest extends TestCase
         $this->assertSame([5, 45], [$this->queuedOf($current), $this->queuedOf($backlog)]);
     }
 
+    private function sentOn(string $phone, string $day, int $recycleNumber = 0): RestockReminder
+    {
+        $text = $this->text($phone, RestockReminder::SENT, $day);
+        $text->forceFill(['sent_at' => CarbonImmutable::parse($day.' 10:00', 'Asia/Manila'), 'recycle_number' => $recycleNumber])->save();
+
+        return $text;
+    }
+
+    public function test_a_customer_with_no_reply_or_reorder_7_days_after_the_text_goes_back_to_the_backlog(): void
+    {
+        $quiet = $this->sentOn('09170000001', '2026-11-13');
+        $replied = $this->sentOn('09170000002', '2026-11-13');
+        SmsReply::create(['user_id' => $this->anna->id, 'phone_key' => '9170000002', 'phone_number' => '09170000002', 'body' => 'ok po',
+            'kind' => SmsReply::OTHER, 'received_at' => CarbonImmutable::parse('2026-11-14 09:00', 'Asia/Manila')]);
+        $this->sentOn('09170000003', '2026-11-13')->update(['reordered_at' => CarbonImmutable::parse('2026-11-15 09:00', 'Asia/Manila')]);
+        $this->sentOn('09170000004', '2026-11-13');
+        DoNotText::create(['phone_key' => '9170000004', 'reason' => 'STOP']);
+        $this->sentOn('09170000005', '2026-11-12');
+
+        $result = app(RestockReminders::class)->recycleUnordered(CarbonImmutable::parse('2026-11-20'));
+
+        $back = RestockReminder::whereNotNull('recycled_from_id')->get();
+        $this->assertSame(['recycled' => 1, 'checked' => 4], $result);
+        $this->assertSame([$quiet->id], $back->pluck('recycled_from_id')->all());
+        $this->assertSame([RestockReminder::PENDING, '2026-11-20', 1, $this->anna->id],
+            [$back[0]->status, $back[0]->remind_on->toDateString(), $back[0]->recycle_number, $back[0]->user_id]);
+        $this->assertSame('Backlog', $back[0]->why()[0]);
+    }
+
+    public function test_a_customer_goes_back_again_30_days_after_a_backlog_text_and_at_most_twice(): void
+    {
+        $once = $this->sentOn('09170000001', '2026-10-21', recycleNumber: 1);
+        $this->sentOn('09170000002', '2026-10-21', recycleNumber: 2);
+        $this->sentOn('09170000003', '2026-11-13', recycleNumber: 1);
+
+        app(RestockReminders::class)->recycleUnordered(CarbonImmutable::parse('2026-11-20'));
+
+        $back = RestockReminder::whereDate('remind_on', '2026-11-20')->get();
+        $this->assertSame([[$once->id, 2]], $back->map(fn (RestockReminder $text) => [$text->recycled_from_id, $text->recycle_number])->all());
+    }
+
+    public function test_customers_back_in_the_backlog_come_after_the_never_texted_ones_and_never_take_the_current_lists_room(): void
+    {
+        $current = collect(range(1, 45))->map(fn (int $n) => $this->text('0917'.str_pad((string) $n, 7, '0', STR_PAD_LEFT), RestockReminder::PENDING)->id)->all();
+        $never = collect(range(1, 6))->map(fn (int $n) => $this->text('0918'.str_pad((string) $n, 7, '0', STR_PAD_LEFT), RestockReminder::PENDING, '2026-11-10')->id)->all();
+        $back = collect(range(1, 10))->map(function (int $n) {
+            $text = $this->text('0919'.str_pad((string) $n, 7, '0', STR_PAD_LEFT), RestockReminder::PENDING);
+            $text->update(['recycled_from_id' => $this->sentOn('0916'.str_pad((string) $n, 7, '0', STR_PAD_LEFT), '2026-11-13')->id, 'recycle_number' => 1]);
+
+            return $text->id;
+        })->all();
+
+        app(RestockReminders::class)->queueFor($this->anna, 50);
+
+        $this->assertSame([40, 6, 4], [$this->queuedOf($current), $this->queuedOf($never), $this->queuedOf($back)]);
+    }
+
     public function test_follow_ups_never_queue_but_a_reserve_text_does_and_on_sunday_only_reserve_texts_go_out(): void
     {
         $this->travelTo(CarbonImmutable::parse('2026-11-22 10:00', 'Asia/Manila'));
