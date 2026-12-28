@@ -32,6 +32,9 @@ class PancakeSync
     /** @var array<string, string>|null Settings → Pancake Pages' names by page ID; read on first use. */
     private ?array $craPages = null;
 
+    /** @var list<string>|null The CRD team's Pancake accounts (itemHandler()); read on first use. */
+    private ?array $crdAccounts = null;
+
     public function __construct(private PancakeClient $client, private ShecomClient $shecom) {}
 
     /** How old (minutes) a day's sync may be before pages and the dashboard refresh it. */
@@ -41,6 +44,13 @@ class PancakeSync
     private const ORDER_COLUMNS = ['ordered_on', 'ordered_at', 'seller_pancake_id', 'seller_name', 'customer_name', 'phone_number',
         'phone_key', 'status', 'status_name', 'total_price', 'total_discount', 'items_total', 'items', 'non_crd', 'tsd_upsell', 'page_name',
         'page_id', 'conversation_id', 'tags', 'conversion_type'];
+
+    /**
+     * From this day an order counts for its items' handler (each item's own assigned seller in Pancake) rather than the
+     * order's assignee, which can be someone else (e.g. AJ Dela Cruz assigned, Anna handling the item). Earlier days keep
+     * the assignee.
+     */
+    public const ITEM_HANDLER_FROM = '2026-12-01';
 
     /** A full day's sync can take over ten minutes; its lock outlasts it. */
     private const SYNC_LOCK_SECONDS = 1800;
@@ -336,6 +346,7 @@ class PancakeSync
      * Save Pancake's current tags, status, seller and amount on the saved orders among $orders. Each order keeps its
      * own tags, so a customer can be broadcast on one order and segmentation on the next. An order assigned
      * to another seller after it was saved moves to them; one with no assigned seller has none (never the creator).
+     * From ITEM_HANDLER_FROM the seller is the items' handler (itemHandler()) when an item has one, sent or as saved.
      * A price or item edited after the order's day is saved too (when Pancake sends the order's amount). A sales date
      * a supervisor changed in Pancake (its inserted_at) moves the order to that day in every module.
      *
@@ -356,6 +367,7 @@ class PancakeSync
 
                 $seller = $order['assigning_seller'] ?? null;
 
+                // The items' handler, from ITEM_HANDLER_FROM, replaces this in the loop below, once the order's day is known.
                 return [(string) ($order['display_id'] ?? $order['id']) => [
                     'tags' => $tagIds,
                     'conversion_type' => PancakeOrder::conversionTypeFor($tagIds),
@@ -396,6 +408,10 @@ class PancakeSync
                         $names = array_column($fresh['items'] ?? $order->items ?? [], 'name');
                         $fresh['non_crd'] = ($this->catalog ??= new ProductCatalog)->unlisted($names, $day);
                         $fresh['tsd_upsell'] = $this->catalog->tsdUpsell($names, $day);
+                    }
+
+                    if ($day >= self::ITEM_HANDLER_FROM && ($handler = self::itemHandler($fresh['items'] ?? $order->items ?? [], $this->crdAccounts ??= PancakeOrder::crdAccounts())) !== null) {
+                        $fresh = [...$fresh, ...$handler];
                     }
 
                     $before = $order->status;
@@ -729,7 +745,35 @@ class PancakeSync
     }
 
     /**
-     * The order's seller is the staff member it is assigned to, or whoever created it.
+     * Who an order counts for from ITEM_HANDLER_FROM: its items' handler, the staff member Pancake shows on the item, as
+     * seller_pancake_id and seller_name; null when no item has one (the order's assignee then). Items under different
+     * handlers: a CRD team account (Settings → Pancake Accounts) comes first, since the other handler is usually Telesales
+     * with a TSD add-on (left out of the CRA's sales anyway); then the one whose items are worth the most (qty × price),
+     * the first item's on a tie.
+     *
+     * @param  list<array{qty?: int, price?: float|int, handler?: string, handler_id?: string}>  $items
+     * @param  list<string>  $crdAccounts  PancakeOrder::crdAccounts()
+     * @return array{seller_pancake_id: ?string, seller_name: string}|null
+     */
+    public static function itemHandler(array $items, array $crdAccounts): ?array
+    {
+        $handled = collect($items)->filter(fn ($item) => is_array($item) && ! empty($item['handler']));
+        $crd = $handled->filter(fn (array $item) => in_array($item['handler'], $crdAccounts, true));
+        $handled = $crd->isNotEmpty() ? $crd : $handled;
+
+        if ($handled->isEmpty()) {
+            return null;
+        }
+
+        $worth = $handled->groupBy('handler')->map(fn (Collection $own) => $own->sum(fn (array $item) => max(1, (int) ($item['qty'] ?? 1)) * (float) ($item['price'] ?? 0)));
+        $top = $worth->filter(fn (float $value) => $value === $worth->max())->keys();
+        $handler = $handled->first(fn (array $item) => $top->contains($item['handler']));
+
+        return ['seller_pancake_id' => $handler['handler_id'] ?? null, 'seller_name' => $handler['handler']];
+    }
+
+    /**
+     * The order's seller is the staff member it is assigned to, or, from ITEM_HANDLER_FROM, its items' handler.
      */
     private function toOrder(array $order): ?array
     {
@@ -744,6 +788,7 @@ class PancakeSync
         $dates = self::orderDates($order['inserted_at']);
         // The assigned seller only: the creator isn't who the order counts for.
         $seller = $order['assigning_seller'] ?? null;
+        $handler = $dates['ordered_on'] >= self::ITEM_HANDLER_FROM ? self::itemHandler($order['items'] ?? [], $this->crdAccounts ??= PancakeOrder::crdAccounts()) : null;
         $phone = $order['bill_phone_number'] ?? ($order['customer']['phone_numbers'][0] ?? null);
         $phoneKey = $phone ? LeadGenerator::normalizePhone((string) $phone) : '';
         // POS order tags come as ids ([398, 17, …]); tolerate {id, name} objects too.
@@ -754,8 +799,10 @@ class PancakeSync
         return [
             'pancake_order_id' => (string) $orderId,
             ...$dates,
-            'seller_pancake_id' => $seller['id'] ?? null,
-            'seller_name' => isset($seller['name']) ? PancakeEngagement::staffKey($seller['name']) : null,
+            ...($handler ?? [
+                'seller_pancake_id' => $seller['id'] ?? null,
+                'seller_name' => isset($seller['name']) ? PancakeEngagement::staffKey($seller['name']) : null,
+            ]),
             'customer_name' => $order['bill_full_name'] ?? ($order['customer']['name'] ?? null),
             'phone_number' => $phone,
             'phone_key' => $phoneKey !== '' ? $phoneKey : null,

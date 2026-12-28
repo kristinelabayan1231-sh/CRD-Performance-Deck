@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\PancakeEngagement;
 use App\Models\PancakeOrder;
 use App\Models\PancakePage;
 use App\Support\PancakeBundle;
@@ -315,14 +316,15 @@ class PancakeClient
     /**
      * An order's items as product name and quantity, with what Pancake's own Product Performance counts when it is
      * there: pieces in the variation (a bundle's code starts with them: "5 Pterygium Drops" = 5), its price and its
-     * cost, each per item.
+     * cost, each per item. With $withHandler, also the item's handler (the item's own assigned seller in Pancake, which can
+     * differ from the order's assignee) as a staff key and Pancake id: PancakeSync::sellerOf() counts the order for them.
      *
      * @param  list<array<string, mixed>>  $items
-     * @return list<array{name: string, qty: int, pieces?: int, price?: float, cost?: float}>
+     * @return list<array{name: string, qty: int, pieces?: int, price?: float, cost?: float, handler?: string, handler_id?: string}>
      */
-    private static function slimItems(array $items): array
+    private static function slimItems(array $items, bool $withHandler = false): array
     {
-        return collect($items)->map(function (array $item) {
+        return collect($items)->map(function (array $item) use ($withHandler) {
             $variation = $item['variation_info'] ?? [];
             $pieces = preg_match('/^\s*(\d{1,3})\s+\pL/u', (string) ($variation['custom_id'] ?? ''), $match) ? (int) $match[1] : null;
 
@@ -332,6 +334,9 @@ class PancakeClient
                 'pieces' => $pieces > 0 ? $pieces : null,
                 'price' => isset($variation['retail_price']) ? (float) $variation['retail_price'] : null,
                 'cost' => isset($variation['exact_price']) ? (float) $variation['exact_price'] : null,
+                'handler' => $withHandler && ! empty($item['assigning_seller']['name']) ? PancakeEngagement::staffKey($item['assigning_seller']['name']) : null,
+                'handler_id' => $withHandler && ! empty($item['assigning_seller']['name']) && isset($item['assigning_seller']['id'])
+                    ? (string) $item['assigning_seller']['id'] : null,
             ], fn ($value) => $value !== null);
         })->filter(fn (array $item) => ($item['name'] ?? '') !== '')->values()->all();
     }
@@ -430,7 +435,7 @@ class PancakeClient
             // Pancake ignores fields[] here and sends whole orders; keep only these so a busy day fits in memory.
             foreach ($body['data'] ?? [] as $order) {
                 if (isset($order['items'])) {
-                    $order['items'] = self::slimItems($order['items']);
+                    $order['items'] = self::slimItems($order['items'], withHandler: true);
                 }
                 $orders[] = array_intersect_key($order, array_flip(self::CHANGE_FIELDS));
             }
@@ -484,7 +489,7 @@ class PancakeClient
 
                 if ($order) {
                     if (isset($order['items'])) {
-                        $order['items'] = self::slimItems($order['items'] ?? []);
+                        $order['items'] = self::slimItems($order['items'] ?? [], withHandler: true);
                     }
                     $orders[] = array_intersect_key($order, array_flip($fields));
                 }
@@ -867,7 +872,7 @@ class PancakeClient
 
             foreach ($body['data'] ?? [] as $order) {
                 // Items carry the whole product record; keep only name and qty.
-                $order['items'] = self::slimItems($order['items'] ?? []);
+                $order['items'] = self::slimItems($order['items'] ?? [], withHandler: true);
                 $orders[] = array_intersect_key($order, array_flip(self::ORDER_FIELDS));
             }
 
