@@ -149,6 +149,20 @@ class SmsSimpleSendingTest extends TestCase
         $this->assertSame('Backlog', $back[0]->why()[0]);
     }
 
+    public function test_a_customer_whose_last_text_was_a_follow_up_goes_back_7_days_after_the_follow_up(): void
+    {
+        $this->sentOn('09170000001', '2026-11-10')->update(['lead_ids' => [11, 12]]);
+        $followUp = $this->sentOn('09170000001', '2026-11-13');
+        $followUp->update(['kind' => RestockReminder::FOLLOW_UP, 'follow_up_number' => 1]);
+
+        app(RestockReminders::class)->recycleUnordered(CarbonImmutable::parse('2026-11-17'));
+        app(RestockReminders::class)->recycleUnordered(CarbonImmutable::parse('2026-11-20'));
+
+        $back = RestockReminder::whereNotNull('recycled_from_id')->get();
+        $this->assertSame([[$followUp->id, RestockReminder::REMINDER, '2026-11-20', [11, 12]]],
+            $back->map(fn (RestockReminder $text) => [$text->recycled_from_id, $text->kind, $text->remind_on->toDateString(), $text->lead_ids])->all());
+    }
+
     public function test_a_customer_goes_back_again_30_days_after_a_backlog_text_and_at_most_twice(): void
     {
         $once = $this->sentOn('09170000001', '2026-10-21', recycleNumber: 1);
