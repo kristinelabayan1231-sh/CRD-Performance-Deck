@@ -517,7 +517,7 @@ class RestockReminders
     }
 
     /**
-     * Back to the backlog (follow-ups off; run by the 10:05 PM check): customers whose first text went out
+     * Back to the backlog (follow-ups off; run by the 10:05 PM check): customers whose last text (first text or follow-up) went out
      * recycle.after_days days before $day, or whose backlog text went out recycle.again_after_days days before (at most
      * recycle.times times), get a new first text in their CRA's backlog on $day (RestockReminders::queueListTexts sends
      * them after the never-texted ones). Only when, since that text, they never texted back or talked to a CRA on the
@@ -534,7 +534,8 @@ class RestockReminders
         [$firstFrom, $firstTo] = $sentOn((int) $settings['after_days']);
         [$againFrom, $againTo] = $sentOn((int) $settings['again_after_days']);
 
-        $texts = RestockReminder::where('status', RestockReminder::SENT)->where('kind', RestockReminder::REMINDER)->whereNull('sms_reservation_id')
+        // Their last text: a first text, or a follow-up sent before follow-ups were turned off (Dec 26); not a reserve text.
+        $texts = RestockReminder::where('status', RestockReminder::SENT)->whereNull('sms_reservation_id')
             ->where(fn (Builder $q) => $q->where(fn (Builder $q) => $q->where('recycle_number', 0)->where('sent_at', '>=', $firstFrom)->where('sent_at', '<', $firstTo))
                 ->orWhere(fn (Builder $q) => $q->whereBetween('recycle_number', [1, max(0, (int) $settings['times'] - 1)])
                     ->where('sent_at', '>=', $againFrom)->where('sent_at', '<', $againTo)))
@@ -562,6 +563,15 @@ class RestockReminders
             ->whereIn('status', [...RestockReminder::COVERING, RestockReminder::FAILED])
             ->selectRaw('phone_key, max(remind_on) as last')->groupBy('phone_key')->pluck('last', 'phone_key');
         $onDay = RestockReminder::whereIn('phone_key', $phoneKeys)->whereDate('remind_on', $day->toDateString())->pluck('phone_key')->flip();
+        // A follow-up keeps no tracker leads: they come from the customer's latest first text, so the new text stays on a list.
+        $leadIdsOf = [];
+        RestockReminder::whereIn('phone_key', $texts->filter(fn (RestockReminder $text) => empty($text->lead_ids))->pluck('phone_key')->unique()->values())
+            ->where('kind', RestockReminder::REMINDER)->whereNotNull('lead_ids')->orderBy('remind_on')->get(['phone_key', 'lead_ids'])
+            ->each(function (RestockReminder $first) use (&$leadIdsOf) {
+                if (! empty($first->lead_ids)) {
+                    $leadIdsOf[$first->phone_key] = $first->lead_ids;
+                }
+            });
         $craFor = $this->craPicker($phoneKeys, $day);
         $after = fn (?string $moment, RestockReminder $text) => $moment !== null && CarbonImmutable::parse($moment)->gte($text->sent_at);
 
@@ -579,6 +589,7 @@ class RestockReminders
 
             RestockReminder::create([
                 ...$text->only(['phone_key', 'phone_number', 'customer_name', 'product_id', 'products', 'covers', 'lead_ids', 'customer_type', 'run_out_on']),
+                'lead_ids' => empty($text->lead_ids) ? ($leadIdsOf[$text->phone_key] ?? null) : $text->lead_ids,
                 'remind_on' => $day->toDateString(),
                 'kind' => RestockReminder::REMINDER,
                 'user_id' => $craFor($text->phone_key, $text->coveredItems()[0]['name'] ?? null, $text->user_id),
