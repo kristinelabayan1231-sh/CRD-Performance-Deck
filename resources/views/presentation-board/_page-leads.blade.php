@@ -18,6 +18,7 @@
         ['Texted or catered', $plTotals['reached'], $plPct($plTotals['reached'], $plTotals['set_aside'])],
         ['Replied to the text', $plTotals['replied'], $plPct($plTotals['replied'], $plTotals['reached']).' of reached'],
         ['Reordered through a CRA', $plTotals['via_cra'], $peso($plTotals['via_cra_sales'])],
+        ['Confirmed from our texts', $plTotals['from_texts'] ?? 0, $peso($plTotals['from_texts_sales'] ?? 0)],
     ];
 @endphp
 
@@ -78,7 +79,7 @@
                     <span>{{ $plLabel }}<span class="pl-track"><i style="width: {{ $plWidth($plValue, $plTotals['set_aside']) }}%"></i></span><span><b>{{ $number($plValue) }}</b> {{ $plOf }}</span></span>
                 @endforeach
             </span>
-            <span class="pl-mut">{{ $number($plTotals['own']) }} more bought again on their own, through other sellers, without being reached.</span>
+            <span class="pl-mut">@if (($plTotals['from_texts'] ?? 0) > 0){{ $number($plTotals['from_texts']) }} confirmed {{ $plTotals['from_texts'] === 1 ? 'order' : 'orders' }} from our texts came from these leads, also counted in the texting section above. @endif{{ $number($plTotals['own']) }} more bought again on their own, through other sellers, without being reached.</span>
         </div>
     </div>
 

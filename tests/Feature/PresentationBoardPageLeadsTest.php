@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\ExclusiveListLead;
 use App\Models\ExclusivePageLead;
 use App\Models\Lead;
+use App\Models\OrderDraft;
 use App\Models\PancakeOrder;
 use App\Models\RestockReminder;
 use App\Models\Role;
@@ -79,13 +80,14 @@ class PresentationBoardPageLeadsTest extends TestCase
 
     public function test_each_lead_is_followed_from_set_aside_to_bought_again(): void
     {
-        // Listed and texted after the split, replied, then bought through a CRA.
+        // Listed and texted after the split, replied, then bought through a CRA: made on the site, so confirmed from the text.
         $sold = $this->pageLead('9170000001', $this->regina);
         ExclusiveListLead::create(['user_id' => $this->regina->id, 'list_date' => '2026-11-04', 'lead_id' => $sold->id, 'source' => 'page']);
         $text = $this->text('9170000001', '2026-12-05 09:00');
         SmsReply::create(['user_id' => $this->regina->id, 'restock_reminder_id' => $text->id, 'phone_key' => '9170000001', 'phone_number' => '09170000001',
             'body' => 'Yes', 'kind' => SmsReply::YES, 'received_at' => CarbonImmutable::parse('2026-12-05 10:00', 'Asia/Manila')->utc()]);
-        $this->order('9170000001', '2026-12-06 09:00', 1000, 'CRD REJ');
+        $made = $this->order('9170000001', '2026-12-06 09:00', 1000, 'CRD REJ');
+        OrderDraft::create(['pancake_order_id' => $made->pancake_order_id, 'phone_key' => '9170000001', 'user_id' => $this->regina->id, 'data' => []]);
         // Catered on her list without a text.
         $catered = $this->pageLead('9170000002', $this->regina);
         $catered->forceFill(['processed_at' => now()])->save();
@@ -102,7 +104,7 @@ class PresentationBoardPageLeadsTest extends TestCase
         $built = app(PresentationBoardPageLeads::class)->build();
 
         $page = collect($built['pages'])->firstWhere('id', self::PAGE);
-        $this->assertSame(['set_aside' => 3, 'listed' => 2, 'reached' => 2, 'replied' => 1, 'via_cra' => 1, 'via_cra_sales' => 1000.0, 'own' => 1, 'untouched' => 1],
+        $this->assertSame(['set_aside' => 3, 'listed' => 2, 'reached' => 2, 'replied' => 1, 'via_cra' => 1, 'via_cra_sales' => 1000.0, 'from_texts' => 1, 'from_texts_sales' => 1000.0, 'own' => 1, 'untouched' => 1],
             array_intersect_key($page, $built['totals']));
         $this->assertSame(['2025-04-10', '2025-04-10', '2026-12-03'], [$page['from'], $page['to'], $page['split_on']]);
         $this->assertSame(['set_aside' => 4, 'listed' => 2, 'reached' => 2, 'via_cra' => 1, 'own' => 1, 'untouched' => 2],

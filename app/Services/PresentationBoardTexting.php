@@ -40,6 +40,12 @@ class PresentationBoardTexting
     /** Keys per whereIn, so a long month never builds one huge query. */
     private const CHUNK = 1000;
 
+    /**
+     * An AI text that only hands the customer to a CRA (sms_ai hand_over, hand_over_other, yes_nudge): not help with
+     * the order.
+     */
+    private const HAND_OVER = '/may tatawag po/i';
+
     /** A reply answered within this many seconds was the AI's quick answer. */
     private const QUICK_SECONDS = 60;
 
@@ -118,7 +124,7 @@ class PresentationBoardTexting
 
         $texts = $this->texts($range, $cras);
         $replies = $this->replies($range, $cras);
-        $orders = $this->orders($from, $until, $replies, $cras);
+        $orders = $this->orders($from, $until, $cras);
         $backlog = $this->backlog($range, $cras);
 
         $days = [];
@@ -129,9 +135,12 @@ class PresentationBoardTexting
                 'replied' => $replies->where('day', $key)->unique('phone')->count(), 'orders' => $placed->count(), 'sales' => (float) $placed->sum('amount')];
         }
 
+        // The AI helped only when it took the order or answered the customer itself; reading the reply or handing it to a CRA is not help.
+        $orders = $this->chats($orders, $replies)->sortBy('at')->map(fn (array $order) => [...$order,
+            'ai' => $order['full'] || collect($order['chat'])->contains(fn (array $message) => $message[1] === 'a' && ! preg_match(self::HAND_OVER, $message[2]))])->values();
         $helped = $orders->where('ai', true)->values();
         $read = $replies->where('ai', true);
-        $quick = $read->where('quick', true);
+        $quick = $read->where('quick', true)->where('kind', '!=', SmsReply::STOP);
         $wants = $replies->where('label', self::REPLY_LABELS[SmsReply::YES]);
         $reasons = $this->reasons($replies);
         $calls = $this->calls($range);
@@ -160,7 +169,7 @@ class PresentationBoardTexting
                 'read' => $read->count(),
                 'read_customers' => $read->unique('phone')->count(),
                 'quick' => $quick->count(),
-                'quick_stops' => $quick->where('kind', SmsReply::STOP)->count(),
+                'quick_stops' => $read->where('quick', true)->where('kind', SmsReply::STOP)->count(),
                 'late' => $quick->where('late', true)->count(),
                 'cost' => round((float) array_sum(array_column($calls, 2)), 4),
             ],
@@ -171,10 +180,10 @@ class PresentationBoardTexting
         return ['summary' => $summary, 'details' => [
             'orders' => $orders->sortByDesc('at')->map(fn (array $order) => [...$row($order), 'what' => $order['what'], 'sent' => $order['sent'], 'ord' => $order['at']->format('M j, g:i A'),
                 'items' => $order['items'], 'amt' => $order['amount'], 'st' => $order['status'], 'ai' => $order['ai'], 'back' => $order['returned']])->values(),
-            'chats' => $this->chats($helped, $replies)->map(fn (array $order) => [...$row($order), 'full' => $order['full'], 'ord' => $order['at']->format('M j, g:i A'),
+            'chats' => $helped->sortByDesc('at')->map(fn (array $order) => [...$row($order), 'full' => $order['full'], 'ord' => $order['at']->format('M j, g:i A'),
                 'items' => $order['items'], 'amt' => $order['amount'], 'st' => $order['status'], 'chat' => $order['chat']])->values(),
             'replies' => $replies->map(fn (array $reply) => [...$row($reply), 'id' => $reply['customer'], 'at' => $reply['at']->format('M j, g:i A'), 'k' => $reply['label'], 'b' => self::shown($reply['body']),
-                'ai' => $reply['ai'], 'q' => $reply['quick'], 'late' => $reply['late']])->values(),
+                'ai' => $reply['ai'], 'q' => $reply['quick'] && $reply['kind'] !== SmsReply::STOP, 'late' => $reply['late']])->values(),
             'why' => $reasons->map(fn (array $reply) => [...$row($reply), 'at' => $reply['at']->format('M j, g:i A'), 'b' => self::shown($reply['body']), 'k' => SmsNoOrderReason::LABELS[$reply['reason']], 'stop' => $reply['stop']])->values(),
             'steps' => $this->steps($texts['steps'], $replies, $orders, $until),
             'cras' => $this->perCra($texts['cras'], $replies, $orders),
@@ -279,13 +288,13 @@ class PresentationBoardTexting
     }
 
     /**
-     * The confirmed orders of the range that a CRA account sold, under the last text sent before each, oldest first.
+     * The confirmed orders of the range that a CRA account sold, under the text Orders Confirmed matched each to (a
+     * website order after a yes may come up to WEBSITE_DAYS later), oldest first.
      *
-     * @param  Collection<int, array<string, mixed>>  $replies
      * @param  Collection<int, User>  $cras
      * @return Collection<int, array<string, mixed>>
      */
-    private function orders(CarbonImmutable $from, CarbonImmutable $until, Collection $replies, Collection $cras): Collection
+    private function orders(CarbonImmutable $from, CarbonImmutable $until, Collection $cras): Collection
     {
         $tz = config('segmentation.timezone');
         $accounts = ConversionBreakdown::accounts(LeadGenerator::crasBetween($from->startOfDay(), $until->startOfDay()));
@@ -300,16 +309,15 @@ class PresentationBoardTexting
         $texts = collect();
         foreach ($sold->pluck('phone_key')->unique()->chunk(self::CHUNK) as $phones) {
             $texts = $texts->concat(RestockReminder::where('status', RestockReminder::SENT)->whereIn('phone_key', $phones->all())
-                ->whereBetween('sent_at', [$from->utc()->subDays(SmsOrdersFromTexts::DAYS), $until->utc()])
+                ->whereBetween('sent_at', [$from->utc()->subDays(SmsOrdersFromTexts::WEBSITE_DAYS), $until->utc()])
                 ->orderBy('sent_at')->toBase()->get(['id', 'user_id', 'phone_key', 'customer_name', 'kind', 'follow_up_number', 'sent_at']));
         }
         $texts = $texts->groupBy('phone_key');
-        $readBy = $replies->where('ai', true)->groupBy('phone');
 
-        return $sold->map(function (PancakeOrder $order) use ($texts, $confirmed, $readBy, $cras, $tz) {
+        return $sold->map(function (PancakeOrder $order) use ($texts, $confirmed, $cras, $tz) {
             $at = CarbonImmutable::parse($order->ordered_at);
             $text = ($texts[$order->phone_key] ?? collect())
-                ->last(fn ($sent) => $at->gte(CarbonImmutable::parse($sent->sent_at, 'UTC')) && $at->lte(CarbonImmutable::parse($sent->sent_at, 'UTC')->addDays(SmsOrdersFromTexts::DAYS)));
+                ->last(fn ($sent) => CarbonImmutable::parse($sent->sent_at, 'UTC')->equalTo($confirmed[(string) $order->pancake_order_id]['texted_at']));
             if (! $text) {
                 return null;
             }
@@ -330,17 +338,16 @@ class PresentationBoardTexting
                 'amount' => $order->sales(),
                 'status' => self::statusLabel($order->status_name),
                 'returned' => str_starts_with((string) $order->status_name, 'return'),
-                'ai' => ($readBy[$order->phone_key] ?? collect())->contains(fn (array $reply) => $reply['at']->gte($sentAt) && $reply['at']->lte($at)),
-                'full' => $confirmed[(string) $order->pancake_order_id] === 'ai',
+                'full' => $confirmed[(string) $order->pancake_order_id]['source'] === 'ai',
             ];
         })->filter()->values();
     }
 
     /**
-     * The Orders Confirmed orders of the range, canceled left out: order id => source. A week at a time, so a busy
-     * month's texts are never all in memory at once.
+     * The Orders Confirmed orders of the range, canceled left out: order id => its source and the text it came from. A
+     * week at a time, so a busy month's texts are never all in memory at once.
      *
-     * @return array<string, string>
+     * @return array<string, array{source: string, texted_at: CarbonImmutable}>
      */
     private function confirmed(CarbonImmutable $from, CarbonImmutable $until): array
     {
@@ -348,7 +355,7 @@ class PresentationBoardTexting
         for ($start = $from->startOfDay(); $start->lte($until); $start = $start->addWeek()) {
             foreach ($this->fromTexts->between(null, $start, $start->addDays(6)->min($until->startOfDay())) as $order) {
                 if (! $order['canceled'] && $order['ordered_at']->lte($until)) {
-                    $found[$order['order_id']] = $order['source'];
+                    $found[$order['order_id']] = ['source' => $order['source'], 'texted_at' => $order['texted_at']];
                 }
             }
         }
@@ -456,7 +463,7 @@ class PresentationBoardTexting
     }
 
     /**
-     * The conversation behind each order the AI helped with, from our text to the order, oldest first.
+     * The conversation behind each order, from our text to the order: the customer's replies and the AI's texts.
      *
      * @param  Collection<int, array<string, mixed>>  $orders
      * @param  Collection<int, array<string, mixed>>  $replies
