@@ -48,6 +48,7 @@ use App\Http\Controllers\OrdersConfirmedController;
 use App\Http\Controllers\PancakeAccountController;
 use App\Http\Controllers\PancakeInboxController;
 use App\Http\Controllers\PancakePageController;
+use App\Http\Controllers\PancakeReadyController;
 use App\Http\Controllers\PancakeReservationController;
 use App\Http\Controllers\PcReportController;
 use App\Http\Controllers\PresentationBoardController;
@@ -192,6 +193,13 @@ Route::middleware(['auth', EnsureUserIsActive::class])->group(function () {
         Route::post('/sync', [PancakeInboxController::class, 'sync'])->middleware('throttle:12,1')->name('sync');
         Route::get('/{pancakeInboxChat}/chat', [PancakeInboxController::class, 'chat'])->middleware('throttle:60,1')->name('chat');
         Route::get('/{pancakeInboxChat}/info', [PancakeInboxController::class, 'info'])->middleware('throttle:60,1')->name('info');
+        // Ready to Order: chats marked ready in the Inbox, Create order (the AI agent isn't connected yet).
+        Route::post('/{pancakeInboxChat}/ready', [PancakeReadyController::class, 'mark'])->name('ready.mark');
+        Route::get('/ready', [PancakeReadyController::class, 'index'])->name('ready.index');
+        Route::post('/ready/{pancakeReadyOrder}/draft', [PancakeReadyController::class, 'draft'])->name('ready.draft');
+        Route::post('/ready/{pancakeReadyOrder}/create', [PancakeReadyController::class, 'create'])->middleware('throttle:10,1')->name('ready.create');
+        Route::post('/ready/{pancakeReadyOrder}/not-interested', [PancakeReadyController::class, 'notInterested'])->name('ready.not-interested');
+        Route::post('/ready/{pancakeReadyOrder}/remove', [PancakeReadyController::class, 'remove'])->name('ready.remove');
     });
 
     Route::prefix('call-recordings')->name('call-recordings.')->middleware('can:call_recordings.view')->group(function () {

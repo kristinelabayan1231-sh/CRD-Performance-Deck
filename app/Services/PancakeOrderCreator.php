@@ -45,12 +45,22 @@ class PancakeOrderCreator
      */
     public function prefill(string $phoneKey, RestockReminder $latest): array
     {
+        return $this->prefillFor($phoneKey, $latest->customer_name);
+    }
+
+    /**
+     * The form for a new order from the customer's last Pancake order, with $name (else the last order's) as the customer.
+     *
+     * @return array<string, mixed>
+     */
+    public function prefillFor(string $phoneKey, ?string $name): array
+    {
         $order = $this->pancake->latestOrderForPhone($phoneKey);
         $address = $order['shipping_address'] ?? [];
         $location = collect([$address['commnue_name'] ?? null, $address['district_name'] ?? null, $address['province_name'] ?? null])->filter()->join(', ');
 
         return [
-            'bill_full_name' => (string) ($latest->customer_name ?: ($order['bill_full_name'] ?? '')),
+            'bill_full_name' => (string) ($name ?: ($order['bill_full_name'] ?? '')),
             'bill_phone_number' => '0'.$phoneKey,
             'address' => (string) ($address['address'] ?? ''),
             'province_id' => $address['province_id'] ?? null,
@@ -97,7 +107,7 @@ class PancakeOrderCreator
      * @param  array{conversation_id: string, post_id: ?string, customer_id: ?string}|null  $chat
      * @return array<string, mixed>
      */
-    public function body(OrderDraft $draft, User $cra, ?array $chat = null): array
+    public function body(OrderDraft $draft, User $cra, ?array $chat = null, bool $exclusiveTag = true): array
     {
         $data = $draft->data;
         $sellerId = self::sellerIdFor($cra);
@@ -126,7 +136,7 @@ class PancakeOrderCreator
             'status' => 0,
             'received_at_shop' => false,
             'assigning_seller_id' => $sellerId,
-            'tags' => array_values(array_filter([$cra->exclusive_tag_id ? (int) $cra->exclusive_tag_id : null, self::crdTagId($draft)])) ?: null,
+            'tags' => array_values(array_filter([$exclusiveTag && $cra->exclusive_tag_id ? (int) $cra->exclusive_tag_id : null, self::crdTagId($draft)])) ?: null,
             'note' => $data['note'] ?? null,
             'note_print' => $data['note_print'] ?? null,
             'total_discount' => ($data['discount'] ?? 0) > 0 ? (int) $data['discount'] : null,
@@ -135,13 +145,16 @@ class PancakeOrderCreator
     }
 
     /**
-     * Make the draft's order in Pancake POS, check what Pancake saved and mark the customer reordered.
+     * Make the draft's order in Pancake POS, check what Pancake saved and mark the customer reordered. $chat links it to
+     * that Messenger chat (Pancake Chats knows it); without it, the chat of their newest order on the page is used.
+     * Without $exclusiveTag the CRA's exclusive POS tag stays off (an order from a page chat, not her exclusive list).
      *
+     * @param  array{conversation_id: string, post_id: ?string, customer_id: ?string}|null  $chat
      * @return array{order_id: string, warnings: list<string>}
      *
      * @throws RuntimeException when it can't be made (nothing is created then) or Pancake refuses it
      */
-    public function create(OrderDraft $draft, User $by): array
+    public function create(OrderDraft $draft, User $by, ?array $chat = null, bool $exclusiveTag = true): array
     {
         $cra = $draft->cra;
         if ($draft->created_in_pancake_at) {
@@ -158,8 +171,8 @@ class PancakeOrderCreator
         }
 
         $pageId = $draft->data['page_id'] ?? null;
-        $chat = $pageId ? $this->pancake->chatLinkFor($draft->phone_key, (string) $pageId) : null;
-        $saved = $this->pancake->createOrder($this->body($draft, $cra, $chat));
+        $chat ??= $pageId ? $this->pancake->chatLinkFor($draft->phone_key, (string) $pageId) : null;
+        $saved = $this->pancake->createOrder($this->body($draft, $cra, $chat, $exclusiveTag));
         $orderId = (string) ($saved['display_id'] ?? $saved['system_id'] ?? $saved['id']);
         $draft->update(['pancake_order_id' => $orderId, 'created_in_pancake_at' => now(), 'created_by' => $by->id, 'error' => null]);
 
@@ -167,7 +180,7 @@ class PancakeOrderCreator
         if (($saved['assigning_seller']['id'] ?? null) !== self::sellerIdFor($cra)) {
             $warnings[] = 'the seller isn\'t '.$cra->pancake_name;
         }
-        if ($cra->exclusive_tag_id && ! in_array((int) $cra->exclusive_tag_id, PancakeClient::tagIds($saved), true)) {
+        if ($exclusiveTag && $cra->exclusive_tag_id && ! in_array((int) $cra->exclusive_tag_id, PancakeClient::tagIds($saved), true)) {
             $warnings[] = 'her POS tag is missing';
         }
         if (! in_array(self::crdTagId($draft), PancakeClient::tagIds($saved), true)) {

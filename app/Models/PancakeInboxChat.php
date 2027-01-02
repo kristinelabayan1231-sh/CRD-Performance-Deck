@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 /**
  * A Pancake conversation shown in Pancake Chats → Inbox: the customer has a phone number in the chat and a delivered
@@ -34,6 +35,16 @@ class PancakeInboxChat extends Model
     public function page(): BelongsTo
     {
         return $this->belongsTo(PancakePage::class, 'page_id', 'page_id');
+    }
+
+    /**
+     * Its place on Ready to Order while it waits there.
+     *
+     * @return HasOne<PancakeReadyOrder, $this>
+     */
+    public function openReady(): HasOne
+    {
+        return $this->hasOne(PancakeReadyOrder::class)->ofMany(['id' => 'max'], fn ($query) => $query->where('status', PancakeReadyOrder::OPEN));
     }
 
     /**
