@@ -46,6 +46,7 @@ use App\Http\Controllers\OrderDatabaseController;
 use App\Http\Controllers\OrderIssueRecheckController;
 use App\Http\Controllers\OrdersConfirmedController;
 use App\Http\Controllers\PancakeAccountController;
+use App\Http\Controllers\PancakeInboxController;
 use App\Http\Controllers\PancakePageController;
 use App\Http\Controllers\PancakeReservationController;
 use App\Http\Controllers\PcReportController;
@@ -180,6 +181,15 @@ Route::middleware(['auth', EnsureUserIsActive::class])->group(function () {
         Route::get('/', [CraScheduleController::class, 'index'])->name('index');
         Route::get('/peek', [CraScheduleController::class, 'peek'])->name('peek');
         Route::put('/', [CraScheduleController::class, 'update'])->middleware('can:on_duty.manage')->name('update');
+    });
+
+    // Pancake Chats → Inbox: read only for now; the list syncs only while the page is open.
+    Route::prefix('pancake-chats')->name('pancake-chats.')->middleware('can:pancake_chats.view')->group(function () {
+        Route::get('/', [PancakeInboxController::class, 'index'])->name('index');
+        Route::get('/rows', [PancakeInboxController::class, 'rows'])->name('rows');
+        Route::post('/sync', [PancakeInboxController::class, 'sync'])->middleware('throttle:12,1')->name('sync');
+        Route::get('/{pancakeInboxChat}/chat', [PancakeInboxController::class, 'chat'])->middleware('throttle:60,1')->name('chat');
+        Route::get('/{pancakeInboxChat}/info', [PancakeInboxController::class, 'info'])->middleware('throttle:60,1')->name('info');
     });
 
     Route::prefix('call-recordings')->name('call-recordings.')->middleware('can:call_recordings.view')->group(function () {
