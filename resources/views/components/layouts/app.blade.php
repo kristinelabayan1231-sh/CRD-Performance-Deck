@@ -28,6 +28,7 @@
         'exclusive' => ['name' => 'Exclusive Leads', 'icon' => 'exclusive', 'items' => [
             ['Exclusive Lead Tracker', route('exclusive-leads.index'), (request()->routeIs('exclusive-leads.*') && ! request()->routeIs('exclusive-leads.dashboard')) || ($smsOnExclusive && request()->routeIs('sms-reminders.*')), $user->can('exclusive_leads.view'), 'star'],
             ['Exclusive Leads Dashboard', route('exclusive-leads.dashboard'), request()->routeIs('exclusive-leads.dashboard'), $user->can('exclusive_leads.view_all'), 'grid'],
+            ['Pancake Chats', route('pancake-chats.index'), request()->routeIs('pancake-chats.*'), $user->can('pancake_chats.view'), 'chat'],
         ]],
         'orders' => ['name' => 'Orders & Tracking', 'icon' => 'orders', 'items' => [
             ['CVR Tracker', route('cvr-tracker.index'), request()->routeIs('cvr-tracker.*'), $user->can('cvr_tracker.view'), 'trend'],

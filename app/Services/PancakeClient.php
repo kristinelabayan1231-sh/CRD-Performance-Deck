@@ -36,6 +36,12 @@ class PancakeClient
     private const CHANGE_FIELDS = ['id', 'display_id', 'tags', 'status', 'status_name', 'assigning_seller', 'total_price', 'total_discount', 'items', 'inserted_at', 'bill_phone_number', 'note',
         'page_id', 'account', 'account_name'];
 
+    /** Conversation fields Pancake Chats → Inbox reads (inboxConversations). */
+    private const INBOX_FIELDS = 'id,tags,seen,from,snippet,updated_at,last_sent_by,has_phone,recent_phone_numbers';
+
+    /** Pages read at once by inboxConversations. */
+    private const INBOX_PARALLEL = 10;
+
     /**
      * Chat → Analytics → Engagements → Customer engagement for one day, per
      * staff account, summed over every active page in Settings → Pancake Pages.
@@ -161,6 +167,146 @@ class PancakeClient
         } while (count($batch) >= 200);
 
         return $conversations;
+    }
+
+    /**
+     * Pancake Chats → Inbox: each page's conversations changed from its time in $since (unix seconds, by page_id) to
+     * $until, newest first, at most $maxPerPage a page. Only the fields the inbox shows are asked for: a full page of
+     * 200 conversations is about 3.5 MB (tag and assignee histories), trimmed it is about 0.2 MB. Pages are read
+     * INBOX_PARALLEL at a time so memory stays small; a page Pancake refuses (an expired token) is named in failed.
+     *
+     * @param  iterable<PancakePage>  $pages
+     * @param  array<string, int>  $since
+     * @return array{conversations: array<string, list<array{id: string, name: ?string, phone_keys: list<string>, snippet: ?string, updated_at: ?string, seen: bool, from_customer: bool, tags: list<string>}>>, failed: array<string, string>}
+     */
+    public function inboxConversations(iterable $pages, array $since, int $until, int $maxPerPage = 200): array
+    {
+        $result = ['conversations' => [], 'failed' => []];
+
+        foreach (collect($pages)->chunk(self::INBOX_PARALLEL) as $chunk) {
+            $responses = Http::pool(fn (Pool $pool) => $chunk->map(fn (PancakePage $page) => $pool->as($page->page_id)
+                ->acceptJson()->timeout(20)
+                ->get($this->inboxConversationsUrl($page), $this->inboxConversationsQuery($page, $since[$page->page_id] ?? $until - 3600, $until, 1)))->all());
+
+            foreach ($chunk as $page) {
+                $response = $responses[$page->page_id] ?? null;
+                $pageNumber = 1;
+                $rows = [];
+
+                while (true) {
+                    if (! $response instanceof Response || $response->failed() || ! $response->json('success')) {
+                        $result['failed'][$page->page_id] = $response instanceof Response
+                            ? (string) ($response->json('message') ?? 'Pancake didn\'t answer properly (HTTP '.$response->status().')')
+                            : 'No answer from Pancake';
+                        break;
+                    }
+
+                    $batch = $response->json('conversations') ?? [];
+                    foreach ($batch as $conversation) {
+                        $rows[] = $this->inboxConversation($conversation);
+                    }
+
+                    if (count($batch) < 200 || count($rows) >= $maxPerPage) {
+                        break;
+                    }
+
+                    $pageNumber++;
+                    $response = rescue(fn () => Http::acceptJson()->timeout(20)
+                        ->get($this->inboxConversationsUrl($page), $this->inboxConversationsQuery($page, $since[$page->page_id] ?? $until - 3600, $until, $pageNumber)), null, false);
+                }
+
+                if (! isset($result['failed'][$page->page_id])) {
+                    $result['conversations'][$page->page_id] = array_slice($rows, 0, $maxPerPage);
+                }
+            }
+
+            unset($responses);
+        }
+
+        return $result;
+    }
+
+    /**
+     * A conversation's latest messages, oldest first: Pancake sends 30 at a time, and with $loaded (how many are
+     * already shown) the 30 before those. Pancake sends the text as HTML with original_message as typed.
+     *
+     * @return list<array{id: string, text: string, at: ?string, from_page: bool, by: ?string, attachments: list<array{type: string, url: ?string}>}>
+     *
+     * @throws RuntimeException when Pancake can't be read
+     */
+    public function conversationMessages(PancakePage $page, string $conversationId, int $loaded = 0): array
+    {
+        $response = Http::acceptJson()->timeout(20)->retry(2, 500, throw: false)
+            ->get(rtrim(config('services.pancake.chat_url'), '/')."/pages/{$page->page_id}/conversations/".rawurlencode($conversationId).'/messages', array_filter([
+                'page_access_token' => $page->access_token,
+                'current_count' => $loaded ?: null,
+            ]));
+
+        if ($response->failed() || ! $response->json('success')) {
+            throw new RuntimeException('Pancake didn\'t send this chat ('.($response->json('message') ?? 'HTTP '.$response->status()).').');
+        }
+
+        return collect($response->json('messages') ?? [])
+            ->reject(fn (array $message) => $message['is_removed'] ?? false)
+            ->sortBy(fn (array $message) => (string) ($message['inserted_at'] ?? ''))
+            ->map(fn (array $message) => [
+                'id' => (string) ($message['id'] ?? ''),
+                'text' => trim((string) ($message['original_message'] ?? '') ?: html_entity_decode(strip_tags(str_replace(['<br>', '<br/>', '<br />', '</div>', '</p>'], "\n", (string) ($message['message'] ?? ''))), ENT_QUOTES | ENT_HTML5)),
+                'at' => $message['inserted_at'] ?? null,
+                'from_page' => (string) ($message['from']['id'] ?? '') === (string) $page->page_id,
+                'by' => ($message['from']['admin_name'] ?? null) ?: null,
+                'attachments' => collect($message['attachments'] ?? [])->map(fn (array $attachment) => [
+                    'type' => (string) ($attachment['type'] ?? 'file'),
+                    'url' => is_string($attachment['url'] ?? null) && str_starts_with($attachment['url'], 'https://') ? $attachment['url'] : null,
+                ])->values()->all(),
+            ])->values()->all();
+    }
+
+    private function inboxConversationsUrl(PancakePage $page): string
+    {
+        return rtrim(config('services.pancake.chat_url'), '/')."/pages/{$page->page_id}/conversations";
+    }
+
+    /**
+     * @return array<string, int|string|null>
+     */
+    private function inboxConversationsQuery(PancakePage $page, int $since, int $until, int $pageNumber): array
+    {
+        return [
+            'page_access_token' => $page->access_token,
+            'since' => $since,
+            'until' => $until,
+            'page_number' => $pageNumber,
+            // Ordering by update makes since/until filter by update time, newest first.
+            'order_by' => 'updated_at',
+            'fields' => self::INBOX_FIELDS,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $conversation
+     * @return array{id: string, name: ?string, phone_keys: list<string>, snippet: ?string, updated_at: ?string, seen: bool, from_customer: bool, tags: list<string>}
+     */
+    private function inboxConversation(array $conversation): array
+    {
+        $customerId = (string) ($conversation['from']['id'] ?? '');
+
+        return [
+            'id' => (string) ($conversation['id'] ?? ''),
+            'name' => ($conversation['from']['name'] ?? null) ?: null,
+            'phone_keys' => ($conversation['has_phone'] ?? false) ? collect($conversation['recent_phone_numbers'] ?? [])
+                ->map(fn ($phone) => LeadGenerator::normalizePhone((string) (is_array($phone) ? ($phone['phone_number'] ?? '') : $phone)))
+                ->filter(fn (string $key) => strlen($key) === 10)
+                ->unique()->values()->all() : [],
+            'snippet' => ($conversation['snippet'] ?? null) ?: null,
+            'updated_at' => $conversation['updated_at'] ?? null,
+            'seen' => (bool) ($conversation['seen'] ?? false),
+            // The customer wrote last when the last sender is the chat's customer (not a page admin, bot or broadcast).
+            'from_customer' => $customerId !== '' && (string) ($conversation['last_sent_by']['id'] ?? '') === $customerId,
+            'tags' => collect($conversation['tags'] ?? [])
+                ->map(fn ($tag) => strtoupper(trim((string) (is_array($tag) ? ($tag['text'] ?? '') : $tag))))
+                ->filter()->unique()->values()->all(),
+        ];
     }
 
     /**

@@ -12,6 +12,7 @@ import { initActualIncome } from './actual-income';
 import { initMonthlyCost } from './monthly-cost';
 import { initPageLoader } from './page-loader';
 import { initPageSkin } from './page-skin';
+import { initPancakeInbox } from './pancake-inbox';
 import { initPcReport, initProductGroups } from './pc-report';
 import { initPoster } from './poster';
 import { initPresentationBoard } from './presentation-board';
@@ -65,4 +66,5 @@ document.addEventListener('DOMContentLoaded', () => {
     initProductPerformance();
     initProductTargetMarket();
     initPageSkin();
+    initPancakeInbox();
 });

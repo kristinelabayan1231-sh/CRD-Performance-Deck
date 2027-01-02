@@ -95,6 +95,9 @@ $modules = [
         'sms_ai.manage' => 'Settings → SMS Reminders → AI follow-up agent (trackers, what it answers on its own, monthly spend limit) and CRA shifts (turn the AI on or off per CRA, set shift times)',
         'sms_ai.simulate' => 'Conversations → Simulation: test a made-up chat with the AI agent (no real text is sent)',
     ],
+    'Pancake Chats' => [
+        'pancake_chats.view' => 'Open Pancake Chats → Inbox: every active page\'s chats with customers who have a phone number and a delivered order, their latest messages and orders (read only: replies are sent in Pancake)',
+    ],
     'On Duty' => [
         'on_duty.view' => 'See who is on duty and off today (the list behind the sidebar\'s "CRA on duty") and every CRA\'s schedule (CRA Schedule)',
         'on_duty.manage' => 'Change any CRA\'s day in the CRA Schedule (Absent / Leave, Rest Day or on duty), past days included',
