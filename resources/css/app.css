@@ -1596,3 +1596,12 @@ html[data-theme="dark"] body .inbox-tab.inbox-tab[aria-selected="true"] {
 html[data-theme="dark"] body .ready-row.ready-row[aria-current="true"] {
     background-color: #3a3112 !important;
 }
+
+/* Pancake Chats → Settings switches: in the dark theme an "on" switch is a gold track with a black knob. */
+html[data-theme="dark"] body input:checked + .switch-track.switch-track {
+    background-color: #ffc21a !important;
+}
+
+html[data-theme="dark"] body input:checked ~ .switch-knob.switch-knob {
+    background-color: #111111 !important;
+}

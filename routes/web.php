@@ -46,11 +46,13 @@ use App\Http\Controllers\OrderDatabaseController;
 use App\Http\Controllers\OrderIssueRecheckController;
 use App\Http\Controllers\OrdersConfirmedController;
 use App\Http\Controllers\PancakeAccountController;
+use App\Http\Controllers\PancakeChatSettingsController;
 use App\Http\Controllers\PancakeInboxController;
 use App\Http\Controllers\PancakePageController;
 use App\Http\Controllers\PancakeReadyController;
 use App\Http\Controllers\PancakeReservationController;
 use App\Http\Controllers\PancakeShortcutController;
+use App\Http\Controllers\PancakeTrialController;
 use App\Http\Controllers\PcReportController;
 use App\Http\Controllers\PresentationBoardController;
 use App\Http\Controllers\PresentationBoardCustomersController;
@@ -208,6 +210,21 @@ Route::middleware(['auth', EnsureUserIsActive::class])->group(function () {
         Route::post('/shortcuts/import', [PancakeShortcutController::class, 'import'])->middleware('throttle:10,1')->name('shortcuts.import');
         Route::put('/shortcuts/{pancakeShortcut}', [PancakeShortcutController::class, 'update'])->name('shortcuts.update');
         Route::delete('/shortcuts/{pancakeShortcut}', [PancakeShortcutController::class, 'destroy'])->name('shortcuts.destroy');
+        // Trial: a page's AI trial (daily checks, Turn the AI off) and Review drafts; Settings: pages' AI mode, AI
+        // shortcuts, rules. The AI agent isn't connected yet.
+        Route::get('/trial', [PancakeTrialController::class, 'index'])->name('trial.index');
+        Route::post('/trial', [PancakeTrialController::class, 'start'])->middleware('can:pancake_chats.ai_manage')->name('trial.start');
+        Route::post('/trial/{pancakeAiTrial}/off', [PancakeTrialController::class, 'turnOff'])->middleware('can:pancake_chats.ai_manage')->name('trial.off');
+        Route::post('/trial/{pancakeAiTrial}/checks', [PancakeTrialController::class, 'saveChecks'])->middleware('can:pancake_chats.ai_manage')->name('trial.checks');
+        Route::post('/drafts/{pancakeAiDraft}/right', [PancakeTrialController::class, 'markRight'])->name('drafts.right');
+        Route::post('/drafts/{pancakeAiDraft}/wrong', [PancakeTrialController::class, 'markWrong'])->name('drafts.wrong');
+        Route::post('/drafts/{pancakeAiDraft}/undo', [PancakeTrialController::class, 'undo'])->name('drafts.undo');
+        Route::get('/settings', [PancakeChatSettingsController::class, 'pages'])->name('settings.pages');
+        Route::put('/settings', [PancakeChatSettingsController::class, 'savePages'])->middleware('can:pancake_chats.ai_manage')->name('settings.pages.save');
+        Route::get('/settings/shortcuts', [PancakeChatSettingsController::class, 'shortcuts'])->name('settings.shortcuts');
+        Route::put('/settings/shortcuts', [PancakeChatSettingsController::class, 'saveShortcuts'])->middleware('can:pancake_chats.ai_manage')->name('settings.shortcuts.save');
+        Route::get('/settings/rules', [PancakeChatSettingsController::class, 'rules'])->name('settings.rules');
+        Route::put('/settings/rules', [PancakeChatSettingsController::class, 'saveRules'])->middleware('can:pancake_chats.ai_manage')->name('settings.rules.save');
     });
 
     Route::prefix('call-recordings')->name('call-recordings.')->middleware('can:call_recordings.view')->group(function () {
