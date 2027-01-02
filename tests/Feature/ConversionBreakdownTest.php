@@ -73,6 +73,15 @@ class ConversionBreakdownTest extends TestCase
         PancakePage::create(['name' => 'Trusted Eye Care', 'page_id' => '1001', 'access_token' => 'page-token']);
 
         Http::fake(function (Request $request) {
+            // One order opened by number: Pancake answers with no permission when it has no such order.
+            if (preg_match('#/orders/(\d+)\?#', $request->url(), $match)) {
+                $order = collect($this->current)->first(fn (array $order) => (string) ($order['display_id'] ?? $order['id']) === $match[1]);
+
+                return $order
+                    ? Http::response(['success' => true, 'data' => [...$order, 'id' => $match[1]]])
+                    : Http::response(['success' => false, 'message' => 'You do not have permission to view this order']);
+            }
+
             return match (true) {
                 str_contains($request->url(), 'updateStatus=updated_at') => Http::response(['success' => true, 'total_pages' => 1, 'data' => $this->changed]),
                 str_contains($request->url(), 'search=') => $this->searchDown
