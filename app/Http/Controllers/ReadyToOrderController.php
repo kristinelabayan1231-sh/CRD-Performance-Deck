@@ -16,6 +16,7 @@ use App\Services\PancakeCustomerPanel;
 use App\Services\PancakeOrderCreator;
 use App\Services\SmsConversations;
 use App\Services\SmsReservations;
+use App\Support\OrderDraftForm;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -212,65 +213,7 @@ class ReadyToOrderController extends Controller
         abort_unless($latest->user_id === $request->user()->id || $request->user()->can('sms_reminders.view_all'), 403);
         abort_unless($latest->cra instanceof User, 422, 'This customer has no CRA.');
 
-        $data = $request->validate([
-            'bill_full_name' => ['required', 'string', 'max:120'],
-            'bill_phone_number' => ['required', 'string', 'max:20'],
-            'address' => ['required', 'string', 'max:300'],
-            'original_address' => ['nullable', 'string', 'max:300'],
-            'province_id' => ['nullable', 'string', 'max:40'],
-            'district_id' => ['nullable', 'string', 'max:40'],
-            'commune_id' => ['nullable', 'string', 'max:40'],
-            'location' => ['nullable', 'string', 'max:200'],
-            'items' => ['array'],
-            'items.*.variation_id' => ['nullable', 'string', 'max:64'],
-            'items.*.product_id' => ['nullable', 'string', 'max:64'],
-            'items.*.name' => ['nullable', 'string', 'max:200'],
-            'items.*.quantity' => ['nullable', 'integer', 'min:0', 'max:999'],
-            'items.*.price' => ['nullable', 'integer', 'min:0', 'max:1000000'],
-            'page_id' => ['nullable', 'string', 'max:40'],
-            'warehouse_id' => ['nullable', 'string', 'max:64'],
-            'shipping_fee' => ['required', 'integer', 'min:0', 'max:100000'],
-            'free_shipping' => ['nullable', 'boolean'],
-            'discount' => ['nullable', 'integer', 'min:0', 'max:1000000'],
-            'note' => ['nullable', 'string', 'max:500'],
-            'note_print' => ['nullable', 'string', 'max:300'],
-            'crd_tag' => ['nullable', Rule::in(array_keys(PancakeOrderCreator::CRD_TAGS))],
-            'last_order' => ['nullable', 'string', 'max:40'],
-        ]);
-
-        // A product added from the list brings only its variation: its name, product and price come from Pancake.
-        $catalog = null;
-        $data['items'] = collect($data['items'] ?? [])->map(function (array $item) use (&$catalog) {
-            if (filled($item['variation_id'] ?? null) && blank($item['name'] ?? null)) {
-                $catalog ??= collect(rescue(fn () => app(PancakeClient::class)->productVariations(), [], false))->keyBy('variation_id');
-                $known = $catalog[$item['variation_id']] ?? null;
-                $item = [...$item, 'name' => $known['label'] ?? $known['name'] ?? 'Product', 'product_id' => $known['product_id'] ?? null, 'price' => $item['price'] ?? $known['price'] ?? 0];
-            }
-
-            return $item;
-        })->all();
-
-        // Free shipping: no shipping fee on the order.
-        $data['free_shipping'] = (bool) ($data['free_shipping'] ?? false);
-        if ($data['free_shipping']) {
-            $data['shipping_fee'] = 0;
-        }
-        $data['discount'] = (int) ($data['discount'] ?? 0);
-
-        $addressKept = trim($data['address']) === trim((string) ($data['original_address'] ?? ''));
-        $form = [
-            ...collect($data)->except(['items', 'original_address'])->all(),
-            // An edited address loses the last order's location ids: Pancake reads the new one.
-            'province_id' => $addressKept ? ($data['province_id'] ?? null) : null,
-            'district_id' => $addressKept ? ($data['district_id'] ?? null) : null,
-            'commune_id' => $addressKept ? ($data['commune_id'] ?? null) : null,
-            'location' => $addressKept ? ($data['location'] ?? null) : null,
-            'items' => collect($data['items'] ?? [])
-                ->filter(fn (array $item) => filled($item['variation_id'] ?? null) && (int) ($item['quantity'] ?? 0) > 0)
-                ->map(fn (array $item) => ['product_id' => $item['product_id'] ?? null, 'variation_id' => $item['variation_id'], 'name' => (string) ($item['name'] ?? 'Product'),
-                    'quantity' => (int) $item['quantity'], 'price' => (int) ($item['price'] ?? 0)])
-                ->values()->all(),
-        ];
+        $form = OrderDraftForm::form($request->validate(OrderDraftForm::rules()));
 
         $draft = OrderDraft::open()->where('phone_key', $phoneKey)->latest('id')->first()
             ?? new OrderDraft(['phone_key' => $phoneKey]);

@@ -17,8 +17,8 @@
 <div hidden data-unread-count="{{ $unread }}"></div>
 @if ($filters['tab'] === 'ai')
     <p class="px-6 py-10 text-center text-sm text-muted">The AI agent doesn't answer Pancake chats yet. Chats it handles will show here once it's on.</p>
-@elseif ($filters['tab'] === 'ready')
-    <p class="px-6 py-10 text-center text-sm text-muted">Customers who reply YES to the order request in Pancake will wait here once the AI is on.</p>
+@elseif ($filters['tab'] === 'ready' && $rows->isEmpty())
+    <p class="px-6 py-10 text-center text-sm text-muted">No chat is waiting. Open a chat and press Mark ready to order.</p>
 @elseif ($rows->isEmpty())
     <p class="px-6 py-10 text-center text-sm text-muted">{{ filled($filters['q']) || $filters['page'] || $filters['unread'] || $filters['customer'] ? 'No chats match.' : 'No chats yet. They come in from Pancake while this page is open.' }}</p>
 @else

@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\PancakeInboxChat;
 use App\Models\PancakePage;
+use App\Models\PancakeReadyOrder;
 use App\Services\LeadChat;
 use App\Services\PancakeCustomerPanel;
 use App\Services\PancakeInbox;
@@ -28,6 +29,7 @@ class PancakeInboxController extends Controller
             'filters' => $filters,
             'rows' => $inbox->rows($filters),
             'unread' => $inbox->unreadCount($filters),
+            'readyCount' => PancakeReadyOrder::open()->count(),
             'pages' => PancakePage::active()->orderBy('name')->get(['page_id', 'name']),
             'pageNames' => $this->pageNames(),
             'failed' => $inbox->failedPages(),

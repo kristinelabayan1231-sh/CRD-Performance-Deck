@@ -1,6 +1,6 @@
 @props(['title' => 'Pancake Chats'])
 
-{{-- Pancake Chats' own shell: its own rail (Inbox; later Ready to order, Trial, Settings) and the module switcher top
+{{-- Pancake Chats' own shell: its own rail (Inbox, Ready to order; later Trial, Settings) and the module switcher top
      left, back to the Performance Deck. The page fills the window below the top bar. --}}
 @php($user = auth()->user())
 <!DOCTYPE html>
@@ -26,6 +26,7 @@
         @foreach ([
             ['Deck', route('home'), false, 'overview'],
             ['Inbox', route('pancake-chats.index'), request()->routeIs('pancake-chats.index'), 'chat'],
+            ['Ready to order', route('pancake-chats.ready.index'), request()->routeIs('pancake-chats.ready.*'), 'box'],
         ] as [$label, $href, $active, $icon])
             <a href="{{ $href }}" @if ($active) aria-current="true" @endif
                class="rail-btn flex min-h-12 min-w-16 shrink-0 flex-col items-center justify-center gap-0.5 rounded-xl px-0.5 text-[0.625rem] leading-tight font-medium tracking-[-0.01em] transition focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:outline-none lg:w-16">

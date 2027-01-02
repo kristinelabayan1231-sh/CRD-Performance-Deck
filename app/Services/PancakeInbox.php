@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\PancakeInboxChat;
 use App\Models\PancakeOrder;
 use App\Models\PancakePage;
+use App\Models\PancakeReadyOrder;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
@@ -83,12 +84,14 @@ class PancakeInbox
      */
     public function rows(array $filters): Collection
     {
-        // The AI and Ready to Order tabs fill once the AI agent answers Pancake chats (the next step).
-        if (in_array($filters['tab'] ?? 'all', ['ai', 'ready'], true)) {
+        // The AI tab fills once the AI agent answers Pancake chats.
+        if (($filters['tab'] ?? 'all') === 'ai') {
             return collect();
         }
 
         return $this->query($filters)
+            // Ready to Order: chats marked ready and still waiting there.
+            ->when(($filters['tab'] ?? 'all') === 'ready', fn ($query) => $query->whereIn('id', PancakeReadyOrder::open()->select('pancake_inbox_chat_id')))
             ->when($filters['unread'] ?? false, fn ($query) => $query->where('seen', false))
             // Customer wrote last: leaves out chats whose last message is the page's own (broadcasts, auto replies).
             ->when($filters['customer'] ?? false, fn ($query) => $query->where('last_from_customer', true))

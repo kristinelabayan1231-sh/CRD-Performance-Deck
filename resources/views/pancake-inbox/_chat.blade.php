@@ -4,6 +4,14 @@
         <h2 class="truncate font-semibold">{{ $conversation->customer_name ?: 'Customer' }}</h2>
         <p class="truncate text-xs text-muted">{{ $pageName ?? 'Page' }} · <span class="tabular-nums">0{{ $conversation->phone_key }}</span></p>
     </div>
+    @if ($conversation->openReady)
+        <a href="{{ route('pancake-chats.ready.index', ['r' => $conversation->openReady->id]) }}" class="flex h-9 shrink-0 items-center rounded-lg bg-[#fff4cc] px-3 text-xs font-bold text-[#5c4100]">On Ready to Order</a>
+    @else
+        <form method="POST" action="{{ route('pancake-chats.ready.mark', $conversation) }}">
+            @csrf
+            <button type="submit" class="flex h-9 shrink-0 items-center rounded-lg bg-[#ffc21a] px-3 text-xs font-bold text-ink hover:bg-[#ffd95c]">Mark ready to order</button>
+        </form>
+    @endif
     <a href="{{ $pancakeUrl }}" target="_blank" rel="noopener noreferrer" class="flex h-9 shrink-0 items-center gap-1.5 rounded-lg bg-ink px-3 text-xs font-semibold text-white hover:bg-black">
         Reply in Pancake
         <svg class="size-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8"/></svg>

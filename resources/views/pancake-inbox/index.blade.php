@@ -33,6 +33,7 @@
                         <button type="button" role="tab" data-tab="{{ $key }}" aria-selected="{{ $filters['tab'] === $key ? 'true' : 'false' }}"
                                 class="inbox-tab flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[0.8125rem] font-semibold whitespace-nowrap text-[#3f3f3b] hover:bg-[#f6f6f5] aria-selected:bg-ink aria-selected:text-white">
                             {{ $label }}
+                            @if ($key === 'ready' && $readyCount)<i class="rounded-md bg-[#f1f1ef] px-1.5 text-[0.6875rem] font-bold text-ink not-italic">{{ $readyCount }}</i>@endif
                             @if ($key === 'all')<i class="rounded-md bg-[#ffc21a] px-1.5 text-[0.6875rem] font-bold text-ink not-italic" data-unread-badge @if (! $unread) hidden @endif><span data-unread-n>{{ $unread }}</span> unread</i>@endif
                         </button>
                     @endforeach

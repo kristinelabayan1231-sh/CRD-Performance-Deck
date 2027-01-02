@@ -1591,3 +1591,8 @@ html[data-theme="dark"] body .inbox-tab.inbox-tab[aria-selected="true"] {
     background-color: #ffc21a !important;
     color: #111111 !important;
 }
+
+/* Pancake Chats → Ready to Order: the open row stays a dark gold tint so its light text reads. */
+html[data-theme="dark"] body .ready-row.ready-row[aria-current="true"] {
+    background-color: #3a3112 !important;
+}
