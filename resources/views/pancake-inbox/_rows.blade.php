@@ -24,19 +24,26 @@
 @else
     @foreach ($rows as $row)
         @php($unreadRow = $row->isUnread())
+        {{-- Unread chats come first under their own heading, then the read ones --}}
+        @if ($loop->first && $unreadRow)
+            <p class="sticky top-0 z-10 bg-[#fff4cc] px-3 py-1.5 text-[0.6875rem] font-bold tracking-wide text-[#5c4100] uppercase">Unread · {{ $unread }}</p>
+        @endif
+        @if (! $unreadRow && ($loop->first || $rows[$loop->index - 1]->isUnread()))
+            <p class="sticky top-0 z-10 bg-[#f6f6f5] px-3 py-1.5 text-[0.6875rem] font-bold tracking-wide text-[#5c5c57] uppercase">Read</p>
+        @endif
         @php($initials = collect(preg_split('/\s+/', trim((string) $row->customer_name)))->filter()->take(2)->map(fn ($part) => mb_strtoupper(mb_substr($part, 0, 1)))->join('') ?: '?')
         <button type="button" data-row="{{ $row->id }}" data-chat-url="{{ route('pancake-chats.chat', $row) }}" data-info-url="{{ route('pancake-chats.info', $row) }}"
                 aria-current="{{ $open === $row->id ? 'true' : 'false' }}"
-                class="flex w-full gap-2.5 border-t border-[#f1f1ef] px-3 py-3 text-left hover:bg-[#fafaf9] aria-[current=true]:bg-[#fffaeb]">
-            <span class="grid size-10 shrink-0 place-items-center rounded-full bg-[#f1f1ef] text-xs font-bold">{{ $initials }}</span>
+                @class(['flex w-full gap-2.5 border-t border-[#f1f1ef] px-3 py-3 text-left aria-[current=true]:bg-[#ececea]', 'bg-[#fffbeb] hover:bg-[#fff4cc]' => $unreadRow, 'bg-white hover:bg-[#fafaf9]' => ! $unreadRow])>
+            <span @class(['grid size-10 shrink-0 place-items-center rounded-full text-xs font-bold', 'bg-[#ffc21a] text-ink' => $unreadRow, 'bg-[#f1f1ef]' => ! $unreadRow])>{{ $initials }}</span>
             <span class="flex min-w-0 flex-1 flex-col gap-0.5">
                 <span class="flex items-center gap-2">
                     <b @class(['min-w-0 flex-1 truncate text-[0.9375rem]', 'font-extrabold' => $unreadRow, 'font-medium' => ! $unreadRow])>{{ $row->customer_name ?: 'Customer' }}</b>
-                    <time class="shrink-0 text-[0.6875rem] text-muted">{{ $when($row->last_message_at) }}</time>
+                    @if ($unreadRow)<span class="shrink-0 rounded-md bg-[#ffc21a] px-1.5 text-[0.625rem] font-bold text-ink">Unread</span>@endif
+                    <time @class(['shrink-0 text-[0.6875rem]', 'font-bold text-ink' => $unreadRow, 'text-muted' => ! $unreadRow])>{{ $when($row->last_message_at) }}</time>
                 </span>
                 <span class="flex items-center gap-1.5 text-[0.8125rem]">
                     <span @class(['min-w-0 flex-1 truncate', 'font-bold text-ink' => $unreadRow, 'text-[#8a8985]' => ! $unreadRow])>{{ $row->last_from_customer ? '' : 'Page: ' }}{{ $row->snippet ?: '…' }}</span>
-                    @if ($unreadRow)<i class="size-2.5 shrink-0 rounded-full bg-[#ffc21a]" title="Unread in Pancake"></i>@endif
                 </span>
                 <span class="flex items-center gap-1 truncate text-[0.71875rem] text-muted">
                     {{ $pageNames[$row->page_id] ?? 'Page' }}

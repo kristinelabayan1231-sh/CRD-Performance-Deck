@@ -109,6 +109,8 @@ Route::middleware(['auth', EnsureUserIsActive::class])->group(function () {
     Route::get('/my-dashboard', [CraDashboardController::class, 'index'])->name('cra-dashboard');
     Route::post('/my-dashboard/claims', [CraDashboardController::class, 'claim'])->middleware('throttle:30,1')->name('cra-dashboard.claim');
     Route::post('/my-dashboard/leads/{lead}/assign', [CraDashboardController::class, 'assign'])->middleware('can:segmentation.transfer')->name('cra-dashboard.assign');
+    // After sign-in, whoever can open Pancake Chats picks a module: Performance Deck or Pancake Chats.
+    Route::view('/workspace', 'workspace')->middleware('can:pancake_chats.view')->name('workspace');
     Route::get('/dashboard', DashboardController::class)->name('dashboard');
     Route::get('/dashboard/live', DashboardLiveController::class)->name('dashboard.live');
     Route::get('/dashboard/board', DashboardBoardController::class)->middleware('can:daily_is.view_all')->name('dashboard.board');

@@ -1,10 +1,10 @@
 {{-- Pancake Chats → Inbox (read only for now): every active page's chats with customers who have a phone number and a delivered order. The list opens from our database and syncs with Pancake every 30 seconds while open; a chat's messages and the customer's orders load when it is opened. --}}
-<x-layouts.app title="Pancake Chats" :fit="true">
+<x-layouts.pancake title="Inbox">
     <div class="rect-buttons flex flex-col gap-4 lg:min-h-0 lg:flex-1" data-pancake-inbox
          data-rows-url="{{ route('pancake-chats.rows') }}" data-sync-url="{{ route('pancake-chats.sync') }}" data-open="{{ $open }}">
         <header class="flex flex-wrap items-end justify-between gap-3">
             <div>
-                <h1 class="text-xl font-semibold">Pancake Chats <span class="text-sm font-normal text-muted">· Inbox</span></h1>
+                <h1 class="font-display text-2xl font-bold tracking-tight">Inbox</h1>
                 <p class="text-sm text-muted">Chats from every active page with a phone number and a delivered order. Read only for now: reply in Pancake.</p>
             </div>
             <div class="flex flex-wrap items-center gap-2">
@@ -31,7 +31,7 @@
                 <div class="flex gap-1 border-b border-line p-2" role="tablist">
                     @foreach (['all' => 'All', 'ai' => 'AI', 'ready' => 'Ready to Order'] as $key => $label)
                         <button type="button" role="tab" data-tab="{{ $key }}" aria-selected="{{ $filters['tab'] === $key ? 'true' : 'false' }}"
-                                class="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[0.8125rem] font-semibold whitespace-nowrap text-[#3f3f3b] hover:bg-[#f6f6f5] aria-selected:bg-ink aria-selected:text-white">
+                                class="inbox-tab flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[0.8125rem] font-semibold whitespace-nowrap text-[#3f3f3b] hover:bg-[#f6f6f5] aria-selected:bg-ink aria-selected:text-white">
                             {{ $label }}
                             @if ($key === 'all')<i class="rounded-md bg-[#ffc21a] px-1.5 text-[0.6875rem] font-bold text-ink not-italic" data-unread-badge @if (! $unread) hidden @endif><span data-unread-n>{{ $unread }}</span> unread</i>@endif
                         </button>
@@ -71,4 +71,4 @@
             </aside>
         </div>
     </div>
-</x-layouts.app>
+</x-layouts.pancake>

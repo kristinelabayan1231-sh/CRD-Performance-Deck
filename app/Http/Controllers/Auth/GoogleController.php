@@ -82,7 +82,8 @@ class GoogleController extends Controller
         Auth::login($user, (bool) $request->session()->pull('login.remember', false));
         $request->session()->regenerate();
 
-        return redirect()->intended(route('home'));
+        // Whoever can open Pancake Chats picks where to work first.
+        return redirect()->intended(route($user->can('pancake_chats.view') ? 'workspace' : 'home'));
     }
 
     public function logout(Request $request): RedirectResponse
