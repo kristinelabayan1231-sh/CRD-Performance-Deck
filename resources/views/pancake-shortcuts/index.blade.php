@@ -49,7 +49,7 @@
                                     </p>
                                     <p class="mt-1 text-sm whitespace-pre-line text-[#3c3c38]">{{ $shortcut->text }}</p>
                                     @if ($tab === 'team' && $shortcut->editor)
-                                        <p class="mt-1 text-xs text-muted">Last changed by {{ $shortcut->editor->name }} · {{ $shortcut->updated_at->timezone(config('segmentation.timezone'))->format('M j') }}</p>
+                                        <p class="mt-1 text-xs text-muted">Last changed by {{ $shortcut->editor->displayName() }} · {{ $shortcut->updated_at->timezone(config('segmentation.timezone'))->format('M j') }}</p>
                                     @endif
                                 </div>
                                 @if ($editable)

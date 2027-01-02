@@ -2,7 +2,7 @@
  * Pancake Chats "/" shortcuts. In any textarea with data-shortcuts="<list url>", typing "/" then letters lists the
  * matching shortcuts (the person's own winning over the Team's); Enter, Tab or a click puts in the text in place of
  * "/keyword". The list is fetched once per page, on the first "/". Also: Edit toggles on the Shortcuts page and the
- * Inbox reply box's Copy and open Pancake.
+ * Inbox reply box's Copy and open Pancake, and the Settings → Rules word chips.
  */
 let shortcutsPromise = null;
 
@@ -192,6 +192,43 @@ function initCopyReply() {
     });
 }
 
+/** Settings → Rules word chips: Enter in "+ Add" adds a chip (with its hidden input), × removes one. */
+function initWordChips() {
+    document.addEventListener('keydown', (event) => {
+        const input = event.target.closest?.('[data-chip-add]');
+
+        if (!input || event.key !== 'Enter') {
+            return;
+        }
+
+        event.preventDefault();
+        const word = input.value.trim();
+        const box = input.closest('[data-word-chips]');
+        const taken = [...box.querySelectorAll('input[type="hidden"]')].some((hidden) => hidden.value.toLowerCase() === word.toLowerCase());
+
+        if (!word || taken) {
+            input.value = '';
+
+            return;
+        }
+
+        const chip = document.createElement('span');
+        chip.className = `flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold ${box.dataset.chipClass}`;
+        chip.dataset.chip = '';
+        const hidden = Object.assign(document.createElement('input'), { type: 'hidden', name: `${box.dataset.wordChips}[]`, value: word });
+        const remove = Object.assign(document.createElement('button'), { type: 'button', className: 'opacity-60 hover:opacity-100', textContent: '×' });
+        remove.dataset.chipRemove = '';
+        remove.setAttribute('aria-label', `Remove ${word}`);
+        chip.append(word, hidden, remove);
+        input.before(chip);
+        input.value = '';
+    });
+
+    document.addEventListener('click', (event) => {
+        event.target.closest('[data-chip-remove]')?.closest('[data-chip]')?.remove();
+    });
+}
+
 export function initPancakeShortcuts() {
     if (!document.querySelector('[data-shortcut-scope]')) {
         return;
@@ -200,4 +237,5 @@ export function initPancakeShortcuts() {
     initPicker();
     initEditToggles();
     initCopyReply();
+    initWordChips();
 }

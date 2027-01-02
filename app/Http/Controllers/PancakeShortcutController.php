@@ -35,7 +35,7 @@ class PancakeShortcutController extends Controller
         return view('pancake-shortcuts.index', [
             'tab' => $tab,
             'search' => $search,
-            'shortcuts' => $query->with('editor:id,name')->orderBy('keyword')->get(),
+            'shortcuts' => $query->with('editor')->orderBy('keyword')->get(),
             'counts' => [
                 'mine' => PancakeShortcut::ownedBy($user)->count(),
                 'team' => PancakeShortcut::team()->count(),

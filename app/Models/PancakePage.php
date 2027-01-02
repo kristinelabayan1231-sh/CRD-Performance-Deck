@@ -14,6 +14,15 @@ use Illuminate\Database\Eloquent\Model;
 #[Hidden(['access_token'])]
 class PancakePage extends Model
 {
+    /** Pancake Chats AI agent mode per page: off, drafts (writes replies for review, sends nothing) or live. */
+    public const AI_OFF = 'off';
+
+    public const AI_DRAFTS = 'drafts';
+
+    public const AI_LIVE = 'live';
+
+    public const AI_MODES = [self::AI_OFF => 'Off', self::AI_DRAFTS => 'Drafts only', self::AI_LIVE => 'Live'];
+
     protected function casts(): array
     {
         return [

@@ -25,7 +25,12 @@ class PancakeShortcut extends Model
     /** Keywords are lower case letters, numbers, - and _, up to 40. */
     public const KEYWORD_PATTERN = '/^[a-z0-9_-]{1,40}$/';
 
-    protected $fillable = ['user_id', 'keyword', 'text', 'updated_by'];
+    protected $fillable = ['user_id', 'keyword', 'text', 'updated_by', 'ai_allowed', 'ai_when'];
+
+    protected function casts(): array
+    {
+        return ['ai_allowed' => 'boolean'];
+    }
 
     public function user(): BelongsTo
     {
