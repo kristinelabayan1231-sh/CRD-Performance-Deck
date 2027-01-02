@@ -541,6 +541,110 @@ html[data-page-loading] main {
 .login-links a:hover {
     color: #ffc21a;
 }
+.workspace-main {
+    width: min(58rem, 100%);
+}
+.workspace-hello {
+    margin-top: 2rem;
+    font: 700 1.5rem / 1.2 var(--font-sans);
+    color: #ececea;
+}
+.workspace-ask {
+    margin-top: 0.5rem;
+    color: #ffc21a;
+}
+.workspace-cards {
+    display: grid;
+    width: 100%;
+    margin-top: 1.75rem;
+    gap: 1.25rem;
+    grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+}
+/* Buttons and cards are rounded rectangles; the gold edge glows on hover. */
+.workspace-card {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.75rem;
+    padding: 1.5rem;
+    border: 1px solid rgb(255 194 26 / 0.45);
+    border-radius: 1.25rem;
+    background: rgb(17 17 17 / 0.88);
+    text-align: left;
+    transition: border-color 0.2s, box-shadow 0.2s;
+}
+.workspace-card:hover,
+.workspace-card:focus-visible {
+    border-color: #ffc21a;
+    box-shadow: 0 0 36px -6px rgb(255 194 26 / 0.5);
+    outline: none;
+}
+.workspace-icon {
+    display: grid;
+    width: 3.25rem;
+    height: 3.25rem;
+    place-items: center;
+    border-radius: 0.75rem;
+}
+.workspace-icon svg {
+    width: 1.5rem;
+    height: 1.5rem;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+.workspace-icon-deck {
+    background: #ffc21a;
+    color: #111;
+}
+.workspace-icon-chats {
+    background: #8b5cf6;
+    color: #fff;
+}
+.workspace-name {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    font: 700 1.5rem / 1.2 var(--font-display);
+    color: #fff;
+}
+.workspace-name i {
+    border-radius: 0.375rem;
+    background: #ffc21a;
+    padding: 0.1rem 0.45rem;
+    font: 700 0.75rem / 1.4 var(--font-sans);
+    font-style: normal;
+    color: #111;
+}
+.workspace-about {
+    min-height: 2.75rem;
+    color: #d9d9d6;
+    font-size: 0.95rem;
+}
+.workspace-open {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    border-radius: 0.6rem;
+    background: #ffc21a;
+    padding: 0.65rem 1rem;
+    font-weight: 700;
+    color: #111;
+}
+.workspace-open svg {
+    width: 1rem;
+    height: 1rem;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2.5;
+}
+.workspace-note {
+    margin-top: 1.5rem;
+    color: #a8a8a4;
+    font-size: 0.9rem;
+}
 @media (max-width: 640px) {
     .login-wave {
         width: 110vw;
@@ -1480,4 +1584,10 @@ html[data-theme='dark'] {
 
 .rect-buttons :is(nav, div).rounded-full:has(> :is(a, button).rounded-full) {
     border-radius: 14px;
+}
+
+/* Pancake Chats → Inbox: in the dark theme the selected tab is gold with black text (black turns cream there). */
+html[data-theme="dark"] body .inbox-tab.inbox-tab[aria-selected="true"] {
+    background-color: #ffc21a !important;
+    color: #111111 !important;
 }

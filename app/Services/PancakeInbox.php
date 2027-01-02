@@ -76,7 +76,7 @@ class PancakeInbox
     }
 
     /**
-     * The chats the inbox lists, newest first.
+     * The chats the inbox lists: unread first, then newest first.
      *
      * @param  array{tab?: ?string, page?: ?string, q?: ?string, unread?: ?bool, customer?: ?bool}  $filters
      * @return Collection<int, PancakeInboxChat>
@@ -92,7 +92,8 @@ class PancakeInbox
             ->when($filters['unread'] ?? false, fn ($query) => $query->where('seen', false))
             // Customer wrote last: leaves out chats whose last message is the page's own (broadcasts, auto replies).
             ->when($filters['customer'] ?? false, fn ($query) => $query->where('last_from_customer', true))
-            ->orderByDesc('last_message_at')->orderByDesc('id')
+            // Unread first, as Pancake does, then newest first.
+            ->orderBy('seen')->orderByDesc('last_message_at')->orderByDesc('id')
             ->limit(self::LIST_LIMIT)
             ->get();
     }

@@ -145,4 +145,20 @@ class PancakeInboxTest extends TestCase
         $this->actingAs($this->supervisor)->get(route('pancake-chats.rows', ['customer' => 1]))
             ->assertSee('Unread Customer')->assertSee('Read Customer')->assertDontSee('Broadcast Only');
     }
+
+    public function test_unread_chats_come_first(): void
+    {
+        PancakeInboxChat::factory()->read()->create(['page_id' => '111', 'customer_name' => 'Newest Read', 'last_message_at' => now()->subMinute()]);
+        PancakeInboxChat::factory()->create(['page_id' => '111', 'customer_name' => 'Older Unread', 'seen' => false, 'last_message_at' => now()->subHour()]);
+
+        $this->actingAs($this->supervisor)->get(route('pancake-chats.rows'))
+            ->assertSeeInOrder(['Unread · 1', 'Older Unread', 'Read', 'Newest Read']);
+    }
+
+    public function test_the_workspace_chooser_is_for_people_who_can_open_pancake_chats(): void
+    {
+        $this->actingAs($this->user('Regina', Role::CRA))->get(route('workspace'))->assertForbidden();
+        $this->actingAs($this->supervisor)->get(route('workspace'))
+            ->assertOk()->assertSee('Where do you want to work?')->assertSee(route('pancake-chats.index'))->assertSee(route('home'));
+    }
 }

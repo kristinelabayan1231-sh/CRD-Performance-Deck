@@ -52,7 +52,8 @@ class GoogleLoginTest extends TestCase
     {
         $this->fakeGoogleUser('KristineLabayan1231@gmail.com', 'Kristine');
 
-        $this->get('/auth/google/callback')->assertRedirect(route('home'));
+        // Super Admins can open Pancake Chats, so they pick a module first.
+        $this->get('/auth/google/callback')->assertRedirect(route('workspace'));
 
         $user = User::firstWhere('email', 'kristinelabayan1231@gmail.com');
         $this->assertNotNull($user);
