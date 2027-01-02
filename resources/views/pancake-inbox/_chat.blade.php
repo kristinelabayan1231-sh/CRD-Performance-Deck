@@ -1,4 +1,5 @@
-{{-- One Pancake chat, read only: the latest messages from Pancake (Older messages for the ones before), Reply in Pancake. --}}
+{{-- One Pancake chat: the latest messages from Pancake (Older messages for the ones before), Reply in Pancake, and a reply box
+     with the "/" shortcuts whose text is copied to paste in Pancake (sending from the site comes later). --}}
 <header class="flex items-center gap-3 border-b border-line bg-white px-4 py-3">
     <div class="min-w-0 flex-1">
         <h2 class="truncate font-semibold">{{ $conversation->customer_name ?: 'Customer' }}</h2>
@@ -29,4 +30,11 @@
         </div>
     @endif
 </div>
-<footer class="border-t border-line bg-white px-4 py-2 text-xs text-muted">Read only for now: replies are sent in Pancake.</footer>
+<footer class="border-t border-line bg-white px-4 py-2.5" data-reply-box>
+    <textarea rows="2" data-shortcuts="{{ route('pancake-chats.shortcuts.list') }}" aria-label="Write a reply" placeholder="Write a reply. Type / for your shortcuts."
+              class="w-full resize-y rounded-[0.625rem] border border-[#d9d9d6] bg-[#fffdf3] px-3 py-2 text-sm focus:border-brand-500 focus:ring-2 focus:ring-brand-200 focus:outline-none"></textarea>
+    <div class="mt-1.5 flex flex-wrap items-center gap-2">
+        <p class="flex-1 text-xs text-muted" data-copy-note>Sending from here comes later: copy it, then paste it in Pancake.</p>
+        <button type="button" data-copy-reply="{{ $pancakeUrl }}" class="h-8 rounded-lg bg-ink px-3 text-xs font-semibold text-white hover:bg-black">Copy and open Pancake</button>
+    </div>
+</footer>

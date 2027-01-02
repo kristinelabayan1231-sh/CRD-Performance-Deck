@@ -97,6 +97,7 @@ $modules = [
     ],
     'Pancake Chats' => [
         'pancake_chats.view' => 'Open Pancake Chats → Inbox: every active page\'s chats with customers who have a phone number and a delivered order, their latest messages and orders (read only: replies are sent in Pancake)',
+        'pancake_chats.team_shortcuts' => 'Pancake Chats → Shortcuts: add, change and delete the Team "/" shortcuts everyone can use (everyone edits their own)',
     ],
     'On Duty' => [
         'on_duty.view' => 'See who is on duty and off today (the list behind the sidebar\'s "CRA on duty") and every CRA\'s schedule (CRA Schedule)',
