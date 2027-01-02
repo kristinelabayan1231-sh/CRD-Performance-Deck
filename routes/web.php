@@ -50,6 +50,7 @@ use App\Http\Controllers\PancakeInboxController;
 use App\Http\Controllers\PancakePageController;
 use App\Http\Controllers\PancakeReadyController;
 use App\Http\Controllers\PancakeReservationController;
+use App\Http\Controllers\PancakeShortcutController;
 use App\Http\Controllers\PcReportController;
 use App\Http\Controllers\PresentationBoardController;
 use App\Http\Controllers\PresentationBoardCustomersController;
@@ -200,6 +201,13 @@ Route::middleware(['auth', EnsureUserIsActive::class])->group(function () {
         Route::post('/ready/{pancakeReadyOrder}/create', [PancakeReadyController::class, 'create'])->middleware('throttle:10,1')->name('ready.create');
         Route::post('/ready/{pancakeReadyOrder}/not-interested', [PancakeReadyController::class, 'notInterested'])->name('ready.not-interested');
         Route::post('/ready/{pancakeReadyOrder}/remove', [PancakeReadyController::class, 'remove'])->name('ready.remove');
+        // Shortcuts: "/" saved replies, Team (supervisors edit) and each person's own; Power Text export can be pasted in.
+        Route::get('/shortcuts', [PancakeShortcutController::class, 'index'])->name('shortcuts.index');
+        Route::get('/shortcuts/list', [PancakeShortcutController::class, 'list'])->name('shortcuts.list');
+        Route::post('/shortcuts', [PancakeShortcutController::class, 'store'])->name('shortcuts.store');
+        Route::post('/shortcuts/import', [PancakeShortcutController::class, 'import'])->middleware('throttle:10,1')->name('shortcuts.import');
+        Route::put('/shortcuts/{pancakeShortcut}', [PancakeShortcutController::class, 'update'])->name('shortcuts.update');
+        Route::delete('/shortcuts/{pancakeShortcut}', [PancakeShortcutController::class, 'destroy'])->name('shortcuts.destroy');
     });
 
     Route::prefix('call-recordings')->name('call-recordings.')->middleware('can:call_recordings.view')->group(function () {
