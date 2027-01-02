@@ -17,7 +17,7 @@ use Illuminate\Support\Facades\Cache;
 /**
  * Presentation Board → how far the leads from the unpublished pages (config exclusive_leads.page_leads.pages, split by
  * leads:import-page) have got: set aside for a CRA, put on her list, reached (texted or catered), replied, and bought
- * again, through a CRA or on their own. Kept as a snapshot (presentation-board:refresh-texting) because it reads every
+ * again, through a CRA or on their own; from_texts = orders confirmed from our texts (Orders Confirmed). Kept as a snapshot (presentation-board:refresh-texting) because it reads every
  * one of these leads; only plain arrays are cached.
  */
 class PresentationBoardPageLeads
@@ -56,13 +56,14 @@ class PresentationBoardPageLeads
     public function build(): array
     {
         $names = (array) config('exclusive_leads.page_leads.pages', []);
-        $empty = ['set_aside' => 0, 'listed' => 0, 'reached' => 0, 'replied' => 0, 'via_cra' => 0, 'via_cra_sales' => 0.0, 'own' => 0, 'untouched' => 0];
+        $empty = ['set_aside' => 0, 'listed' => 0, 'reached' => 0, 'replied' => 0, 'via_cra' => 0, 'via_cra_sales' => 0.0, 'from_texts' => 0, 'from_texts_sales' => 0.0, 'own' => 0, 'untouched' => 0];
         $pages = collect($names)->mapWithKeys(fn (string $name, string $id) => [(string) $id => ['id' => (string) $id, 'name' => $name,
             'split_on' => null, 'from' => null, 'to' => null, ...$empty]])->all();
         $cras = [];
         $craIds = User::whereNotNull('pancake_name')->get(['id', 'pancake_name']);
         $craSellers = PancakeAccounts::craBySeller($craIds)->map(fn (User $cra) => $cra->id);
         $tz = config('segmentation.timezone');
+        $fromTexts = $this->fromTexts(array_map('strval', array_keys($names)));
 
         ExclusivePageLead::query()->whereIn('page_id', array_map('strval', array_keys($names)))
             ->join('leads', 'leads.id', '=', 'exclusive_page_leads.lead_id')
@@ -70,7 +71,7 @@ class PresentationBoardPageLeads
             ->select(['exclusive_page_leads.id', 'exclusive_page_leads.lead_id', 'exclusive_page_leads.user_id', 'exclusive_page_leads.page_id',
                 'exclusive_page_leads.created_at as split_at', 'leads.phone_number', 'leads.delivered_date', 'leads.processed_at'])
             ->toBase()
-            ->chunkById(self::CHUNK, function (Collection $rows) use (&$pages, &$cras, $craSellers, $empty, $tz) {
+            ->chunkById(self::CHUNK, function (Collection $rows) use (&$pages, &$cras, $craSellers, $fromTexts, $empty, $tz) {
                 $rows = $rows->map(fn ($row) => [...(array) $row, 'phone' => LeadGenerator::normalizePhone((string) $row->phone_number),
                     'split' => CarbonImmutable::parse($row->split_at, 'UTC')]);
                 $phones = $rows->pluck('phone')->filter()->unique()->values()->all();
@@ -86,6 +87,7 @@ class PresentationBoardPageLeads
                     $after = fn ($at) => $at !== null && CarbonImmutable::parse($at, 'UTC')->gte($row['split']);
                     $bought = ($orders[$row['phone']] ?? collect())->filter(fn (PancakeOrder $order) => $order->ordered_at->gte($row['split']));
                     $viaCra = $bought->filter(fn (PancakeOrder $order) => isset($craSellers[PancakeEngagement::staffKey($order->seller_name)]));
+                    $confirmed = collect($fromTexts[$row['phone']] ?? [])->filter(fn (array $order) => $order['at']->gte($row['split']));
                     $isListed = isset($listed[$row['lead_id']]);
                     $isReached = $row['processed_at'] !== null || $after($texted[$row['phone']] ?? null);
                     $figures = [
@@ -95,6 +97,8 @@ class PresentationBoardPageLeads
                         'replied' => (int) $after($replied[$row['phone']] ?? null),
                         'via_cra' => (int) $viaCra->isNotEmpty(),
                         'via_cra_sales' => (float) $viaCra->sum(fn (PancakeOrder $order) => $order->sales()),
+                        'from_texts' => $confirmed->count(),
+                        'from_texts_sales' => (float) $confirmed->sum('amount'),
                         'own' => (int) ($bought->isNotEmpty() && $viaCra->isEmpty()),
                         'untouched' => (int) (! $isListed && ! $isReached),
                     ];
@@ -123,5 +127,32 @@ class PresentationBoardPageLeads
         $totals = collect(array_keys($empty))->mapWithKeys(fn (string $key) => [$key => array_sum(array_column($pages, $key))])->all();
 
         return ['built_at' => now()->toIso8601String(), 'pages' => $pages, 'cras' => $cras, 'totals' => $totals];
+    }
+
+    /**
+     * The orders confirmed from our texts (Orders Confirmed, canceled left out) since these pages were first split,
+     * by phone. A week at a time, as the texting snapshot, so a busy month's texts are never all in memory at once.
+     *
+     * @param  list<string>  $pageIds
+     * @return array<string, list<array{at: CarbonImmutable, amount: float}>>
+     */
+    private function fromTexts(array $pageIds): array
+    {
+        $tz = config('segmentation.timezone');
+        $first = ExclusivePageLead::whereIn('page_id', $pageIds)->min('created_at');
+        if ($first === null) {
+            return [];
+        }
+        $today = CarbonImmutable::now($tz)->startOfDay();
+        $found = [];
+        for ($start = CarbonImmutable::parse($first, 'UTC')->timezone($tz)->startOfDay(); $start->lte($today); $start = $start->addWeek()) {
+            foreach (app(SmsOrdersFromTexts::class)->between(null, $start, $start->addDays(6)->min($today)) as $order) {
+                if (! $order['canceled']) {
+                    $found[$order['phone_key']][] = ['at' => $order['ordered_at'], 'amount' => (float) $order['amount']];
+                }
+            }
+        }
+
+        return $found;
     }
 }

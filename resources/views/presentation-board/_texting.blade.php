@@ -14,7 +14,7 @@
     ['orders' => $sure, 'ai' => $byAi, 'texts' => $texts, 'replied' => $replied, 'backlog' => $backlog, 'follow_up_orders' => $followUp] = $texting;
     $parts = [
         ['orders', '#ffc21a', 'SMS sending', 'Orders confirmed from our texts, the same as Orders Confirmed', $sure],
-        ['chats', 'var(--pb-crd)', 'AI agent', 'The AI read or answered the customer first. Part of the SMS orders above', $byAi],
+        ['chats', 'var(--pb-crd)', 'AI agent', 'The AI answered the customer itself or took the order. Part of the SMS orders above', $byAi],
     ];
     // [pop-up, colour, label, value, out of, of what, line]
     $smsCards = [
@@ -24,9 +24,9 @@
         ['backlog', '--pb-bc', 'Backlog customers reached', $backlog['reached'], $backlog['reached'] + $backlog['left'], 'customers in the backlog', $pct($backlog['texted'], $backlog['reached']).' of those reached got our text'],
     ];
     $aiCards = [
-        ['chats', '--pb-sales', 'Orders the AI helped bring in', $byAi['orders'], $agent['wanted'], 'customers who told the AI they want to reorder', $peso($byAi['sales']).' in sales'],
-        ['full', '--pb-crd', 'Full orders taken by text', $agent['full']['orders'], $byAi['orders'], 'orders the AI helped bring in', $peso($agent['full']['sales']).'. Details confirmed before a CRA called'],
-        ['fast', '--pb-added', 'Answered within a minute', $agent['quick'], $agent['read'], 'replies the AI read', $number($agent['quick_stops']).' were requests to stop'],
+        ['chats', '--pb-sales', 'Orders the AI helped bring in', $byAi['orders'], $agent['wanted'], 'customers who told the AI they want to reorder', $peso($byAi['sales']).' in sales. Hand-overs to a CRA not counted'],
+        ['full', '--pb-crd', 'Full orders taken by text', $agent['full']['orders'], $byAi['orders'], 'orders the AI helped bring in', $peso($agent['full']['sales']).'. The AI got the product, quantity, name and address'],
+        ['fast', '--pb-added', 'Answered within a minute', $agent['quick'], $agent['read'], 'replies the AI read', 'Not counting '.$number($agent['quick_stops']).' requests to stop'],
         ['late', '--pb-fsd', 'Answered while the CRA was off', $agent['late'], $agent['quick'], 'replies answered within a minute', 'No wait until the next shift'],
         ['cost', '--pb-sales', 'AI cost so far', '$'.number_format($agent['cost'], 2), 0, 'For reading '.$number($agent['read']).' replies', 'From '.$number($agent['read_customers']).' customers'],
     ];

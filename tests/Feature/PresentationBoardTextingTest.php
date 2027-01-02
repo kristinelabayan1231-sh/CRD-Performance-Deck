@@ -136,6 +136,54 @@ class PresentationBoardTextingTest extends TestCase
         $this->assertStringNotContainsString('9170000001', json_encode($built));
     }
 
+    public function test_a_website_order_after_a_yes_counts_up_to_30_days_after_the_text(): void
+    {
+        $text = $this->text('9170000001', '2026-12-01 09:00');
+        $this->reply($text, '2026-12-01 10:00', 'Yes', SmsReply::YES);
+        $this->madeHere($this->order('9170000001', '2026-12-13 09:00', 999)); // 12 days later, as Orders Confirmed counts it
+
+        $built = $this->build();
+
+        $this->assertSame(['orders' => 1, 'sales' => 999.0], $built['summary']['orders']);
+        $this->assertSame('Dec 1', $built['details']['orders'][0]['sent']);
+    }
+
+    public function test_the_ai_helped_only_when_it_answered_the_customer_not_when_it_read_or_handed_over(): void
+    {
+        $aiText = fn (RestockReminder $text, string $at, string $body) => SmsMessage::create(['restock_reminder_id' => $text->id, 'phone_user_id' => $this->cra->id,
+            'phone_number' => $text->phone_number, 'body' => $body, 'is_ai' => true, 'sent_at' => CarbonImmutable::parse($at, 'Asia/Manila')->utc()]);
+        $answered = $this->text('9170000001', '2026-12-09 09:00');
+        $this->reply($answered, '2026-12-09 10:00', 'Yes', SmsReply::YES, readByAi: true);
+        $aiText($answered, '2026-12-09 10:00:05', 'Salamat po Juan! Same po ba sa last order ninyo: 1 Sinuxyl?');
+        $this->madeHere($this->order('9170000001', '2026-12-09 12:00', 1000));
+        $handedOver = $this->text('9170000002', '2026-12-09 09:00');
+        $this->reply($handedOver, '2026-12-09 10:00', 'Magkano po?', SmsReply::YES, readByAi: true);
+        $aiText($handedOver, '2026-12-09 10:00:05', 'Sige po Juan, may tatawag po sa inyo na personal order assistant para masagot ito. Salamat po!');
+        $this->madeHere($this->order('9170000002', '2026-12-09 12:00', 700));
+        $onlyRead = $this->text('9170000003', '2026-12-09 09:00');
+        $this->reply($onlyRead, '2026-12-09 10:00', 'order aq', SmsReply::YES, readByAi: true);
+        $this->madeHere($this->order('9170000003', '2026-12-09 12:00', 500));
+
+        $built = $this->build();
+
+        $this->assertSame(['orders' => 3, 'sales' => 2200.0], $built['summary']['orders']);
+        $this->assertSame(['orders' => 1, 'sales' => 1000.0], $built['summary']['ai']);
+        $this->assertSame([1000.0], array_column($built['details']['chats']->all(), 'amt'));
+        $this->assertSame([1000 => true, 700 => false, 500 => false], array_column($built['details']['orders']->all(), 'ai', 'amt'));
+    }
+
+    public function test_quick_answers_leave_out_requests_to_stop(): void
+    {
+        $text = $this->text('9170000001', '2026-12-09 09:00');
+        $this->reply($text, '2026-12-09 16:00', 'STOP', SmsReply::STOP, readByAi: true);
+        SmsMessage::create(['restock_reminder_id' => $text->id, 'phone_user_id' => $this->cra->id, 'phone_number' => $text->phone_number, 'body' => 'Sige po, hindi na po kayo makakatanggap ng text.',
+            'is_ai' => true, 'sent_at' => CarbonImmutable::parse('2026-12-09 16:00:10', 'Asia/Manila')->utc()]);
+
+        $agent = $this->build()['summary']['agent'];
+
+        $this->assertSame([1, 0, 1, 0], [$agent['read'], $agent['quick'], $agent['quick_stops'], $agent['late']]);
+    }
+
     public function test_reasons_count_each_customer_once_and_leave_out_who_ordered_after_replying(): void
     {
         $stock = $this->text('9170000001', '2026-12-05 09:00');

@@ -51,10 +51,10 @@ export function initPresentationBoardTexting() {
     const rule = () => {
         const back = data.orders.filter((o) => o.back).length;
 
-        return note(`An order counts when it was made on this site after our text, or the customer said yes and was marked reordered, within 7 days of the text. Only orders sold by a CRA account count, as in the ${month.month} total; canceled ones are left out.${back ? ` ${back} ${back === 1 ? 'was' : 'were'} returned or on the way back.` : ''}`);
+        return note(`An order counts when it was made on this site after our text, or the customer said yes and was marked reordered, within 7 days of the text (30 days for an order made on this site after the customer said yes). Only orders sold by a CRA account count, as in the ${month.month} total; canceled ones are left out.${back ? ` ${back} ${back === 1 ? 'was' : 'were'} returned or on the way back.` : ''}`);
     };
     const chat = (o) => `<details class="ai-ord"><summary><span><b>${esc(o.n)}</b><small>ending ${esc(o.p)} · ${esc(o.cra)}</small></span><span>${esc(o.items)}<small>Ordered ${esc(o.ord)}</small></span><span class="r"><b>${peso(o.amt)}</b><small>${esc(o.st)} · chat ▾</small></span></summary>
-        <div class="ai-chat"><span><span class="ai-tag${o.full ? '' : ' p'}">${o.full ? 'Full order taken by the AI' : 'AI read the reply, CRA closed it'}</span></span>${o.chat.map(([at, from, text]) => `<div class="ai-msg ${from === 'c' ? 'c' : 'a'}"><small>${from === 'c' ? 'Customer' : 'AI'} · ${esc(at)}</small>${esc(text)}</div>`).join('')}<div class="ai-msg e">Order placed ${esc(o.ord)} · ${peso(o.amt)}</div></div></details>`;
+        <div class="ai-chat"><span><span class="ai-tag${o.full ? '' : ' p'}">${o.full ? 'Full order taken by the AI' : 'AI answered, CRA closed it'}</span></span>${o.chat.map(([at, from, text]) => `<div class="ai-msg ${from === 'c' ? 'c' : 'a'}"><small>${from === 'c' ? 'Customer' : 'AI'} · ${esc(at)}</small>${esc(text)}</div>`).join('')}<div class="ai-msg e">Order placed ${esc(o.ord)} · ${peso(o.amt)}</div></div></details>`;
     const answered = (rows) => facts(kinds(mine(rows)).map(([kind, n]) => [num(n), esc(kind)])) + craFilter(rows, `${num(mine(rows).length)} replies`)
         + table(['Customer', 'What they said', 'Read as', 'Replied', 'CRA'], mine(rows).map((r) => [who(r), esc(r.b), esc(r.k), esc(r.at), esc(r.cra)]));
 
@@ -92,12 +92,12 @@ export function initPresentationBoardTexting() {
                 + table(['Customer', 'What they said', 'Reason', 'When', 'CRA'], rows.map((r) => [who(r), esc(r.b), `${esc(r.k)}${r.stop && !r.k.startsWith('Opted') ? '<small>Opted out</small>' : ''}`, esc(r.at), esc(r.cra)]))
                 + note(`${month.month === 'December' ? 'Replies to December 21 were sorted by reading each one; later ones' : 'Replies are sorted'} by the AI agent’s reading and key words, so a few may be sorted wrong. “No result from the product” includes customers who lost at sabong with the medallion or oil.`);
         },
-        chats: () => head('Orders the AI helped bring in', 'Orders from our texts where the AI read or answered the customer. Open one to read the chat.')
+        chats: () => head('Orders the AI helped bring in', 'Orders from our texts where the AI answered the customer itself or took the order. Orders it only passed to a CRA are left out. Open one to read the chat.')
             + facts([[peso(month.ai.sales), 'Sales'], [num(month.ai.orders), 'Orders, none canceled'], [month.ai.orders ? peso(month.ai.sales / month.ai.orders) : '—', 'Average order'], [share(month.ai.sales), `Of ${month.month} sales`]])
             + craFilter(data.chats, `${num(mine(data.chats).length)} orders`) + `<div>${mine(data.chats).map(chat).join('')}</div>`
             + note('Complaints that were read as a yes are not counted as wanting to reorder.'),
-        full: () => head('Full orders taken by text', 'The AI offered, took the order and got the customer’s OK. A CRA then called to process it.') + `<div>${data.chats.filter((o) => o.full).map(chat).join('')}</div>`,
-        fast: () => head('Replies answered within a minute', 'Replies the AI answered with a text in under a minute.') + answered(data.replies.filter((r) => r.q))
+        full: () => head('Full orders taken by text', 'The AI offered, took the order and got the customer’s OK. A CRA then processed it.') + `<div>${data.chats.filter((o) => o.full).map(chat).join('')}</div>`,
+        fast: () => head('Replies answered within a minute', 'Replies the AI answered with a text in under a minute. Requests to stop are left out.') + answered(data.replies.filter((r) => r.q))
             + note(`The AI read ${num(month.agent.read)} replies. The others needed no text (such as “may stock pa”), waited for the AI’s hours, or went to a CRA.`),
         late: () => head('Answered while the CRA was off', 'The same quick answers, only those outside the CRA’s shift.') + answered(data.replies.filter((r) => r.q && r.late)),
         cost: () => head('AI cost so far', 'What the AI charged to read replies each day. Sending the texts is not included.')
