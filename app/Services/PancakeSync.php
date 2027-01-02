@@ -52,6 +52,26 @@ class PancakeSync
      */
     public const ITEM_HANDLER_FROM = '2026-12-01';
 
+    /** fillOrderGaps(): missing order numbers are looked for among the orders made in the last this many hours. */
+    private const GAP_HOURS = 6;
+
+    /** fillOrderGaps(): the widest run of order numbers read (a busy day is ~600 orders). */
+    private const GAP_MAX_SPAN = 2000;
+
+    /** fillOrderGaps(): the most missing numbers opened in one run. */
+    private const GAP_MAX_PER_RUN = 20;
+
+    /** fillOrderGaps(): a number Pancake has no order for this many times is given up (deleted or never made). */
+    private const GAP_TRIES = 3;
+
+    private const GAP_TRIES_KEY = 'pancake.order-gaps.tries';
+
+    /** Order number => day of the orders fillOrderGaps() saved (refreshHiddenOrders()). */
+    private const HIDDEN_ORDERS_KEY = 'pancake.order-gaps.hidden';
+
+    /** refreshHiddenOrders(): hidden orders made in the last this many days are opened again. */
+    private const HIDDEN_REFRESH_DAYS = 3;
+
     /** A full day's sync can take over ten minutes; its lock outlasts it. */
     private const SYNC_LOCK_SECONDS = 1800;
 
@@ -200,6 +220,9 @@ class PancakeSync
 
             DB::transaction(fn () => $this->saveOrders($orders, $startedAt));
 
+            // Orders Pancake's list left out (2 Jan 2027) show up as missing order numbers.
+            rescue(fn () => $this->fillOrderGaps());
+
             // Tags are often added after the order is made.
             rescue(fn () => $this->refreshTags($day));
 
@@ -207,6 +230,91 @@ class PancakeSync
 
             return $orders->count();
         });
+    }
+
+    /**
+     * Save the orders Pancake's order list and search left out (2 Jan 2027: some new orders, mostly CRAs', were missing
+     * from every list, filter and search, yet open fine by number). The shop numbers its orders one after another, so a
+     * number missing among the last GAP_HOURS' saved orders is opened by number: a real order is saved like any other
+     * (same seller, item handler and CRD rules) and kept on the hidden list for refreshHiddenOrders(); a number Pancake
+     * has no order for is given up after GAP_TRIES answers.
+     *
+     * @return int hidden orders saved
+     */
+    public function fillOrderGaps(): int
+    {
+        // ordered_on first: it is indexed, ordered_at isn't.
+        $saved = PancakeOrder::where('ordered_on', '>=', WorkingDate::realToday()->subDay()->toDateString())
+            ->where('ordered_at', '>=', now()->utc()->subHours(self::GAP_HOURS)->toDateTimeString())
+            ->pluck('pancake_order_id')
+            ->filter(fn (string $number) => ctype_digit($number))
+            ->map(fn (string $number) => (int) $number);
+
+        if ($saved->count() < 2) {
+            return 0;
+        }
+
+        // Numbers a few thousand apart aren't one run of the shop's orders (a stray number); only the recent end is read.
+        $top = $saved->max();
+        $numbers = collect(range(max($saved->min(), $top - self::GAP_MAX_SPAN), $top))->diff($saved)->map(fn (int $number) => (string) $number);
+        $numbers = $numbers->diff(PancakeOrder::whereIn('pancake_order_id', $numbers->values())->pluck('pancake_order_id'));
+
+        /** @var array<string, int> $tries */
+        $tries = Cache::get(self::GAP_TRIES_KEY, []);
+        $missing = $numbers->reject(fn (string $number) => ($tries[$number] ?? 0) >= self::GAP_TRIES)
+            ->take(self::GAP_MAX_PER_RUN)
+            ->values();
+
+        if ($missing->isEmpty()) {
+            return 0;
+        }
+
+        $opened = $this->client->ordersOpenedByNumber($missing->all());
+        $orders = collect($opened)->filter()->map(fn (array $order) => $this->toOrder($order))->filter()->values();
+
+        DB::transaction(fn () => $this->saveOrders($orders, now()));
+
+        foreach ($opened as $number => $order) {
+            if ($order === null) {
+                $tries[(string) $number] = ($tries[(string) $number] ?? 0) + 1;
+            }
+        }
+        Cache::put(self::GAP_TRIES_KEY, array_filter($tries, fn (string $number) => (int) $number >= $top - self::GAP_MAX_SPAN, ARRAY_FILTER_USE_KEY), now()->addDays(2));
+
+        if ($orders->isNotEmpty()) {
+            $hidden = Cache::get(self::HIDDEN_ORDERS_KEY, []);
+            foreach ($orders as $order) {
+                $hidden[$order['pancake_order_id']] = $order['ordered_on'];
+            }
+            $since = WorkingDate::realToday()->subDays(self::HIDDEN_REFRESH_DAYS)->toDateString();
+            Cache::put(self::HIDDEN_ORDERS_KEY, array_filter($hidden, fn (string $day) => $day >= $since), now()->addDays(self::HIDDEN_REFRESH_DAYS + 1));
+            Log::info('Orders missing from Pancake\'s list saved by number', ['orders' => $orders->pluck('pancake_order_id')->all()]);
+        }
+
+        return $orders->count();
+    }
+
+    /**
+     * The orders fillOrderGaps() saved over the last HIDDEN_REFRESH_DAYS days, opened by number again: the day's changes
+     * (refreshTags()) come from the same list that leaves them out, so their later tags, status and seller come from here.
+     *
+     * @return int orders updated
+     */
+    public function refreshHiddenOrders(): int
+    {
+        $since = WorkingDate::realToday()->subDays(self::HIDDEN_REFRESH_DAYS)->toDateString();
+        $hidden = array_filter(Cache::get(self::HIDDEN_ORDERS_KEY, []), fn (string $day) => $day >= $since);
+
+        if ($hidden === []) {
+            return 0;
+        }
+
+        $orders = collect($this->client->ordersOpenedByNumber(array_map('strval', array_keys($hidden))))
+            ->filter()->map(fn (array $order) => $this->toOrder($order))->filter()->values();
+
+        DB::transaction(fn () => $this->saveOrders($orders, now()));
+
+        return $orders->count();
     }
 
     /**

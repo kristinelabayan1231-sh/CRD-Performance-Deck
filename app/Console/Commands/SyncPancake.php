@@ -121,6 +121,7 @@ class SyncPancake extends Command
 
         if ($this->option('tags')) {
             $this->info("Pancake flagged orders: {$sync->recheckIssues()} updated.");
+            $this->info('Pancake orders missing from its list: '.(rescue(fn () => $sync->refreshHiddenOrders(), 0)).' opened by number again.');
 
             for ($day = $from; $day->lessThanOrEqualTo($to); $day = $day->addDay()) {
                 $this->info("Pancake {$day->toDateString()}: {$sync->refreshTags($day)} orders with changed tags or status.");

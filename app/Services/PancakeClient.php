@@ -450,8 +450,8 @@ class PancakeClient
 
     /**
      * The current id, tags and status of the orders with these order numbers (display_id), found with
-     * Pancake's order search, ten at a time. Numbers Pancake doesn't find, or that fail, are left out;
-     * failures are counted in $lastLookupFailures and logged.
+     * Pancake's order search, ten at a time; a number the search misses is opened by number (ordersOpenedByNumber()).
+     * Numbers Pancake has no order for, or that fail, are left out; failures are counted in $lastLookupFailures and logged.
      * With $full, whole orders in orders()' shape (amount, seller, items…).
      *
      * @param  list<string>  $numbers
@@ -461,6 +461,7 @@ class PancakeClient
     {
         $orders = [];
         $failed = [];
+        $found = [];
         $fields = $full ? self::ORDER_FIELDS : self::CHANGE_FIELDS;
 
         foreach (array_chunk(array_values(array_unique($numbers)), 10) as $chunk) {
@@ -492,8 +493,19 @@ class PancakeClient
                         $order['items'] = self::slimItems($order['items'] ?? [], withHandler: true);
                     }
                     $orders[] = array_intersect_key($order, array_flip($fields));
+                    $found[$number] = true;
                 }
             }
+        }
+
+        // Pancake's search sometimes leaves new orders out (2 Jan 2027): the ones it didn't find are opened by number,
+        // so a hidden order is never taken for a removed one.
+        $notFound = array_values(array_diff(array_map('strval', array_unique($numbers)), array_keys($found), array_map('strval', array_keys($failed))));
+
+        if ($notFound !== []) {
+            $opened = $this->ordersOpenedByNumber($notFound, $full);
+            $failed += array_fill_keys(array_diff($notFound, array_map('strval', array_keys($opened))), 'not opened by number');
+            array_push($orders, ...array_values(array_filter($opened)));
         }
 
         $this->lastLookupFailures = count($failed);
@@ -503,6 +515,48 @@ class PancakeClient
         }
 
         return $orders;
+    }
+
+    /**
+     * Orders opened one by one by their order number, not through the order list or search, which sometimes leave new
+     * orders out (2 Jan 2027). Keyed by number: the order in ordersByNumber()'s shape, or null when Pancake has no order
+     * with that number ("You do not have permission to view this order"). A number whose request failed is left out.
+     * A removed order comes back with status 7 (Deleted), like any other.
+     *
+     * @param  list<string>  $numbers
+     * @return array<string, array<string, mixed>|null>
+     */
+    public function ordersOpenedByNumber(array $numbers, bool $full = true): array
+    {
+        $fields = array_flip($full ? self::ORDER_FIELDS : self::CHANGE_FIELDS);
+        $opened = [];
+
+        foreach (array_chunk(array_values(array_unique(array_map('strval', $numbers))), 10) as $chunk) {
+            $responses = Http::pool(fn (Pool $pool) => array_map(
+                fn (string $number) => $pool->as($number)->connectTimeout(10)->timeout(30)->get($this->posOrderUrl($number)),
+                $chunk,
+            ));
+
+            foreach ($chunk as $number) {
+                $response = $responses[$number] ?? null;
+
+                if (! $response instanceof Response || $response->failed()) {
+                    continue;
+                }
+
+                $order = $response->json('data');
+
+                if ($response->json('success') === true && is_array($order) && (string) ($order['id'] ?? '') === $number) {
+                    $order['display_id'] ??= $order['id'];
+                    $order['items'] = self::slimItems($order['items'] ?? [], withHandler: true);
+                    $opened[$number] = array_intersect_key($order, $fields);
+                } elseif ($response->json('success') === false && str_contains((string) $response->json('message'), 'permission to view this order')) {
+                    $opened[$number] = null;
+                }
+            }
+        }
+
+        return $opened;
     }
 
     /**
